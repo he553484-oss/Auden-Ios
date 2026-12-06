@@ -131,7 +131,7 @@ public final class TrackIdentifier: ObservableObject {
             if let uri = track.localUri, (try? db.isUnlinked(videoId: extractedId, localUri: uri)) == true {
                 // Skip user-unlinked ID
             } else {
-                try? db.dbQueue.write { conn in
+                try? await db.dbQueue.write { conn in
                     try conn.execute(
                         sql: "UPDATE track SET videoId = ?, identStatus = ?, identSource = ?, identifiedAt = ? WHERE id = ?",
                         arguments: [extractedId, IdentStatus.matched, IdentSource.fileName, now, trackId]
@@ -159,7 +159,7 @@ public final class TrackIdentifier: ObservableObject {
                 if let uri = track.localUri, (try? db.isUnlinked(videoId: matched.videoId, localUri: uri)) == true {
                     continue
                 }
-                try? db.dbQueue.write { conn in
+                try? await db.dbQueue.write { conn in
                     try conn.execute(
                         sql: "UPDATE track SET videoId = ?, thumbnailUrl = COALESCE(thumbnailUrl, ?), identStatus = ?, identSource = ?, identifiedAt = ? WHERE id = ?",
                         arguments: [matched.videoId, matched.thumbnailUrl, IdentStatus.matched, IdentSource.search, now, trackId]
@@ -174,7 +174,7 @@ public final class TrackIdentifier: ObservableObject {
                 if let uri = track.localUri, (try? db.isUnlinked(videoId: first.videoId, localUri: uri)) == true {
                     continue
                 }
-                try? db.dbQueue.write { conn in
+                try? await db.dbQueue.write { conn in
                     try conn.execute(
                         sql: "UPDATE track SET identStatus = ?, suggestedVideoId = ?, suggestedTitle = ?, suggestedArtist = ?, identifiedAt = ? WHERE id = ?",
                         arguments: [IdentStatus.review, first.videoId, first.title, first.artist, now, trackId]
@@ -184,7 +184,7 @@ public final class TrackIdentifier: ObservableObject {
             }
         }
 
-        try? db.dbQueue.write { conn in
+        try? await db.dbQueue.write { conn in
             try conn.execute(
                 sql: "UPDATE track SET identStatus = ?, identifiedAt = ? WHERE id = ?",
                 arguments: [IdentStatus.notFound, now, trackId]
