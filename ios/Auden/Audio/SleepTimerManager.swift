@@ -58,7 +58,7 @@ public final class SleepTimerManager: ObservableObject {
         return (remaining <= 0, scale)
     }
 
-    public static func calculateFadeVolume(
+    nonisolated public static func calculateFadeVolume(
         remainingSeconds: TimeInterval,
         fadeDuration: TimeInterval = fadeOutDurationSeconds,
         fadeOutEnabled: Bool = true
@@ -68,13 +68,13 @@ public final class SleepTimerManager: ObservableObject {
         return Float(min(max(remainingSeconds / fadeDuration, 0), 1))
     }
 
-    public static func minutes(atFraction fraction: Double) -> Int {
+    nonisolated public static func minutes(atFraction fraction: Double) -> Int {
         let clamped = min(max(fraction, 0), 1)
         let raw = Double(stepMinutes) + clamped * Double(maxMinutes - stepMinutes)
         return Int((raw / Double(stepMinutes)).rounded()) * stepMinutes
     }
 
-    public static func fraction(ofMinutes minutes: Int) -> Double {
+    nonisolated public static func fraction(ofMinutes minutes: Int) -> Double {
         Double(minutes - stepMinutes) / Double(maxMinutes - stepMinutes)
     }
 }
