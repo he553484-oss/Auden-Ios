@@ -430,8 +430,9 @@ public final class DownloadManager: ObservableObject {
             let vid = next.videoId
             updateState(videoId: vid, state: .running(fraction: 0))
 
-            let task = Task { [weak self] in
-                await self?.executeDownload(videoId: vid)
+            let task = Task<Void, Never> { [weak self] in
+                guard let self else { return }
+                await self.executeDownload(videoId: vid)
             }
             runningTasks[vid] = task
         }

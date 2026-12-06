@@ -83,8 +83,8 @@ public enum DownloadLayout {
             "albumArtist": resolvedAlbumArtist,
             "album": resolvedAlbum,
             "year": info.year.map { "\($0)" } ?? "",
-            "track": padTwo($0Int: info.track),
-            "disc": padTwo($0Int: info.disc),
+            "track": padTwo(info.track),
+            "disc": padTwo(info.disc),
             "videoId": info.videoId
         ].mapValues { $0.replacingOccurrences(of: "/", with: " ") }
 
