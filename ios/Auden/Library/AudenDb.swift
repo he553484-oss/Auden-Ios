@@ -24,7 +24,7 @@ public enum IdentSource {
     public static let manual = "MANUAL"
 }
 
-public struct TrackRecord: Codable, FetchableRecord, MutablePersistableRecord, Identifiable, Equatable, Sendable {
+public struct TrackRecord: Codable, FetchableRecord, MutablePersistableRecord, Identifiable, Hashable, Sendable {
     public static let databaseTableName = "track"
 
     public var id: Int64?
