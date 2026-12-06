@@ -13,10 +13,13 @@ public struct NowPlayingSheetView: View {
 
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
+    @State private var showLyrics = false
     @State private var showQueue = false
     @State private var showSleepTimer = false
     @State private var showAudioOptions = false
     @State private var showEqualizer = false
+    @ObservedObject private var lyricsController = ActiveLyricsController.shared
+    @ObservedObject private var lyricsPreferences = LyricsPreferences.shared
 
     public init(player: AudioPlayerEngine = .shared) {
         self.player = player
@@ -43,39 +46,73 @@ public struct NowPlayingSheetView: View {
                 reduceAnimation: theme.reduceAnimation
             )
 
-            VStack(spacing: 18) {
+            VStack(spacing: showLyrics ? 12 : 18) {
                 Capsule()
                     .fill(palette.onBackgroundVariant.opacity(0.45))
                     .frame(width: 40, height: 5)
                     .padding(.top, 10)
                     .onTapGesture { dismiss() }
 
-                Spacer(minLength: 4)
-
-                coverArtwork
-                    .scaleEffect(player.isPlaying ? 1.0 : 0.92)
-                    .animation(theme.reduceAnimation ? nil : .spring(response: 0.38, dampingFraction: 0.78), value: player.isPlaying)
-
-                VStack(spacing: 4) {
-                    Text(activeSong?.title ?? router.activeCoverPreset.title)
-                        .font(AppTypography.headlineMedium(theme.typography))
-                        .foregroundStyle(palette.onBackground)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-
-                    Text(activeSong?.artist ?? router.activeCoverPreset.artist)
-                        .font(AppTypography.bodyLarge())
-                        .foregroundStyle(palette.onBackgroundVariant)
-                        .lineLimit(1)
-
-                    if let streamInfo = player.activeStreamInfo {
-                        Text(streamInfo)
-                            .font(AppTypography.labelSmall())
-                            .foregroundStyle(palette.accent)
-                            .padding(.top, 2)
+                if showLyrics {
+                    HStack(spacing: 12) {
+                        if let song = activeSong {
+                            RemoteArtworkView(
+                                urlString: song.artworkAt(120) ?? song.thumbnailUrl,
+                                px: 120,
+                                cornerRadius: 8
+                            )
+                            .frame(width: 44, height: 44)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(activeSong?.title ?? router.activeCoverPreset.title)
+                                .font(AppTypography.titleMedium())
+                                .foregroundStyle(palette.onBackground)
+                                .lineLimit(1)
+                            Text(activeSong?.artist ?? router.activeCoverPreset.artist)
+                                .font(AppTypography.bodyMedium())
+                                .foregroundStyle(palette.onBackgroundVariant)
+                                .lineLimit(1)
+                        }
+                        Spacer()
                     }
+                    .padding(.top, 4)
+
+                    SyncedLyricsPanelView(
+                        player: player,
+                        lyrics: lyricsController,
+                        preferences: lyricsPreferences,
+                        palette: palette,
+                        reduceMotion: theme.reduceAnimation
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 4)
+
+                    coverArtwork
+                        .scaleEffect(player.isPlaying ? 1.0 : 0.92)
+                        .animation(theme.reduceAnimation ? nil : .spring(response: 0.38, dampingFraction: 0.78), value: player.isPlaying)
+
+                    VStack(spacing: 4) {
+                        Text(activeSong?.title ?? router.activeCoverPreset.title)
+                            .font(AppTypography.headlineMedium(theme.typography))
+                            .foregroundStyle(palette.onBackground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+
+                        Text(activeSong?.artist ?? router.activeCoverPreset.artist)
+                            .font(AppTypography.bodyLarge())
+                            .foregroundStyle(palette.onBackgroundVariant)
+                            .lineLimit(1)
+
+                        if let streamInfo = player.activeStreamInfo {
+                            Text(streamInfo)
+                                .font(AppTypography.labelSmall())
+                                .foregroundStyle(palette.accent)
+                                .padding(.top, 2)
+                        }
+                    }
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 12)
 
                 scrubberSection
 
@@ -83,7 +120,9 @@ public struct NowPlayingSheetView: View {
 
                 secondaryActionBar
 
-                outputDeviceFooter
+                if !showLyrics {
+                    outputDeviceFooter
+                }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 16)
@@ -242,7 +281,20 @@ public struct NowPlayingSheetView: View {
     }
 
     private var secondaryActionBar: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(theme.reduceAnimation ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
+                    showLyrics.toggle()
+                }
+            } label: {
+                Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(showLyrics ? palette.accent : palette.onBackground)
+                    .padding(9)
+                    .background(palette.elevated.opacity(0.65), in: Circle())
+            }
+            .accessibilityLabel(showLyrics ? "Ocultar letras" : "Mostrar letras")
+
             Button {
                 showEqualizer = true
             } label: {

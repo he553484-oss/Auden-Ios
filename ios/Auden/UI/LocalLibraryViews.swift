@@ -65,6 +65,9 @@ public struct LocalLibraryView: View {
                 case .playlists:
                     playlistsListView
                 }
+
+                LyricsBatchProgressBanner()
+                    .padding(.vertical, 4)
             }
         }
         .background(colors.background.ignoresSafeArea())
@@ -94,6 +97,12 @@ public struct LocalLibraryView: View {
                         identifier.start()
                     } label: {
                         Label("Identificar canciones con YTM", systemImage: "sparkle.magnifyingglass")
+                    }
+                    Button {
+                        let songs = indexer.tracks.map { $0.toSong() }
+                        LyricsBatchManager.shared.start(songs: songs, title: "Biblioteca local")
+                    } label: {
+                        Label("Buscar letras en lote", systemImage: "text.quote")
                     }
                     if !identifier.pendingReview.isEmpty {
                         Button {

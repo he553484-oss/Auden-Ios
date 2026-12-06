@@ -1,0 +1,201 @@
+// Auden — iOS port of Yahel0506/Auden (fork of BitChord)
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+import XCTest
+@testable import Auden
+
+final class LyricsTests: XCTestCase {
+
+    // MARK: - TTML Parsing
+
+    func testTtmlSyllablesBackgroundAndDuetAlignment() {
+        let ttml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+          <head>
+            <metadata>
+              <ttm:agent xml:id="v1" type="person"/>
+              <ttm:agent xml:id="v2" type="person"/>
+            </metadata>
+          </head>
+          <body>
+            <div>
+              <p begin="27.395" end="29.000" ttm:agent="v1">
+                <span begin="27.395" end="27.550">I </span>
+                <span begin="27.550" end="27.800">e</span><span begin="27.800" end="28.200">nough</span>
+                <span ttm:role="x-bg"><span begin="28.300" end="28.900">(ooh)</span></span>
+                <span ttm:role="x-translation" begin="27.395" end="28.200">yo suficiente</span>
+              </p>
+              <p begin="30.000" end="31.500" ttm:agent="v2">
+                <span begin="30.000" end="31.000">Answer</span>
+              </p>
+            </div>
+          </body>
+        </tt>
+        """
+        let lines = TtmlParser.parse(ttml)
+        XCTAssertEqual(lines.count, 3) // intro gap >= 4000ms + 2 lines
+        XCTAssertTrue(lines[0].isGap)
+
+        let first = lines[1]
+        XCTAssertEqual(first.text, "I enough")
+        XCTAssertEqual(first.alignment, .start)
+        XCTAssertEqual(first.words.count, 2)
+        XCTAssertEqual(first.words[1].text, "enough")
+        XCTAssertEqual(first.words[1].syllables.count, 2)
+        XCTAssertEqual(first.background?.text, "(ooh)")
+
+        let second = lines[2]
+        XCTAssertEqual(second.text, "Answer")
+        XCTAssertEqual(second.alignment, .end)
+    }
+
+    // MARK: - LRC & Enhanced A2 Roundtrip
+
+    func testEnhancedLrcAndHtmlEntityDecode() {
+        let raw = """
+        [00:10.00]<00:10.00>It&#x27;s <00:10.50>al<00:10.75>right <00:11.20>
+        [00:18.00]<00:18.00>Later
+        """
+        let lines = EnhancedLrcParser.parse(raw)
+        XCTAssertFalse(lines.isEmpty)
+        let firstSung = lines.first { !$0.isGap }
+        XCTAssertEqual(firstSung?.text, "It's alright")
+        XCTAssertEqual(firstSung?.words.count, 2)
+        XCTAssertEqual(firstSung?.words[1].syllables.count, 2)
+        XCTAssertTrue(lines.contains { $0.isGap && $0.timeMs > 0 })
+    }
+
+    func testRtlAlignmentRoundtripThroughEnhancedLrc() {
+        let word1 = LyricWord(startMs: 5000, endMs: 5500, text: "Hello")
+        let word2 = LyricWord(startMs: 5500, endMs: 6200, text: "world")
+        let line = LyricLine(timeMs: 5000, text: "Hello world", words: [word1, word2], alignment: .end)
+
+        let encoded = LyricsSerializer.toEnhancedLrc([line])
+        XCTAssertTrue(encoded.contains("<R>"))
+
+        let decoded = LrcParser.parse(encoded)
+        let restored = decoded.first { !$0.isGap }
+        XCTAssertEqual(restored?.alignment, .end)
+        XCTAssertEqual(restored?.words.map(\.text), ["Hello", "world"])
+    }
+
+    // MARK: - Karaoke & Unwrapper
+
+    func testKaraokeLrcAndJsonEnvelope() {
+        let payload = """
+        {"ok": true, "ttml": "[1000,1500](1000,500)Hel(1500,1000)lo (2500,400)you"}
+        """
+        let parsed = ProviderLyricsParser.parse(payload)
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.first?.text, "Hello you")
+        XCTAssertEqual(parsed?.first?.words.count, 2)
+    }
+
+    // MARK: - Background Vocals Split
+
+    func testTrailingBracketBackgroundVocalSplit() {
+        let lines = [
+            LyricLine(
+                timeMs: 1000,
+                text: "Hold on (hold on)",
+                words: [
+                    LyricWord(startMs: 1000, endMs: 1300, text: "Hold"),
+                    LyricWord(startMs: 1300, endMs: 1600, text: "on"),
+                    LyricWord(startMs: 1700, endMs: 2000, text: "(hold"),
+                    LyricWord(startMs: 2000, endMs: 2400, text: "on)")
+                ]
+            )
+        ].withBackgroundVocals()
+
+        XCTAssertEqual(lines[0].text, "Hold on")
+        XCTAssertEqual(lines[0].words.map(\.text), ["Hold", "on"])
+        XCTAssertEqual(lines[0].background?.text, "(hold on)")
+        XCTAssertEqual(lines[0].background?.words.map(\.text), ["(hold", "on)"])
+    }
+
+    // MARK: - Search Query Cleaning & LrcRed Matcher
+
+    func testQueryCleaning() {
+        XCTAssertEqual("Dracula (feat. JENNIE) [Official Video]".forLyricsSearch(), "Dracula")
+        XCTAssertEqual("Night Dancer (Sped Up)".forLyricsSearch(), "Night Dancer (Sped Up)")
+        XCTAssertEqual("Tame Impala - Topic".artistForLyricsSearch(), "Tame Impala")
+    }
+
+    func testLrcRedVersionAndDurationMatcher() {
+        let hits = [
+            LrcRedProvider.Hit(isrc: "GBUM71105678", title: "Track (Remix)", artist: "Artist", duration: 200.0),
+            LrcRedProvider.Hit(isrc: "USUG12400001", title: "Track (2011 Remaster)", artist: "Artist", duration: 201.0)
+        ]
+        let best = LrcRedProvider.best(hits: hits, title: "Track", artist: "Artist", durationMs: 200_000)
+        XCTAssertEqual(best?.isrc, "USUG12400001")
+    }
+
+    // MARK: - Embedded Container Tag Readers
+
+    func testId3UsltParsing() {
+        let lyricBytes = Array("[00:01.00]Hola mundo".utf8)
+        // Frame: USLT, size = 1(enc UTF-8) + 3(lang) + 1(null desc) + lyrics
+        let frameBody: [UInt8] = [3, 0x65, 0x6E, 0x67, 0] + lyricBytes
+        let fSize = UInt32(frameBody.count)
+        let frameHeader: [UInt8] = Array("USLT".utf8) + [
+            UInt8((fSize >> 24) & 0xFF),
+            UInt8((fSize >> 16) & 0xFF),
+            UInt8((fSize >> 8) & 0xFF),
+            UInt8(fSize & 0xFF),
+            0, 0
+        ]
+        let tagSize = frameHeader.count + frameBody.count
+        let id3Header: [UInt8] = Array("ID3".utf8) + [
+            3, 0, 0, // v2.3
+            0, 0, 0, UInt8(tagSize & 0x7F)
+        ]
+        let data = Data(id3Header + frameHeader + frameBody)
+        XCTAssertEqual(EmbeddedLyricsReader.fromBytes(data), "[00:01.00]Hola mundo")
+    }
+
+    func testMp4MoovLyricsAtomParsing() {
+        let lyrics = Array("[00:05.00]Test MP4".utf8)
+        let dataBoxSize = UInt32(16 + lyrics.count)
+        var dataBox: [UInt8] = [
+            UInt8((dataBoxSize >> 24) & 0xFF), UInt8((dataBoxSize >> 16) & 0xFF),
+            UInt8((dataBoxSize >> 8) & 0xFF), UInt8(dataBoxSize & 0xFF)
+        ]
+        dataBox += Array("data".utf8)
+        dataBox += [0, 0, 0, 1] // UTF-8 type flag
+        dataBox += [0, 0, 0, 0] // locale
+        dataBox += lyrics
+
+        let lyrAtom: [UInt8] = [0, 0, 0, UInt8(8 + dataBox.count), 0xA9, 0x6C, 0x79, 0x72] + dataBox
+        let moovSize = UInt32(8 + lyrAtom.count)
+        let moov: [UInt8] = [
+            UInt8((moovSize >> 24) & 0xFF), UInt8((moovSize >> 16) & 0xFF),
+            UInt8((moovSize >> 8) & 0xFF), UInt8(moovSize & 0xFF)
+        ] + Array("moov".utf8) + lyrAtom
+
+        let ftyp: [UInt8] = [0, 0, 0, 16] + Array("ftyp".utf8) + Array("M4A ".utf8) + [0, 0, 0, 0]
+        let blob = Data(ftyp + moov)
+        XCTAssertEqual(EmbeddedLyricsReader.fromBytes(blob), "[00:05.00]Test MP4")
+    }
+
+    // MARK: - GRDB Persistence
+
+    func testLyricsStoreVariantsAndPerSongOffset() throws {
+        let db = try AudenDb.inMemory()
+        let store = LyricsStore(db: db)
+        let lines = [LyricLine(timeMs: 1000, text: "Line one")]
+        let artifact = LyricsArtifact(source: .lrclib, format: .lrc, content: "[00:01.00]Line one", lines: lines)
+
+        try store.save(songKey: "song-1", artifact: artifact, makeActive: true)
+        try store.setOffset(songKey: "song-1", offsetMs: -300)
+
+        let variants = try store.variants(songKey: "song-1")
+        XCTAssertEqual(variants.count, 1)
+        XCTAssertEqual(try store.activeProvider(songKey: "song-1"), .lrclib)
+        XCTAssertEqual(try store.offset(songKey: "song-1"), -300)
+
+        try store.delete(songKey: "song-1", provider: .lrclib)
+        XCTAssertTrue(try store.variants(songKey: "song-1").isEmpty)
+        XCTAssertNil(try store.activeProvider(songKey: "song-1"))
+    }
+}

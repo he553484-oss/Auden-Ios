@@ -11,8 +11,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 1 · Base, navegación y tema | ✅ Hecho | Proyecto XcodeGen, CI macOS en verde, tabs, tema Apple Music claro/oscuro, paleta portada, backdrop blur |
 | Fase 2 · Streaming YouTube Music | ✅ Hecho | InnerTube API, StreamResolver, búsqueda + sugerencias, Home híbrido, álbumes, artistas, playlists, cuenta WKWebView |
 | Fase 3 · Reproductor | ✅ Hecho | AVAudioEngine doble deck, cola 3 niveles, gapless, crossfade, velocidad 0.5-2x, sleep timer, EQ 10 bandas, skip silence, Now Playing + bloqueo + indicador de salida |
-| Fase 4 · Biblioteca local | 🔄 En verificación | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador incremental, playlists locales con mosaicos, identificación YTM |
-| Fase 5 · Letras | ⏳ Pendiente | LRCLIB, Musixmatch, Genius, KuGou, Megalobiz, BetterLyrics, PaxSenix, animación por palabra, proveedor/offset por canción, lote, `.lrc`/`.ttml`/tags |
+| Fase 4 · Biblioteca local | ✅ Hecho | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador incremental, playlists locales con mosaicos, identificación YTM |
+| Fase 5 · Letras | 🔄 En verificación | 13 proveedores (`lrc.red`, BiniLyrics, BetterLyrics, Portato, LyricsPlus, SimpMusic, Unison, YT Captions, YTM, Megalobiz, KuGou, LRCLIB, Genius), animación Apple Music por palabra/sílaba, offset y proveedor por canción, lote, `.lrc`/`.ttml` y tags embebidos |
 | Fase 6 · Descargas | ⏳ Pendiente | Cola persistente con backoff, pausa, concurrencia, plantillas de carpeta, tags, `cover.jpg` + letras en Archivos, `AVAssetExportSession` |
 | Fase 7 · Auden DJ | ⏳ Pendiente | Sets temáticos en Home, motivo hablado, Fish Audio ES/EN (`FISH_API_KEY`) con fallback texto |
 | Fase 8 · Spotify | ⏳ Pendiente | Importación solo lectura, coincidencias recordadas con corrección manual, álbumes, artistas, playlists auto-actualizables |
@@ -61,9 +61,18 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `TrackIdentifier.swift` + `TrackMatcher.swift` (`YoutubeIdInName`, identificación automática YTM, cola de revisión y vinculación/desvinculación manual)
 - [x] Tests unitarios (`AudenDbTests`, `TrackIdentifierTests`)
 
+### Fase 5 — Letras
+- [x] `LyricsModels.swift` + `LyricsParsers.swift` (LRC, Enhanced A2 con entidades HTML y `<R>`, TTML sílabas/coros `x-bg`/duetos `ttm:agent`, Karaoke QRC/YRC)
+- [x] `LyricsProviders.swift` (`lrc.red`, `BiniLyrics` ISRC, `BetterLyrics` + `Portato`, `LyricsPlus` race 6 espejos, `SimpMusic`, `Unison`, `YouTube Captions`, `YouTube Music`, `Megalobiz`, `KuGou`, `LRCLIB`, `Genius`)
+- [x] `EmbeddedLyricsReader.swift` (sidecars `.lrc`/`.ttml` + tags MP4 `©lyr`/`BITCHORD_LYRICS`, MP3 `USLT`, FLAC VorbisComment, Matroska/WebM)
+- [x] `LyricsRepository.swift` + `LyricsStore.swift` (caché GRDB por proveedor, preferencia y offset por canción, búsqueda en lote `LyricsBatchManager`, importación `.lrc`/`.ttml`)
+- [x] `LyricsViews.swift` + integración en `NowPlayingSheetView` y Ajustes (animación palabra/sílaba estilo Apple Music, selector de proveedor, offset, prioridad arrastrable)
+- [x] Tests unitarios (`LyricsTests`)
+
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
 - Sin JIT; toda la lógica y DSP corren nativos en Swift/Accelerate/AVFoundation.
 - `AVAudioSession` `.playback` puede ser limitado por el host de LiveContainer en segundo plano; la app captura errores de sesión y sigue funcionando en primer plano.
+- Musixmatch y PaxSenix no tienen cliente directo separado en el upstream `Yahel0506/Auden`; sus catálogos quedan cubiertos mediante `LyricsPlus` y `Unison`.
 - Discord Rich Presence omitido en iOS (no aplica).
 - Descargas sin FFmpeg nativo en Fase 6 usarán `AVAssetExportSession`/AVFoundation (limitado a contenedores nativos Apple como M4A/MP4/WAV/MP3 según fuente).

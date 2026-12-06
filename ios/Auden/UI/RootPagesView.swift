@@ -782,6 +782,10 @@ public struct SettingsSectionView: View {
             .background(colors.background.ignoresSafeArea())
             .navigationTitle(category.title)
 
+        case .lyrics:
+            LyricsSettingsFormView(colors: colors, accent: accent)
+                .navigationTitle(category.title)
+
         default:
             FeatureStageView(
                 title: category.title,
@@ -789,6 +793,79 @@ public struct SettingsSectionView: View {
             )
             .background(colors.background.ignoresSafeArea())
         }
+    }
+}
+
+private struct LyricsSettingsFormView: View {
+    let colors: AppThemeColors
+    let accent: Color
+    @ObservedObject private var prefs = LyricsPreferences.shared
+
+    var body: some View {
+        List {
+            Section("Comportamiento") {
+                Toggle("Priorizar sincronización por palabra", isOn: $prefs.prioritizeSyllableSync)
+                VStack(alignment: .leading, spacing: 6) {
+                    let sec = Double(prefs.globalOffsetMs) / 1000.0
+                    Text(String(format: "Desfase global: %+.1f s (%d ms)", sec, prefs.globalOffsetMs))
+                        .font(AppTypography.bodyMedium().monospacedDigit())
+                    Slider(
+                        value: Binding(
+                            get: { Double(prefs.globalOffsetMs) },
+                            set: { prefs.globalOffsetMs = Int(($0 / 100.0).rounded() * 100) }
+                        ),
+                        in: -5000...5000,
+                        step: 100
+                    )
+                }
+            }
+            .listRowBackground(colors.surface)
+
+            Section {
+                ForEach(prefs.sourceOrder) { source in
+                    HStack(spacing: 12) {
+                        Button {
+                            prefs.toggleSource(source)
+                        } label: {
+                            Image(systemName: prefs.enabledSources.contains(source) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(prefs.enabledSources.contains(source) ? accent : colors.onSurfaceVariant)
+                                .font(.title3)
+                        }
+                        .buttonStyle(.plain)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(source.label)
+                                    .font(AppTypography.titleMedium())
+                                    .foregroundStyle(colors.onBackground)
+                                if source.wordSynced {
+                                    Text("Palabra")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(accent.opacity(0.18), in: Capsule())
+                                }
+                            }
+                            Text(source.detail)
+                                .font(AppTypography.labelSmall())
+                                .foregroundStyle(colors.onSurfaceVariant)
+                        }
+                    }
+                }
+                .onMove { indices, dest in
+                    prefs.moveSources(from: indices, to: dest)
+                }
+            } header: {
+                Text("Proveedores y orden")
+            } footer: {
+                Text("Arrastra para cambiar la prioridad y marca los proveedores habilitados.")
+            }
+            .listRowBackground(colors.surface)
+        }
+        .environment(\.editMode, .constant(.active))
+        .scrollContentBackground(.hidden)
+        .background(colors.background.ignoresSafeArea())
+        .tint(accent)
     }
 }
 

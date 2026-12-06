@@ -565,7 +565,22 @@ public struct BrowseDetailView: View {
                             }
                             .accessibilityLabel(lib.saved ? "Quitar de biblioteca" : "Guardar en biblioteca")
                         }
+
+                        if !songs.isEmpty {
+                            Button {
+                                LyricsBatchManager.shared.start(songs: songs, title: displayTitle)
+                            } label: {
+                                Image(systemName: "text.quote")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(palette.onBackground)
+                                    .frame(width: 42, height: 42)
+                                    .background(palette.elevated, in: Circle())
+                            }
+                            .accessibilityLabel("Buscar letras en lote")
+                        }
                     }
+
+                    LyricsBatchProgressBanner()
 
                     if let streamProbeText {
                         Text(streamProbeText)

@@ -50,11 +50,20 @@ jobs:
           echo "id=$SIM_ID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $SIM_ID"
 
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: ios/.spm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
       - name: Run Unit Tests
         run: |
           xcodebuild test \
             -project ios/Auden.xcodeproj \
             -scheme Auden \
+            -clonedSourcePackagesDirPath ios/.spm \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -66,6 +75,7 @@ jobs:
             -project ios/Auden.xcodeproj \
             -scheme Auden \
             -configuration Release \
+            -clonedSourcePackagesDirPath ios/.spm \
             -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
