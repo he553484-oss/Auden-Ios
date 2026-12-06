@@ -93,16 +93,17 @@ public struct SyncedLyricsPanelView: View {
     @State private var userPausedAutoScroll = false
     @State private var lastScrolledLineId: Int?
 
+    @MainActor
     public init(
-        player: AudioPlayerEngine = .shared,
-        lyrics: ActiveLyricsController = .shared,
-        preferences: LyricsPreferences = .shared,
+        player: AudioPlayerEngine? = nil,
+        lyrics: ActiveLyricsController? = nil,
+        preferences: LyricsPreferences? = nil,
         palette: ArtworkPalette,
         reduceMotion: Bool = false
     ) {
-        self.player = player
-        self.lyrics = lyrics
-        self.preferences = preferences
+        self.player = player ?? AudioPlayerEngine.shared
+        self.lyrics = lyrics ?? ActiveLyricsController.shared
+        self.preferences = preferences ?? LyricsPreferences.shared
         self.palette = palette
         self.reduceMotion = reduceMotion
     }
@@ -123,7 +124,7 @@ public struct SyncedLyricsPanelView: View {
                     } label: {
                         Label("Sincronizar", systemImage: "arrow.up.arrow.down.circle.fill")
                             .font(AppTypography.labelMedium())
-                            .foregroundStyle(palette.onAccent)
+                            .foregroundStyle(Color.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .background(palette.accent, in: Capsule())
@@ -746,8 +747,9 @@ public struct LyricsSourcesSettingsSheet: View {
 public struct LyricsBatchProgressBanner: View {
     @ObservedObject var batch: LyricsBatchManager
 
-    public init(batch: LyricsBatchManager = .shared) {
-        self.batch = batch
+    @MainActor
+    public init(batch: LyricsBatchManager? = nil) {
+        self.batch = batch ?? LyricsBatchManager.shared
     }
 
     public var body: some View {

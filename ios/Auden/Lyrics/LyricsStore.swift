@@ -249,14 +249,19 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     public init(
-        player: AudioPlayerEngine = .shared,
-        preferences: LyricsPreferences = .shared,
+        player: AudioPlayerEngine? = nil,
+        preferences: LyricsPreferences? = nil,
         store: LyricsStore = .shared
     ) {
-        self.preferences = preferences
+        let resolvedPlayer = player ?? AudioPlayerEngine.shared
+        self.preferences = preferences ?? LyricsPreferences.shared
         self.store = store
 
-        player.$currentSong
+        Publishers.CombineLatest(resolvedPlayer.$timeline, resolvedPlayer.$currentIndex)
+            .map { timeline, index -> Song? in
+                timeline.indices.contains(index) ? timeline[index] : nil
+            }
+            .removeDuplicates { $0?.videoId == $1?.videoId }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] song in
                 self?.onSongChanged(song)

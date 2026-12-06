@@ -579,7 +579,7 @@ public extension String {
     func forLyricsSearch() -> String {
         var name = self
         for pattern in Self.lyricsCreditPatterns {
-            name = pattern.replacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: " ")
+            name = pattern.stringByReplacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: " ")
         }
         let collapsed = name.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
