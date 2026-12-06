@@ -16,13 +16,23 @@ public struct AudenBackupLibraryData: Codable, Sendable {
     public let playEvents: [PlayEventRecord]
 }
 
+public struct AudenBackupDownloadSettings: Codable, Sendable {
+    public let folderTemplate: String
+    public let maxConcurrency: Int
+    public let wifiOnly: Bool
+    public let saveCoverJpg: Bool
+    public let saveLyricsSidecar: Bool
+    public let remuxWithAVFoundation: Bool
+    public let maxKbps: Int
+}
+
 public struct AudenBackupSettings: Codable, Sendable {
     public let themeMode: String
     public let accentId: String
     public let pureBlack: Bool
     public let listenTogetherNickname: String
     public let listenTogetherCustomServer: String
-    public let downloadSettings: DownloadSettings
+    public let downloadSettings: AudenBackupDownloadSettings
     public let scrobbleSettings: ScrobbleSettings
 }
 
@@ -45,6 +55,7 @@ public enum LibraryBackupManager {
     public static let legacyAppTag = "BitChord"
     public static let schemaVersion = 1
 
+    @MainActor
     public static func exportBackup(db: AudenDb? = nil) throws -> Data {
         let database = db ?? AudenDb.shared
         let lib = try database.dbQueue.read { conn in
@@ -61,13 +72,22 @@ public enum LibraryBackupManager {
             )
         }
         let defaults = UserDefaults.standard
+        let dl = DownloadSettings.shared
         let settings = AudenBackupSettings(
             themeMode: defaults.string(forKey: "auden.theme.mode") ?? "system",
             accentId: defaults.string(forKey: "auden.theme.accent") ?? "crimson",
             pureBlack: defaults.bool(forKey: "auden.theme.pureBlack"),
             listenTogetherNickname: defaults.string(forKey: ListenTogetherClient.nicknameKey) ?? "",
             listenTogetherCustomServer: defaults.string(forKey: ListenTogetherClient.customServerKey) ?? "",
-            downloadSettings: DownloadManager.shared.settings,
+            downloadSettings: AudenBackupDownloadSettings(
+                folderTemplate: dl.folderTemplate,
+                maxConcurrency: dl.maxConcurrency,
+                wifiOnly: dl.wifiOnly,
+                saveCoverJpg: dl.saveCoverJpg,
+                saveLyricsSidecar: dl.saveLyricsSidecar,
+                remuxWithAVFoundation: dl.remuxWithAVFoundation,
+                maxKbps: dl.maxKbps
+            ),
             scrobbleSettings: ScrobblingService.shared.settings
         )
         let formatter = ISO8601DateFormatter()
@@ -83,6 +103,7 @@ public enum LibraryBackupManager {
         return try enc.encode(file)
     }
 
+    @MainActor
     public static func exportToFilesDirectory(db: AudenDb? = nil) throws -> URL {
         let data = try exportBackup(db: db)
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -140,7 +161,17 @@ public enum LibraryBackupManager {
         defaults.set(decoded.settings.pureBlack, forKey: "auden.theme.pureBlack")
         defaults.set(decoded.settings.listenTogetherNickname, forKey: ListenTogetherClient.nicknameKey)
         defaults.set(decoded.settings.listenTogetherCustomServer, forKey: ListenTogetherClient.customServerKey)
-        DownloadManager.shared.updateSettings(decoded.settings.downloadSettings)
+
+        let dl = DownloadSettings.shared
+        let savedDl = decoded.settings.downloadSettings
+        dl.folderTemplate = savedDl.folderTemplate
+        dl.maxConcurrency = savedDl.maxConcurrency
+        dl.wifiOnly = savedDl.wifiOnly
+        dl.saveCoverJpg = savedDl.saveCoverJpg
+        dl.saveLyricsSidecar = savedDl.saveLyricsSidecar
+        dl.remuxWithAVFoundation = savedDl.remuxWithAVFoundation
+        dl.maxKbps = savedDl.maxKbps
+
         ScrobblingService.shared.updateSettings(decoded.settings.scrobbleSettings)
         LocalPlaylistsStore.shared.reload()
 
