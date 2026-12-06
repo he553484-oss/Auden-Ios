@@ -9,8 +9,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 |---|---|---|
 | Paso 0 · Decisión técnica | ✅ Hecho | SwiftUI iOS 16+ + GRDB (`docs/IOS_PORT_PLAN.md`) |
 | Fase 1 · Base, navegación y tema | ✅ Hecho | Proyecto XcodeGen, CI macOS en verde, tabs, tema Apple Music claro/oscuro, paleta portada, backdrop blur |
-| Fase 2 · Streaming YouTube Music | 🔄 En verificación | InnerTube API, StreamResolver, búsqueda + sugerencias, Home híbrido, álbumes, artistas, playlists, cuenta WKWebView |
-| Fase 3 · Reproductor | ⏳ Pendiente | AVFoundation/AVAudioEngine, cola, gapless, crossfade, velocidad, sleep timer, EQ, skip silence, Now Playing + pantalla de bloqueo |
+| Fase 2 · Streaming YouTube Music | ✅ Hecho | InnerTube API, StreamResolver, búsqueda + sugerencias, Home híbrido, álbumes, artistas, playlists, cuenta WKWebView |
+| Fase 3 · Reproductor | 🔄 En verificación | AVAudioEngine doble deck, cola 3 niveles, gapless, crossfade, velocidad 0.5-2x, sleep timer, EQ 10 bandas, skip silence, Now Playing + bloqueo + indicador de salida |
 | Fase 4 · Biblioteca local | ⏳ Pendiente | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador, playlists locales, vínculo con streaming |
 | Fase 5 · Letras | ⏳ Pendiente | LRCLIB, Musixmatch, Genius, KuGou, Megalobiz, BetterLyrics, PaxSenix, animación por palabra, proveedor/offset por canción, lote, `.lrc`/`.ttml`/tags |
 | Fase 6 · Descargas | ⏳ Pendiente | Cola persistente con backoff, pausa, concurrencia, plantillas de carpeta, tags, `cover.jpg` + letras en Archivos, `AVAssetExportSession` |
@@ -43,6 +43,15 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `YtMusicAuthStore.swift` (sesión en sandbox + login `WKWebView` + selector de canal de marca)
 - [x] UI de Inicio, Explorar, Biblioteca, Buscar, Álbum/Playlist y Artista con backdrop blur por portada
 - [x] Tests unitarios (`InnertubeParserTests`, `HomeComposerTests`, `StreamResolverTests`)
+
+### Fase 3 — Reproductor
+- [x] `AudioPlayerEngine.swift` (doble deck `AVAudioEngine`, gapless, crossfade potencia constante, velocidad `0.5x–2.0x`, saltar silencios por RMS, caché M4A + fallback `AVPlayer`)
+- [x] `QueueTimeline.swift` (cola 3 niveles `USER_QUEUE`/`CONTEXT`/`AUTOPLAY`, saltos, shuffle, repetición, AutoPlay)
+- [x] `EqualizerEngine.swift` + `EqualizerView` (10 slots paramétricos/shelves, 17 preajustes, modo Tono 2D, balance L/R, `PeakLimiter`, preamp)
+- [x] `SleepTimerManager.swift` + `SleepTimerSheetView` (15/30/45/60 min, slider 5–720 min, tras canción actual, fade-out 30s)
+- [x] `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` (controles y carátula en pantalla de bloqueo)
+- [x] `AudioOutputMonitor.swift` + `AVRoutePickerView` (indicador de salida y selector AirPlay/Bluetooth/Cable/USB)
+- [x] Tests unitarios (`EqualizerEngineTests`, `QueueTimelineTests`, `SleepTimerTests`)
 
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).

@@ -555,6 +555,8 @@ public struct RouteDestinationView: View {
             MoodDetailView(mood: mood)
         case .shelfShowAll(let shelf):
             ShelfShowAllView(shelf: shelf)
+        case .equalizer:
+            EqualizerView()
         default:
             FeatureStageView(
                 title: route.title,

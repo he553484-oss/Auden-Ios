@@ -687,16 +687,13 @@ public struct BrowseDetailView: View {
     }
 
     private func selectAndProbe(_ song: Song) {
-        router.selectSong(song, artworkController: artworkController)
-        streamProbeText = "Resolviendo flujo..."
-        Task {
-            do {
-                let resolved = try await StreamResolver.shared.resolve(videoId: song.videoId)
-                streamProbeText = "Listo (\(resolved.clientName) · \(resolved.kbps) kbps)"
-            } catch {
-                streamProbeText = error.localizedDescription
-            }
-        }
+        let idx = songs.firstIndex(where: { $0.videoId == song.videoId }) ?? 0
+        router.playContext(
+            songs: songs,
+            startIndex: idx,
+            artworkController: artworkController,
+            source: QueueSource(title: displayTitle, type: .browse, id: browseId)
+        )
     }
 }
 

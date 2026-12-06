@@ -130,8 +130,19 @@ public final class AppRouter: ObservableObject {
         }
     }
 
-    public func selectSong(_ song: Song, artworkController: ArtworkController) {
+    public func selectSong(_ song: Song, artworkController: ArtworkController, source: QueueSource = QueueSource(title: "Auden", type: .home)) {
         activeSong = song
+        AudioPlayerEngine.shared.playSong(song, source: source)
+        if let urlStr = song.artworkAt(Song.cardArtPx), let url = URL(string: urlStr) {
+            artworkController.load(source: .remote(url))
+        }
+    }
+
+    public func playContext(songs: [Song], startIndex: Int, artworkController: ArtworkController, source: QueueSource) {
+        guard songs.indices.contains(startIndex) else { return }
+        let song = songs[startIndex]
+        activeSong = song
+        AudioPlayerEngine.shared.playContext(songs: songs, startIndex: startIndex, source: source)
         if let urlStr = song.artworkAt(Song.cardArtPx), let url = URL(string: urlStr) {
             artworkController.load(source: .remote(url))
         }

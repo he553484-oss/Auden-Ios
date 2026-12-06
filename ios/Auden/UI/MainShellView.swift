@@ -8,6 +8,7 @@ public struct MainShellView: View {
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
     @EnvironmentObject private var authStore: YtMusicAuthStore
+    @EnvironmentObject private var player: AudioPlayerEngine
     @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
@@ -16,13 +17,6 @@ public struct MainShellView: View {
     private var colors: AppThemeColors { .resolve(isDark: isDark) }
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var navAccent: Color { theme.accent.navColor(isLightTheme: !isDark) }
-
-    private var activePalette: ArtworkPalette {
-        if theme.dynamicArtworkTheme {
-            return artworkController.palette(isDark: isDark, fallbackAccent: accent)
-        }
-        return ArtworkPalette.fallback(isDark: isDark, accent: accent)
-    }
 
     public var body: some View {
         ZStack(alignment: .bottom) {
@@ -44,15 +38,10 @@ public struct MainShellView: View {
                 .environmentObject(authStore)
         }
         .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
-            NowPlayingBackdropSheet(
-                palette: activePalette,
-                song: router.activeSong,
-                preset: router.activeCoverPreset,
-                isDark: isDark
-            )
-            .environmentObject(router)
-            .environmentObject(theme)
-            .environmentObject(artworkController)
+            NowPlayingSheetView(player: player)
+                .environmentObject(router)
+                .environmentObject(theme)
+                .environmentObject(artworkController)
         }
         .onAppear {
             if artworkController.image == nil {
@@ -87,61 +76,86 @@ public struct MainShellView: View {
         }
     }
 
+    private var activeSong: Song? { player.currentSong ?? router.activeSong }
+
     private var miniPlayerBar: some View {
-        Button {
-            router.isNowPlayingPresented = true
-        } label: {
-            HStack(spacing: 12) {
-                if let song = router.activeSong {
-                    RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
-                        .frame(width: 40, height: 40)
-                } else {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: router.activeCoverPreset.gradientColors,
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+        HStack(spacing: 12) {
+            Button {
+                router.isNowPlayingPresented = true
+            } label: {
+                HStack(spacing: 12) {
+                    if let song = activeSong {
+                        RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
+                            .frame(width: 40, height: 40)
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: router.activeCoverPreset.gradientColors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
-                        .frame(width: 40, height: 40)
-                        .overlay(
-                            Image(systemName: "music.note")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.9))
-                        )
+                            .frame(width: 40, height: 40)
+                            .overlay(
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            )
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activeSong?.title ?? router.activeCoverPreset.title)
+                            .font(AppTypography.titleMedium(theme.typography))
+                            .foregroundStyle(colors.onBackground)
+                            .lineLimit(1)
+                        Text(activeSong?.artist ?? router.activeCoverPreset.artist)
+                            .font(AppTypography.labelMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
                 }
+            }
+            .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(router.activeSong?.title ?? router.activeCoverPreset.title)
-                        .font(AppTypography.titleMedium(theme.typography))
-                        .foregroundStyle(colors.onBackground)
-                        .lineLimit(1)
-                    Text(router.activeSong?.artist ?? router.activeCoverPreset.artist)
-                        .font(AppTypography.labelMedium())
-                        .foregroundStyle(colors.onSurfaceVariant)
-                        .lineLimit(1)
+            Button {
+                player.togglePlayPause()
+            } label: {
+                Group {
+                    if player.playbackState == .loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(colors.onBackground)
+                    }
                 }
+                .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
 
-                Spacer()
-
-                Image(systemName: "play.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(colors.onBackground)
+            Button {
+                player.nextTrack()
+            } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(colors.onSurfaceVariant)
+                    .frame(width: 28, height: 28)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(colors.outline.opacity(0.6), lineWidth: 0.5)
-            )
-            .shadow(color: .black.opacity(isDark ? 0.35 : 0.10), radius: 14, y: 6)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Siguiente")
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(colors.outline.opacity(0.6), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(isDark ? 0.35 : 0.10), radius: 14, y: 6)
         .accessibilityLabel("Mini reproductor")
     }
 
@@ -322,95 +336,3 @@ private struct AccountSheetView: View {
     }
 }
 
-private struct NowPlayingBackdropSheet: View {
-    let palette: ArtworkPalette
-    let song: Song?
-    let preset: ArtworkPresetSample
-    let isDark: Bool
-
-    @EnvironmentObject private var router: AppRouter
-    @EnvironmentObject private var theme: ThemeSettings
-    @EnvironmentObject private var artworkController: ArtworkController
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            FullCoverBlurredBackdrop(
-                image: artworkController.image,
-                palette: palette,
-                topBandLuminance: artworkController.seed?.topBandLuminance,
-                isDark: isDark,
-                reduceAnimation: theme.reduceAnimation
-            )
-
-            VStack(spacing: 26) {
-                Capsule()
-                    .fill(palette.onBackgroundVariant.opacity(0.45))
-                    .frame(width: 40, height: 5)
-                    .padding(.top, 12)
-                    .onTapGesture { dismiss() }
-
-                Spacer()
-
-                if let song {
-                    RemoteArtworkView(urlString: song.artworkAt(Song.playerArtPx), px: Song.playerArtPx, cornerRadius: 22)
-                        .aspectRatio(1, contentMode: .fit)
-                        .frame(maxWidth: 310)
-                        .shadow(color: .black.opacity(0.45), radius: 28, y: 16)
-                } else {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: preset.gradientColors,
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .aspectRatio(1, contentMode: .fit)
-                        .frame(maxWidth: 310)
-                        .overlay(
-                            Image(systemName: "music.note")
-                                .font(.system(size: 76, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
-                        )
-                        .shadow(color: .black.opacity(0.45), radius: 28, y: 16)
-                }
-
-                VStack(spacing: 6) {
-                    Text(song?.title ?? preset.title)
-                        .font(AppTypography.headlineMedium(theme.typography))
-                        .foregroundStyle(palette.onBackground)
-                        .multilineTextAlignment(.center)
-                    Text(song?.artist ?? preset.artist)
-                        .font(AppTypography.bodyLarge())
-                        .foregroundStyle(palette.onBackgroundVariant)
-                        .multilineTextAlignment(.center)
-                }
-
-                HStack(spacing: 42) {
-                    Image(systemName: "backward.fill")
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 40, weight: .semibold))
-                    Image(systemName: "forward.fill")
-                }
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(palette.onBackground)
-
-                Spacer()
-
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Cerrar")
-                        .font(AppTypography.labelMedium())
-                        .foregroundStyle(palette.onBackground)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(palette.elevated.opacity(0.75), in: Capsule())
-                }
-                .padding(.bottom, 20)
-            }
-            .padding(.horizontal, 24)
-        }
-    }
-}
