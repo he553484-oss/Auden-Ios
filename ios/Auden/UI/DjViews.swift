@@ -35,11 +35,11 @@ public struct DjHubView: View {
                         Image(systemName: "text.bubble")
                             .foregroundStyle(accent)
                         Text(err.localizedDescription)
-                            .font(AppTypography.labelSmall())
+                            .audenFont(.labelSmall)
                             .foregroundStyle(colors.onSurfaceVariant)
                         Spacer()
                         Button("Configurar") { showVoiceSheet = true }
-                            .font(AppTypography.labelMedium())
+                            .audenFont(.labelMedium)
                             .foregroundStyle(accent)
                     }
                     .padding(12)
@@ -48,7 +48,7 @@ public struct DjHubView: View {
 
                 if let prob = dj.problem {
                     Text(problemText(prob))
-                        .font(AppTypography.bodyMedium())
+                        .audenFont(.bodyMedium)
                         .foregroundStyle(colors.accentRed)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,7 +91,7 @@ public struct DjHubView: View {
         .overlay(alignment: .bottom) {
             if let toast = savedToast {
                 Text(toast)
-                    .font(AppTypography.labelMedium())
+                    .audenFont(.labelMedium)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(colors.surface, in: Capsule())
@@ -143,7 +143,7 @@ public struct DjHubView: View {
                     Button(chip) {
                         Task { await dj.steer(rawRequest: chip) }
                     }
-                    .font(AppTypography.labelSmall())
+                    .audenFont(.labelSmall)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(colors.surfaceVariant.opacity(0.8), in: Capsule())
@@ -157,19 +157,19 @@ public struct DjHubView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(dj.activeThemeTitle ?? "Sesión DJ", systemImage: "dot.radiowaves.left.and.right")
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                     .foregroundStyle(accent)
                 Spacer()
                 if dj.isRunning {
                     Button("Detener") { dj.stop() }
-                        .font(AppTypography.labelMedium())
+                        .audenFont(.labelMedium)
                         .foregroundStyle(colors.accentRed)
                 }
             }
 
             if let script = dj.currentScriptText {
                 Text("“\(script)”")
-                    .font(AppTypography.bodyMedium())
+                    .audenFont(.bodyMedium)
                     .foregroundStyle(colors.onSurface)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -179,7 +179,7 @@ public struct DjHubView: View {
                     Task { await dj.moreLikeThis() }
                 } label: {
                     Label("Más de esto", systemImage: "hand.thumbsup")
-                        .font(AppTypography.labelMedium())
+                        .audenFont(.labelMedium)
                 }
                 .buttonStyle(.bordered)
                 .tint(accent)
@@ -188,7 +188,7 @@ public struct DjHubView: View {
                     Task { await dj.lessLikeThis() }
                 } label: {
                     Label("Menos de esto", systemImage: "hand.thumbsdown")
-                        .font(AppTypography.labelMedium())
+                        .audenFont(.labelMedium)
                 }
                 .buttonStyle(.bordered)
 
@@ -218,7 +218,7 @@ public struct DjHubView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(section.title)
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                     .foregroundStyle(colors.onBackground)
                 Spacer()
                 if section == .explore || section == .comeBack {
@@ -262,11 +262,11 @@ public struct DjHubView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                                 Text(card.title)
-                                    .font(AppTypography.labelMedium())
+                                    .audenFont(.labelMedium)
                                     .foregroundStyle(colors.onSurface)
                                     .lineLimit(1)
                                 Text(card.subtitle)
-                                    .font(AppTypography.labelSmall())
+                                    .audenFont(.labelSmall)
                                     .foregroundStyle(colors.onSurfaceVariant)
                                     .lineLimit(1)
                             }
@@ -282,7 +282,7 @@ public struct DjHubView: View {
     private var savedSetsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Sets recientes y guardados")
-                .font(AppTypography.titleMedium())
+                .audenFont(.titleMedium)
                 .foregroundStyle(colors.onBackground)
 
             ForEach(dj.savedSets.prefix(8)) { entry in
@@ -292,11 +292,11 @@ public struct DjHubView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.title)
-                                .font(AppTypography.bodyMedium())
+                                .audenFont(.bodyMedium)
                                 .foregroundStyle(colors.onSurface)
                             if !entry.subtitle.isEmpty {
                                 Text(entry.subtitle)
-                                    .font(AppTypography.labelSmall())
+                                    .audenFont(.labelSmall)
                                     .foregroundStyle(colors.onSurfaceVariant)
                                     .lineLimit(1)
                             }
@@ -323,10 +323,10 @@ public struct DjHubView: View {
                 .font(.system(size: 38))
                 .foregroundStyle(accent)
             Text("Necesitas al menos unas canciones locales o escuchadas")
-                .font(AppTypography.titleMedium())
+                .audenFont(.titleMedium)
                 .multilineTextAlignment(.center)
             Text("Puedes escribir directamente lo que quieres escuchar arriba (ej. artista, género o estado de ánimo).")
-                .font(AppTypography.labelSmall())
+                .audenFont(.labelSmall)
                 .foregroundStyle(colors.onSurfaceVariant)
                 .multilineTextAlignment(.center)
         }

@@ -94,7 +94,7 @@ public struct SongRowView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
                             Text(song.title)
-                                .font(AppTypography.titleMedium())
+                                .audenFont(.titleMedium)
                                 .foregroundStyle(isPlaying ? accent : colors.onBackground)
                                 .lineLimit(1)
                             if song.isExplicit == true {
@@ -107,7 +107,7 @@ public struct SongRowView: View {
                             }
                         }
                         Text(song.artist)
-                            .font(AppTypography.bodyMedium())
+                            .audenFont(.bodyMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                             .lineLimit(1)
                     }
@@ -116,7 +116,7 @@ public struct SongRowView: View {
 
                     if let duration = song.durationText {
                         Text(duration)
-                            .font(AppTypography.labelMedium())
+                            .audenFont(.labelMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
                 }
@@ -158,17 +158,17 @@ public struct HomeShelfSectionView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if !shelf.subtitle.isEmpty {
                         Text(shelf.subtitle)
-                            .font(AppTypography.labelMedium())
+                            .audenFont(.labelMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
                     Text(shelf.title)
-                        .font(AppTypography.headlineMedium())
+                        .audenFont(.headlineMedium)
                         .foregroundStyle(colors.onBackground)
                 }
                 Spacer()
                 if shelf.items.count > 4 {
                     Button("Ver todo", action: onShowAll)
-                        .font(AppTypography.labelMedium())
+                        .audenFont(.labelMedium)
                         .foregroundStyle(accent)
                 }
             }
@@ -189,11 +189,11 @@ public struct HomeShelfSectionView: View {
                                 .frame(width: 52, height: 52)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
-                                        .font(AppTypography.titleMedium())
+                                        .audenFont(.titleMedium)
                                         .foregroundStyle(colors.onBackground)
                                         .lineLimit(1)
                                     Text(item.subtitle)
-                                        .font(AppTypography.bodyMedium())
+                                        .audenFont(.bodyMedium)
                                         .foregroundStyle(colors.onSurfaceVariant)
                                         .lineLimit(1)
                                 }
@@ -226,12 +226,12 @@ public struct HomeShelfSectionView: View {
                                     .frame(width: cardWidth, height: cardHeight)
 
                                     Text(item.title)
-                                        .font(AppTypography.titleMedium())
+                                        .audenFont(.titleMedium)
                                         .foregroundStyle(colors.onBackground)
                                         .lineLimit(1)
                                     if !item.subtitle.isEmpty {
                                         Text(item.subtitle)
-                                            .font(AppTypography.labelMedium())
+                                            .audenFont(.labelMedium)
                                             .foregroundStyle(colors.onSurfaceVariant)
                                             .lineLimit(1)
                                     }
@@ -533,12 +533,12 @@ public struct BrowseDetailView: View {
 
                     VStack(spacing: 4) {
                         Text(displayTitle)
-                            .font(AppTypography.headlineMedium(theme.typography))
+                            .audenFont(.headlineMedium)
                             .foregroundStyle(palette.onBackground)
                             .multilineTextAlignment(.center)
                         if !displaySubtitle.isEmpty {
                             Text(displaySubtitle)
-                                .font(AppTypography.bodyMedium())
+                                .audenFont(.bodyMedium)
                                 .foregroundStyle(palette.onBackgroundVariant)
                                 .multilineTextAlignment(.center)
                         }
@@ -551,7 +551,7 @@ public struct BrowseDetailView: View {
                             }
                         } label: {
                             Label("Reproducir", systemImage: "play.fill")
-                                .font(AppTypography.titleMedium())
+                                .audenFont(.titleMedium)
                                 .foregroundStyle(palette.onBackground)
                                 .padding(.horizontal, 22)
                                 .padding(.vertical, 11)
@@ -605,7 +605,7 @@ public struct BrowseDetailView: View {
 
                     if let streamProbeText {
                         Text(streamProbeText)
-                            .font(AppTypography.labelMedium())
+                            .audenFont(.labelMedium)
                             .foregroundStyle(palette.accent)
                             .multilineTextAlignment(.center)
                     }
@@ -614,7 +614,7 @@ public struct BrowseDetailView: View {
                         ProgressView().tint(palette.onBackground).padding(.top, 24)
                     } else if let errorMessage {
                         Text(errorMessage)
-                            .font(AppTypography.bodyMedium())
+                            .audenFont(.bodyMedium)
                             .foregroundStyle(palette.onBackgroundVariant)
                             .padding()
                     } else {
@@ -649,7 +649,7 @@ public struct BrowseDetailView: View {
                                         ProgressView().tint(palette.onBackground)
                                     } else {
                                         Text("Cargar más canciones")
-                                            .font(AppTypography.labelMedium())
+                                            .audenFont(.labelMedium)
                                             .foregroundStyle(palette.accent)
                                     }
                                 }
@@ -661,10 +661,10 @@ public struct BrowseDetailView: View {
                     if let desc = page?.description, !desc.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Acerca de")
-                                .font(AppTypography.titleMedium())
+                                .audenFont(.titleMedium)
                                 .foregroundStyle(palette.onBackground)
                             Text(desc)
-                                .font(AppTypography.bodyMedium())
+                                .audenFont(.bodyMedium)
                                 .foregroundStyle(palette.onBackgroundVariant)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -674,7 +674,7 @@ public struct BrowseDetailView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
-                .padding(.bottom, 150)
+                .padding(.bottom, AudenLayout.bottomScrollPadding)
             }
         }
         .navigationTitle(displayTitle)
@@ -791,13 +791,13 @@ public struct ArtistDetailView: View {
                         .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
 
                         Text(artistPage?.name ?? initialName)
-                            .font(AppTypography.displayLarge(theme.typography))
+                            .audenFont(.displayLarge)
                             .foregroundStyle(palette.onBackground)
                             .multilineTextAlignment(.center)
 
                         if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText {
                             Text(stats)
-                                .font(AppTypography.bodyMedium())
+                                .audenFont(.bodyMedium)
                                 .foregroundStyle(palette.onBackgroundVariant)
                         }
 
@@ -812,7 +812,7 @@ public struct ArtistDetailView: View {
                                 }
                             } label: {
                                 Text(sub.subscribed ? "Suscrito" : "Suscribirse")
-                                    .font(AppTypography.titleMedium())
+                                    .audenFont(.titleMedium)
                                     .foregroundStyle(palette.onBackground)
                                     .padding(.horizontal, 22)
                                     .padding(.vertical, 9)
@@ -830,7 +830,7 @@ public struct ArtistDetailView: View {
                         if !artistPage.songs.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Canciones populares")
-                                    .font(AppTypography.headlineMedium())
+                                    .audenFont(.headlineMedium)
                                     .foregroundStyle(palette.onBackground)
 
                                 let rowColors = AppThemeColors(
@@ -885,10 +885,10 @@ public struct ArtistDetailView: View {
                         if let desc = artistPage.description, !desc.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Acerca del artista")
-                                    .font(AppTypography.titleMedium())
+                                    .audenFont(.titleMedium)
                                     .foregroundStyle(palette.onBackground)
                                 Text(desc)
-                                    .font(AppTypography.bodyMedium())
+                                    .audenFont(.bodyMedium)
                                     .foregroundStyle(palette.onBackgroundVariant)
                             }
                             .padding(14)
@@ -898,7 +898,7 @@ public struct ArtistDetailView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
-                .padding(.bottom, 150)
+                .padding(.bottom, AudenLayout.bottomScrollPadding)
             }
         }
         .navigationTitle(artistPage?.name ?? initialName)
@@ -958,7 +958,7 @@ public struct MoodDetailView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
-            .padding(.bottom, 150)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle(mood.title)
@@ -1001,12 +1001,12 @@ public struct ShelfShowAllView: View {
                             )
                             .aspectRatio(1, contentMode: .fit)
                             Text(item.title)
-                                .font(AppTypography.titleMedium())
+                                .audenFont(.titleMedium)
                                 .foregroundStyle(colors.onBackground)
                                 .lineLimit(1)
                             if !item.subtitle.isEmpty {
                                 Text(item.subtitle)
-                                    .font(AppTypography.labelMedium())
+                                    .audenFont(.labelMedium)
                                     .foregroundStyle(colors.onSurfaceVariant)
                                     .lineLimit(1)
                             }
@@ -1017,7 +1017,7 @@ public struct ShelfShowAllView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
-            .padding(.bottom, 150)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle(shelf.title)

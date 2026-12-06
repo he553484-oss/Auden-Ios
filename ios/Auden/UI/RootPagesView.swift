@@ -31,7 +31,7 @@ public struct HomeRootView: View {
                 } else if let err = viewModel.errorMessage, viewModel.shelves.isEmpty {
                     VStack(spacing: 10) {
                         Text(err)
-                            .font(AppTypography.bodyMedium())
+                            .audenFont(.bodyMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                             .multilineTextAlignment(.center)
                         Button("Reintentar") {
@@ -61,7 +61,7 @@ public struct HomeRootView: View {
                                 ProgressView()
                             } else {
                                 Text("Cargar más recomendaciones")
-                                    .font(AppTypography.labelMedium())
+                                    .audenFont(.labelMedium)
                                     .foregroundStyle(accent)
                             }
                             Spacer()
@@ -72,7 +72,7 @@ public struct HomeRootView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Apariencia y Sistema")
-                        .font(AppTypography.titleLarge(theme.typography))
+                        .audenFont(.titleLarge)
                         .foregroundStyle(colors.onBackground)
 
                     QuickActionRow(
@@ -98,7 +98,7 @@ public struct HomeRootView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
-            .padding(.bottom, 150)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .refreshable {
             await viewModel.reload()
@@ -114,7 +114,7 @@ public struct HomeRootView: View {
     private var headerRow: some View {
         HStack {
             Text("Inicio")
-                .font(AppTypography.displayLarge(theme.typography))
+                .audenFont(.displayLarge)
                 .foregroundStyle(colors.onBackground)
             Spacer()
             Button {
@@ -145,10 +145,10 @@ public struct HomeRootView: View {
                     .background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Auden DJ")
-                        .font(AppTypography.titleMedium())
+                        .audenFont(.titleMedium)
                         .foregroundStyle(colors.onSurface)
                     Text(dj.currentScriptText ?? "Sets temáticos a tu medida y comentarios en voz")
-                        .font(AppTypography.labelSmall())
+                        .audenFont(.labelSmall)
                         .foregroundStyle(colors.onSurfaceVariant)
                         .lineLimit(1)
                 }
@@ -181,7 +181,7 @@ public struct ExploreRootView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 Text("Explorar")
-                    .font(AppTypography.displayLarge(theme.typography))
+                    .audenFont(.displayLarge)
                     .foregroundStyle(colors.onBackground)
 
                 if viewModel.isLoading && viewModel.moodSections.isEmpty && viewModel.newReleases.isEmpty {
@@ -200,7 +200,7 @@ public struct ExploreRootView: View {
                     if !viewModel.chartSongs.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Éxitos del momento")
-                                .font(AppTypography.headlineMedium())
+                                .audenFont(.headlineMedium)
                                 .foregroundStyle(colors.onBackground)
                             ForEach(viewModel.chartSongs.prefix(8)) { song in
                                 SongRowView(
@@ -218,7 +218,7 @@ public struct ExploreRootView: View {
                     ForEach(viewModel.moodSections) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(section.title)
-                                .font(AppTypography.headlineMedium())
+                                .audenFont(.headlineMedium)
                                 .foregroundStyle(colors.onBackground)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                                 ForEach(section.items.prefix(12)) { mood in
@@ -230,7 +230,7 @@ public struct ExploreRootView: View {
                                                 .fill(moodStripeColor(mood.stripeColor) ?? accent)
                                                 .frame(width: 4, height: 22)
                                             Text(mood.title)
-                                                .font(AppTypography.titleMedium())
+                                                .audenFont(.titleMedium)
                                                 .foregroundStyle(colors.onBackground)
                                                 .lineLimit(1)
                                             Spacer()
@@ -248,7 +248,7 @@ public struct ExploreRootView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
-            .padding(.bottom, 150)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .refreshable { await viewModel.reload() }
         .background(colors.background.ignoresSafeArea())
@@ -303,16 +303,16 @@ public struct LibraryRootView: View {
                 if !authStore.isSignedIn {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("YouTube Music")
-                            .font(AppTypography.headlineMedium())
+                            .audenFont(.headlineMedium)
                             .foregroundStyle(colors.onBackground)
                         Text("Inicia sesión para ver tus playlists, álbumes guardados, artistas y Me gusta.")
-                            .font(AppTypography.bodyMedium())
+                            .audenFont(.bodyMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                         Button {
                             router.isAccountSheetPresented = true
                         } label: {
                             Text("Iniciar sesión")
-                                .font(AppTypography.titleMedium())
+                                .audenFont(.titleMedium)
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 10)
@@ -341,10 +341,10 @@ public struct LibraryRootView: View {
                                     .overlay(Image(systemName: "heart.fill").foregroundStyle(accent))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Música que te gusta")
-                                        .font(AppTypography.titleMedium())
+                                        .audenFont(.titleMedium)
                                         .foregroundStyle(colors.onBackground)
                                     Text("\(lib.likedSongs.count) pistas cargadas")
-                                        .font(AppTypography.bodyMedium())
+                                        .audenFont(.bodyMedium)
                                         .foregroundStyle(colors.onSurfaceVariant)
                                 }
                                 Spacer()
@@ -369,7 +369,7 @@ public struct LibraryRootView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
-            .padding(.bottom, 150)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .refreshable {
             if authStore.isSignedIn { await viewModel.reload() }
@@ -430,7 +430,7 @@ public struct SearchRootView: View {
                                 }
                             } label: {
                                 Text(item.label)
-                                    .font(AppTypography.labelMedium())
+                                    .audenFont(.labelMedium)
                                     .foregroundStyle(selected ? .white : colors.onBackground)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 7)
@@ -455,7 +455,7 @@ public struct SearchRootView: View {
                                 ProgressView()
                             } else {
                                 Text("Cargar más resultados")
-                                    .font(AppTypography.labelMedium())
+                                    .audenFont(.labelMedium)
                                     .foregroundStyle(accent)
                             }
                         }
@@ -464,7 +464,7 @@ public struct SearchRootView: View {
                 } else if !viewModel.query.isEmpty {
                     if !viewModel.typeaheadResults.isEmpty {
                         Text("Coincidencias rápidas")
-                            .font(AppTypography.titleMedium())
+                            .audenFont(.titleMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                         ForEach(viewModel.typeaheadResults) { item in
                             searchResultRow(item)
@@ -472,7 +472,7 @@ public struct SearchRootView: View {
                     }
                     if !viewModel.suggestions.isEmpty {
                         Text("Sugerencias")
-                            .font(AppTypography.titleMedium())
+                            .audenFont(.titleMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                         ForEach(viewModel.suggestions, id: \.self) { suggestion in
                             Button {
@@ -496,7 +496,7 @@ public struct SearchRootView: View {
                             .font(.system(size: 38, weight: .semibold))
                             .foregroundStyle(colors.onSurfaceVariant)
                         Text("Busca canciones, álbumes, artistas y playlists")
-                            .font(AppTypography.titleMedium(theme.typography))
+                            .audenFont(.titleMedium)
                             .foregroundStyle(colors.onBackground)
                             .multilineTextAlignment(.center)
                     }
@@ -506,13 +506,13 @@ public struct SearchRootView: View {
 
                 if let error = viewModel.errorMessage {
                     Text(error)
-                        .font(AppTypography.bodyMedium())
+                        .audenFont(.bodyMedium)
                         .foregroundStyle(colors.accentRed)
                 }
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
-            .padding(.bottom, 150)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Buscar")
@@ -551,11 +551,11 @@ public struct SearchRootView: View {
                     .frame(width: 50, height: 50)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(browse.title)
-                            .font(AppTypography.titleMedium())
+                            .audenFont(.titleMedium)
                             .foregroundStyle(colors.onBackground)
                             .lineLimit(1)
                         Text(browse.subtitle)
-                            .font(AppTypography.bodyMedium())
+                            .audenFont(.bodyMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
                             .lineLimit(1)
                     }
@@ -681,10 +681,10 @@ public struct ReleaseDetailPreviewView: View {
 
                     VStack(spacing: 6) {
                         Text(title)
-                            .font(AppTypography.headlineMedium(theme.typography))
+                            .audenFont(.headlineMedium)
                             .foregroundStyle(palette.onBackground)
                         Text(subtitle)
-                            .font(AppTypography.bodyLarge())
+                            .audenFont(.bodyLarge)
                             .foregroundStyle(palette.onBackgroundVariant)
                     }
 
@@ -692,7 +692,7 @@ public struct ReleaseDetailPreviewView: View {
                         router.isNowPlayingPresented = true
                     } label: {
                         Label("Abrir reproductor", systemImage: "play.fill")
-                            .font(AppTypography.titleMedium(theme.typography))
+                            .audenFont(.titleMedium)
                             .foregroundStyle(palette.onBackground)
                             .padding(.horizontal, 26)
                             .padding(.vertical, 12)
@@ -701,7 +701,7 @@ public struct ReleaseDetailPreviewView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 24)
-                .padding(.bottom, 150)
+                .padding(.bottom, AudenLayout.bottomScrollPadding)
             }
         }
         .navigationTitle(title)
@@ -888,7 +888,7 @@ private struct LyricsSettingsFormView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let sec = Double(prefs.globalOffsetMs) / 1000.0
                     Text(String(format: "Desfase global: %+.1f s (%d ms)", sec, prefs.globalOffsetMs))
-                        .font(AppTypography.bodyMedium().monospacedDigit())
+                        .audenFont(.bodyMedium).monospacedDigit()
                     Slider(
                         value: Binding(
                             get: { Double(prefs.globalOffsetMs) },
@@ -916,7 +916,7 @@ private struct LyricsSettingsFormView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(source.label)
-                                    .font(AppTypography.titleMedium())
+                                    .audenFont(.titleMedium)
                                     .foregroundStyle(colors.onBackground)
                                 if source.wordSynced {
                                     Text("Palabra")
@@ -927,7 +927,7 @@ private struct LyricsSettingsFormView: View {
                                 }
                             }
                             Text(source.detail)
-                                .font(AppTypography.labelSmall())
+                                .audenFont(.labelSmall)
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
@@ -968,10 +968,10 @@ private struct QuickActionRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(AppTypography.titleMedium())
+                        .audenFont(.titleMedium)
                         .foregroundStyle(colors.onBackground)
                     Text(subtitle)
-                        .font(AppTypography.bodyMedium())
+                        .audenFont(.bodyMedium)
                         .foregroundStyle(colors.onSurfaceVariant)
                         .lineLimit(1)
                 }
@@ -1003,7 +1003,7 @@ private struct LibraryCategoryRow: View {
                     .foregroundStyle(accent)
                     .frame(width: 24)
                 Text(title)
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                     .foregroundStyle(colors.onBackground)
                 Spacer()
                 Image(systemName: "chevron.right")

@@ -166,7 +166,7 @@ public struct LocalLibraryView: View {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Indexando música local...")
-                    .font(AppTypography.labelMedium())
+                    .audenFont(.labelMedium)
                     .foregroundStyle(colors.onSurfaceVariant)
                 Spacer()
             }
@@ -176,7 +176,7 @@ public struct LocalLibraryView: View {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Identificando \(identifier.progress.done)/\(identifier.progress.total)...")
-                    .font(AppTypography.labelMedium())
+                    .audenFont(.labelMedium)
                     .foregroundStyle(accent)
                 Spacer()
             }
@@ -190,7 +190,7 @@ public struct LocalLibraryView: View {
                     Image(systemName: "wand.and.stars")
                         .foregroundStyle(accent)
                     Text("\(identifier.pendingReview.count) coincidencias sugeridas para revisar")
-                        .font(AppTypography.labelMedium())
+                        .audenFont(.labelMedium)
                         .foregroundStyle(colors.onBackground)
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -310,7 +310,7 @@ public struct LocalLibraryView: View {
                                 .foregroundStyle(colors.onBackground)
                             Spacer()
                             Text("\(group.tracks.count)")
-                                .font(AppTypography.labelMedium())
+                                .audenFont(.labelMedium)
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
@@ -341,13 +341,13 @@ public struct LocalLibraryView: View {
                                 Text(group.displayName)
                                     .foregroundStyle(colors.onBackground)
                                 Text(group.path)
-                                    .font(AppTypography.labelSmall())
+                                    .audenFont(.labelSmall)
                                     .foregroundStyle(colors.onSurfaceVariant)
                                     .lineLimit(1)
                             }
                             Spacer()
                             Text("\(group.tracks.count)")
-                                .font(AppTypography.labelMedium())
+                                .audenFont(.labelMedium)
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
@@ -377,7 +377,7 @@ public struct LocalLibraryView: View {
             Section("Playlists en este dispositivo") {
                 if lists.isEmpty {
                     Text("Aún no hay playlists locales. Crea una sin necesidad de cuenta.")
-                        .font(AppTypography.bodyMedium())
+                        .audenFont(.bodyMedium)
                         .foregroundStyle(colors.onSurfaceVariant)
                 } else {
                     ForEach(lists) { pl in
@@ -399,11 +399,11 @@ public struct LocalLibraryView: View {
                                                 .foregroundStyle(accent)
                                         }
                                         Text(pl.title)
-                                            .font(AppTypography.titleMedium())
+                                            .audenFont(.titleMedium)
                                             .foregroundStyle(colors.onBackground)
                                     }
                                     Text("\(pl.songs.count) canciones")
-                                        .font(AppTypography.labelMedium())
+                                        .audenFont(.labelMedium)
                                         .foregroundStyle(colors.onSurfaceVariant)
                                 }
                             }
@@ -432,10 +432,10 @@ public struct LocalLibraryView: View {
                 .font(.system(size: 38, weight: .semibold))
                 .foregroundStyle(colors.onSurfaceVariant)
             Text(title)
-                .font(AppTypography.titleLarge(theme.typography))
+                .audenFont(.titleLarge)
                 .foregroundStyle(colors.onBackground)
             Text(subtitle)
-                .font(AppTypography.bodyMedium())
+                .audenFont(.bodyMedium)
                 .foregroundStyle(colors.onSurfaceVariant)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
@@ -531,7 +531,7 @@ public struct LocalPlaylistDetailView: View {
                             .shadow(radius: 14)
 
                             Text(playlist.title)
-                                .font(AppTypography.headlineMedium(theme.typography))
+                                .audenFont(.headlineMedium)
                                 .foregroundStyle(colors.onBackground)
 
                             Button {
@@ -545,7 +545,7 @@ public struct LocalPlaylistDetailView: View {
                                 }
                             } label: {
                                 Label("Reproducir", systemImage: "play.fill")
-                                    .font(AppTypography.titleMedium())
+                                    .audenFont(.titleMedium)
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 24)
                                     .padding(.vertical, 10)
@@ -772,10 +772,10 @@ private struct TrackReviewQueueSheet: View {
                 ForEach(identifier.pendingReview) { record in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(record.title) — \(record.artist)")
-                            .font(AppTypography.titleMedium())
+                            .audenFont(.titleMedium)
                             .foregroundStyle(colors.onBackground)
                         Text("Sugerencia: \(record.suggestedTitle ?? "") · \(record.suggestedArtist ?? "")")
-                            .font(AppTypography.bodyMedium())
+                            .audenFont(.bodyMedium)
                             .foregroundStyle(accent)
                         HStack {
                             Button("Aceptar") {

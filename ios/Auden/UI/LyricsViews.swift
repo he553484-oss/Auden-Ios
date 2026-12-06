@@ -123,7 +123,7 @@ public struct SyncedLyricsPanelView: View {
                         lastScrolledLineId = nil
                     } label: {
                         Label("Sincronizar", systemImage: "arrow.up.arrow.down.circle.fill")
-                            .font(AppTypography.labelMedium())
+                            .audenFont(.labelMedium)
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -159,7 +159,7 @@ public struct SyncedLyricsPanelView: View {
                 ProgressView()
                     .tint(palette.onBackground)
                 Text("Buscando letras sincronizadas...")
-                    .font(AppTypography.bodyMedium())
+                    .audenFont(.bodyMedium)
                     .foregroundStyle(palette.onBackgroundVariant)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -169,7 +169,7 @@ public struct SyncedLyricsPanelView: View {
                     .font(.system(size: 38))
                     .foregroundStyle(palette.onBackgroundVariant.opacity(0.75))
                 Text(lyrics.statusError ?? "Sin letras disponibles")
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                     .foregroundStyle(palette.onBackground)
                     .multilineTextAlignment(.center)
                 HStack(spacing: 10) {
@@ -231,7 +231,7 @@ public struct SyncedLyricsPanelView: View {
                     .onChange(of: activeIndex) { target in
                         guard let target, !userPausedAutoScroll, lastScrolledLineId != target else { return }
                         lastScrolledLineId = target
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)) {
+                        withAnimation(reduceMotion ? nil : .audenLyric) {
                             proxy.scrollTo(target, anchor: .center)
                         }
                     }
@@ -250,12 +250,13 @@ public struct SyncedLyricsPanelView: View {
                             Color.clear.frame(height: 10)
                         } else if isGeniusSectionHeader(line.text) {
                             Text(line.text)
-                                .font(AppTypography.labelMedium().weight(.bold))
+                                .audenFont(.labelMedium).fontWeight(.bold)
                                 .foregroundStyle(palette.accent)
                                 .padding(.top, 8)
                         } else {
                             Text(line.text)
-                                .font(.system(size: 21, weight: .semibold, design: .rounded))
+                                .font(.system(size: 30, weight: .bold))
+                                .lineSpacing(3)
                                 .foregroundStyle(palette.onBackground.opacity(0.92))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -298,7 +299,7 @@ public struct SyncedLyricsPanelView: View {
                     textColor: palette.onBackground,
                     accentGlow: palette.accent,
                     alignment: hAlign,
-                    fontSize: 27,
+                    fontSize: 34,
                     reduceMotion: reduceMotion
                 )
 
@@ -310,12 +311,12 @@ public struct SyncedLyricsPanelView: View {
                             textColor: palette.onBackground.opacity(0.84),
                             accentGlow: palette.accent,
                             alignment: hAlign,
-                            fontSize: 18,
+                            fontSize: 23,
                             reduceMotion: reduceMotion
                         )
                     } else {
                         Text(bg.text)
-                            .font(.system(size: 18, weight: .semibold, design: .rounded))
+                            .font(.system(size: 23, weight: .medium))
                             .foregroundStyle(palette.onBackground.opacity(0.76))
                             .multilineTextAlignment(isRight ? .trailing : .leading)
                     }
@@ -325,19 +326,20 @@ public struct SyncedLyricsPanelView: View {
             .padding(.vertical, 2)
         } else {
             let blurRadius: CGFloat = reduceMotion ? 0 : (isActive ? 0 : min(2.4, CGFloat(max(0, distance - 1)) * 0.6))
-            let opacity: Double = isActive ? 1.0 : (isPast ? 0.28 : 0.42)
-            let scale: CGFloat = isActive ? 1.02 : 0.96
+            let opacity: Double = isActive ? 1.0 : 0.45
+            let scale: CGFloat = isActive ? 1.0 : 0.98
 
             VStack(alignment: hAlign, spacing: 4) {
                 Text(line.text)
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.system(size: 34, weight: .bold))
+                    .lineSpacing(3)
                     .foregroundStyle(palette.onBackground.opacity(opacity))
                     .multilineTextAlignment(isRight ? .trailing : .leading)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let bg = line.background {
                     Text(bg.text)
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(palette.onBackground.opacity(opacity * 0.85))
                         .multilineTextAlignment(isRight ? .trailing : .leading)
                 }
@@ -345,7 +347,7 @@ public struct SyncedLyricsPanelView: View {
             .frame(maxWidth: .infinity, alignment: frameAlign)
             .scaleEffect(scale, anchor: isRight ? .trailing : .leading)
             .blur(radius: blurRadius)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: isActive)
+            .animation(reduceMotion ? nil : .audenLyric, value: isActive)
         }
     }
 
@@ -372,7 +374,7 @@ public struct SyncedLyricsPanelView: View {
                     Text(lyrics.currentSource?.label ?? "Proveedor")
                         .lineLimit(1)
                 }
-                .font(AppTypography.labelMedium())
+                .audenFont(.labelMedium)
                 .foregroundStyle(palette.onBackground)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
@@ -385,7 +387,7 @@ public struct SyncedLyricsPanelView: View {
                 let sec = Double(lyrics.effectiveOffsetMs) / 1000.0
                 let label = lyrics.effectiveOffsetMs == 0 ? "Sincronía" : String(format: "%+.1fs", sec)
                 Label(label, systemImage: "timer")
-                    .font(AppTypography.labelMedium().monospacedDigit())
+                    .audenFont(.labelMedium).monospacedDigit()
                     .foregroundStyle(lyrics.effectiveOffsetMs != 0 ? palette.accent : palette.onBackground)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 7)
@@ -446,16 +448,16 @@ private struct WordSyncedLineView: View {
     @ViewBuilder
     private func wordView(word: LyricWord, progress: CGFloat, lift: CGFloat, isHeld: Bool) -> some View {
         let baseText = Text(word.text)
-            .font(.system(size: fontSize, weight: .bold, design: .rounded))
+            .font(.system(size: fontSize, weight: .bold))
 
         baseText
-            .foregroundStyle(textColor.opacity(0.32))
+            .foregroundStyle(textColor.opacity(0.45))
             .overlay(alignment: .leading) {
                 baseText
                     .foregroundStyle(textColor)
                     .shadow(
-                        color: isHeld ? accentGlow.opacity(0.7) : .white.opacity(lift > 0.15 ? 0.35 : 0),
-                        radius: isHeld ? 8 : 3
+                        color: isHeld ? accentGlow.opacity(0.62) : .white.opacity(lift > 0.15 ? 0.35 : 0),
+                        radius: isHeld ? 6 : 3
                     )
                     .mask(alignment: .leading) {
                         GeometryReader { geo in
@@ -464,7 +466,7 @@ private struct WordSyncedLineView: View {
                         }
                     }
             }
-            .offset(y: reduceMotion ? 0 : -lift * 3.0)
+            .offset(y: reduceMotion ? 0 : -lift * 2.0)
             .scaleEffect(reduceMotion ? 1.0 : (1.0 + lift * (isHeld ? 0.065 : 0.032)))
     }
 }
@@ -514,10 +516,10 @@ public struct LyricsProviderSheet: View {
                                 stateBadge(state: state, isCurrent: isCurrent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(source.label)
-                                        .font(AppTypography.titleMedium())
+                                        .audenFont(.titleMedium)
                                         .foregroundStyle(.primary)
                                     Text(source.detail)
-                                        .font(AppTypography.labelSmall())
+                                        .audenFont(.labelSmall)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(2)
                                 }
@@ -672,7 +674,7 @@ public struct LyricsOffsetSheet: View {
             lyrics.setOffset(max(-10_000, min(10_000, lyrics.effectiveOffsetMs + delta)))
         }
         .buttonStyle(.bordered)
-        .font(AppTypography.labelMedium().monospacedDigit())
+        .audenFont(.labelMedium).monospacedDigit()
     }
 }
 
@@ -711,7 +713,7 @@ public struct LyricsSourcesSettingsSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(source.label)
-                                        .font(AppTypography.titleMedium())
+                                        .audenFont(.titleMedium)
                                     if source.wordSynced {
                                         Text("Palabra")
                                             .font(.caption2.weight(.semibold))
@@ -721,7 +723,7 @@ public struct LyricsSourcesSettingsSheet: View {
                                     }
                                 }
                                 Text(source.detail)
-                                    .font(AppTypography.labelSmall())
+                                    .audenFont(.labelSmall)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -763,16 +765,16 @@ public struct LyricsBatchProgressBanner: View {
                 HStack {
                     Image(systemName: "text.quote")
                     Text("Buscando letras: \(batch.batchTitle)")
-                        .font(AppTypography.labelMedium().weight(.semibold))
+                        .audenFont(.labelMedium).fontWeight(.semibold)
                         .lineLimit(1)
                     Spacer()
                     Text("\(batch.completedCount)/\(batch.totalCount) · \(batch.foundCount) enc.")
-                        .font(AppTypography.labelSmall().monospacedDigit())
+                        .audenFont(.labelSmall).monospacedDigit()
                         .foregroundStyle(.secondary)
                     Button("Cancelar") {
                         batch.cancel()
                     }
-                    .font(AppTypography.labelSmall())
+                    .audenFont(.labelSmall)
                     .accessibilityLabel("Cancelar búsqueda de letras en lote")
                 }
                 ProgressView(value: Double(batch.completedCount), total: Double(max(1, batch.totalCount)))

@@ -152,7 +152,7 @@ public struct DownloadManagerSheet: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(manager.isPaused ? "Cola en pausa" : "Descargando (\(manager.busyCount) pendientes)")
-                                    .font(AppTypography.titleMedium())
+                                    .audenFont(.titleMedium)
                                 ProgressView(value: manager.overallFraction)
                                     .tint(accent)
                             }
@@ -175,7 +175,7 @@ public struct DownloadManagerSheet: View {
                             Button("Limpiar completados/fallidos") {
                                 manager.clearSettledFromSession()
                             }
-                            .font(AppTypography.labelMedium())
+                            .audenFont(.labelMedium)
                         }
                     } header: {
                         Text("Cola de descargas")
@@ -186,12 +186,12 @@ public struct DownloadManagerSheet: View {
                 Section {
                     LabeledContent("Ubicación en Archivos") {
                         Text("En mi iPhone/Auden/Downloads")
-                            .font(AppTypography.labelSmall())
+                            .audenFont(.labelSmall)
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
                     LabeledContent("Total almacenado") {
                         Text("\(manager.downloadedTracks.count) pistas · \(Self.formatBytes(manager.totalDownloadedBytes))")
-                            .font(AppTypography.labelMedium().monospacedDigit())
+                            .audenFont(.labelMedium).monospacedDigit()
                     }
                 } header: {
                     Text("Almacenamiento")
@@ -235,10 +235,10 @@ public struct DownloadManagerSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.song.title)
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                     .lineLimit(1)
                 Text(statusDescription(item.state))
-                    .font(AppTypography.labelSmall())
+                    .audenFont(.labelSmall)
                     .foregroundStyle(statusColor(item.state))
                     .lineLimit(2)
                 if case .running(let fraction) = item.state {
@@ -307,11 +307,11 @@ public struct DownloadManagerSheet: View {
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title)
-                        .font(AppTypography.titleMedium())
+                        .audenFont(.titleMedium)
                         .foregroundStyle(colors.onBackground)
                         .lineLimit(1)
                     Text("\(song.artist) · \(rec.format.uppercased()) · \(Self.formatBytes(rec.bytes))")
-                        .font(AppTypography.labelSmall())
+                        .audenFont(.labelSmall)
                         .foregroundStyle(colors.onSurfaceVariant)
                         .lineLimit(1)
                     Text(rec.relativePath)
@@ -410,7 +410,7 @@ public struct DownloadSettingsFormView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Plantilla personalizada")
-                        .font(AppTypography.labelMedium())
+                        .audenFont(.labelMedium)
                     TextField("{albumArtist}/{album}/{track} - {title}", text: $settings.folderTemplate)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

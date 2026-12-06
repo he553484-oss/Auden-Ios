@@ -26,12 +26,12 @@ public struct ListenTogetherView: View {
             Section("Estado del servidor") {
                 HStack {
                     Label(party.effectiveServerBase, systemImage: "server.rack")
-                        .font(AppTypography.labelSmall())
+                        .audenFont(.labelSmall)
                         .lineLimit(1)
                     Spacer()
                     if let online = party.serverOnline {
                         Text(online ? "En línea (\(party.serverLatencyMs ?? 0) ms)" : "Sin conexión")
-                            .font(AppTypography.labelSmall())
+                            .audenFont(.labelSmall)
                             .foregroundStyle(online ? .green : colors.accentRed)
                     } else {
                         ProgressView().scaleEffect(0.75)
@@ -58,8 +58,8 @@ public struct ListenTogetherView: View {
                     if let song = party.playback.track {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(song.title).font(AppTypography.bodyMedium())
-                                Text(song.artist).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                                Text(song.title).audenFont(.bodyMedium)
+                                Text(song.artist).audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                             }
                             Spacer()
                             Button {
@@ -91,7 +91,7 @@ public struct ListenTogetherView: View {
                             Text(member.name)
                             if member.isHost == true {
                                 Text("Anfitrión")
-                                    .font(AppTypography.labelSmall())
+                                    .audenFont(.labelSmall)
                                     .foregroundStyle(accent)
                             }
                             Spacer()
@@ -99,7 +99,7 @@ public struct ListenTogetherView: View {
                                 Button("Expulsar", role: .destructive) {
                                     party.kick(memberId: member.memberId)
                                 }
-                                .font(AppTypography.labelSmall())
+                                .audenFont(.labelSmall)
                             }
                         }
                     }

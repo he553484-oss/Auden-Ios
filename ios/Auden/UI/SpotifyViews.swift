@@ -42,7 +42,7 @@ public struct SpotifyTransferView: View {
                         ProgressView(value: Double(store.progressDone), total: Double(max(1, store.progressTotal)))
                             .tint(accent)
                         Text("Emparejando canciones \(store.progressDone)/\(store.progressTotal)...")
-                            .font(AppTypography.labelSmall())
+                            .audenFont(.labelSmall)
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
                     .padding(12)
@@ -51,7 +51,7 @@ public struct SpotifyTransferView: View {
 
                 if let summary = store.lastSummary {
                     Text(summary)
-                        .font(AppTypography.labelSmall())
+                        .audenFont(.labelSmall)
                         .foregroundStyle(accent)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,7 +72,7 @@ public struct SpotifyTransferView: View {
 
                 if let err = errorMessage {
                     Text(err)
-                        .font(AppTypography.labelSmall())
+                        .audenFont(.labelSmall)
                         .foregroundStyle(colors.accentRed)
                 }
             }
@@ -108,10 +108,10 @@ public struct SpotifyTransferView: View {
                 .foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text(auth.isSignedIn ? "Spotify conectado (solo lectura)" : "Conectar cuenta de Spotify")
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                     .foregroundStyle(colors.onSurface)
                 Text(auth.isSignedIn ? "Lee tus playlists, álbumes y artistas sin modificar Spotify." : "O pega arriba cualquier enlace público sin iniciar sesión.")
-                    .font(AppTypography.labelSmall())
+                    .audenFont(.labelSmall)
                     .foregroundStyle(colors.onSurfaceVariant)
             }
             Spacer()
@@ -136,7 +136,7 @@ public struct SpotifyTransferView: View {
     private var linkImportCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Importar por enlace público")
-                .font(AppTypography.titleMedium())
+                .audenFont(.titleMedium)
             HStack(spacing: 8) {
                 TextField("https://open.spotify.com/playlist/...", text: $linkInput)
                     .textInputAutocapitalization(.never)
@@ -159,12 +159,12 @@ public struct SpotifyTransferView: View {
     private var unmatchedReviewCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Sin coincidencia (\(store.unmatchedItems.count)) · Corrección manual")
-                .font(AppTypography.titleMedium())
+                .audenFont(.titleMedium)
             ForEach(store.unmatchedItems) { item in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(AppTypography.bodyMedium())
-                        Text(item.artist).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                        Text(item.title).audenFont(.bodyMedium)
+                        Text(item.artist).audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                     }
                     Spacer()
                     Button("Elegir") {
@@ -187,7 +187,7 @@ public struct SpotifyTransferView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Playlists vinculadas (auto-actualización aditiva)")
-                    .font(AppTypography.titleMedium())
+                    .audenFont(.titleMedium)
                 Spacer()
                 Button("Actualizar todo") {
                     Task {
@@ -196,15 +196,15 @@ public struct SpotifyTransferView: View {
                         }
                     }
                 }
-                .font(AppTypography.labelMedium())
+                .audenFont(.labelMedium)
                 .foregroundStyle(accent)
             }
 
             ForEach(linkedLocalPlaylists) { pl in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pl.title).font(AppTypography.bodyMedium())
-                        Text("\(pl.songs.count) canciones").font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                        Text(pl.title).audenFont(.bodyMedium)
+                        Text("\(pl.songs.count) canciones").audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                     }
                     Spacer()
                     Button {
@@ -238,9 +238,9 @@ public struct SpotifyTransferView: View {
                 ForEach(playlists) { pl in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(pl.name).font(AppTypography.bodyMedium())
+                            Text(pl.name).audenFont(.bodyMedium)
                             if let owner = pl.owner {
-                                Text(owner).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                                Text(owner).audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                             }
                         }
                         Spacer()
@@ -260,8 +260,8 @@ public struct SpotifyTransferView: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(al.name).font(AppTypography.bodyMedium()).foregroundStyle(colors.onSurface)
-                                Text(al.artist).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                                Text(al.name).audenFont(.bodyMedium).foregroundStyle(colors.onSurface)
+                                Text(al.artist).audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(colors.onSurfaceVariant)
@@ -273,9 +273,9 @@ public struct SpotifyTransferView: View {
             } else {
                 ForEach(artists) { ar in
                     HStack {
-                        Text(ar.name).font(AppTypography.bodyMedium())
+                        Text(ar.name).audenFont(.bodyMedium)
                         Spacer()
-                        Text("Seguido").font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                        Text("Seguido").audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                     }
                     .padding(.vertical, 4)
                 }
@@ -290,7 +290,7 @@ public struct SpotifyTransferView: View {
             List {
                 Section("Buscando en YouTube Music") {
                     Text("\(item.title) — \(item.artist)")
-                        .font(AppTypography.titleMedium())
+                        .audenFont(.titleMedium)
                 }
                 if isSearchingManual {
                     ProgressView()
@@ -301,9 +301,9 @@ public struct SpotifyTransferView: View {
                             manualTarget = nil
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(cand.title).font(AppTypography.bodyMedium())
+                                Text(cand.title).audenFont(.bodyMedium)
                                 Text("\(cand.artist)\(cand.albumName.map { " · \($0)" } ?? "")")
-                                    .font(AppTypography.labelSmall())
+                                    .audenFont(.labelSmall)
                                     .foregroundStyle(.secondary)
                             }
                         }

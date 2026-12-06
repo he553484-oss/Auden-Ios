@@ -85,42 +85,104 @@ public struct AppThemeColors: Sendable {
     }
 }
 
-/// Apple Music SF Pro typography scale ported from `Theme.kt`.
+/// SF Pro type scale ported from `app/.../ui/theme/Theme.kt` (`BitChordTypography` / `LegacyTypography`).
+/// Android draws every weight one cut lighter than asked (see `SFProDisplay`): W800 draws Bold, W700 Semibold,
+/// W600 Medium. The weights below are the drawn ones. Letter spacing lives in `AppTextStyle.tracking`.
 public struct AppTypography {
     public static func displayLarge(_ mode: AppTypographyMode = .appleMusic) -> Font {
-        .system(size: 34, weight: mode == .legacy ? .heavy : .bold, design: .default)
+        .system(size: 34, weight: mode == .legacy ? .heavy : .bold)
     }
 
     public static func headlineLarge(_ mode: AppTypographyMode = .appleMusic) -> Font {
-        .system(size: 30, weight: mode == .legacy ? .heavy : .bold, design: .default)
+        .system(size: 30, weight: mode == .legacy ? .heavy : .bold)
     }
 
     public static func headlineMedium(_ mode: AppTypographyMode = .appleMusic) -> Font {
-        .system(size: 22, weight: mode == .legacy ? .bold : .semibold, design: .default)
+        .system(size: 22, weight: mode == .legacy ? .bold : .semibold)
     }
 
     public static func titleLarge(_ mode: AppTypographyMode = .appleMusic) -> Font {
-        .system(size: 20, weight: mode == .legacy ? .bold : .semibold, design: .default)
+        .system(size: 20, weight: mode == .legacy ? .bold : .semibold)
     }
 
     public static func titleMedium(_ mode: AppTypographyMode = .appleMusic) -> Font {
-        .system(size: 16, weight: .semibold, design: .default)
+        .system(size: 16, weight: mode == .legacy ? .semibold : .medium)
     }
 
     public static func bodyLarge() -> Font {
-        .system(size: 16, weight: .regular, design: .default)
+        .system(size: 16, weight: .regular)
     }
 
     public static func bodyMedium() -> Font {
-        .system(size: 14, weight: .regular, design: .default)
+        .system(size: 14, weight: .regular)
     }
 
     public static func labelMedium() -> Font {
-        .system(size: 12, weight: .semibold, design: .default)
+        .system(size: 12, weight: .medium)
     }
 
     public static func labelSmall() -> Font {
-        .system(size: 11, weight: .semibold, design: .default)
+        .system(size: 11, weight: .medium)
+    }
+}
+
+/// Text styles of the Android scale; `audenFont(_:)` applies font and letter spacing together.
+public enum AppTextStyle: CaseIterable, Sendable {
+    case displayLarge, headlineLarge, headlineMedium, titleLarge, titleMedium
+    case bodyLarge, bodyMedium, labelMedium, labelSmall
+
+    public func font(_ mode: AppTypographyMode = .appleMusic) -> Font {
+        switch self {
+        case .displayLarge: return AppTypography.displayLarge(mode)
+        case .headlineLarge: return AppTypography.headlineLarge(mode)
+        case .headlineMedium: return AppTypography.headlineMedium(mode)
+        case .titleLarge: return AppTypography.titleLarge(mode)
+        case .titleMedium: return AppTypography.titleMedium(mode)
+        case .bodyLarge: return AppTypography.bodyLarge()
+        case .bodyMedium: return AppTypography.bodyMedium()
+        case .labelMedium: return AppTypography.labelMedium()
+        case .labelSmall: return AppTypography.labelSmall()
+        }
+    }
+
+    /// `letterSpacing` in `Theme.kt`, in points.
+    public func tracking(_ mode: AppTypographyMode = .appleMusic) -> CGFloat {
+        switch (self, mode) {
+        case (.displayLarge, .appleMusic): return -0.5
+        case (.headlineLarge, .appleMusic): return -0.4
+        case (.headlineMedium, .appleMusic): return -0.25
+        case (.titleLarge, .appleMusic): return -0.2
+        case (.titleMedium, .appleMusic): return 0.05
+        case (.bodyLarge, .appleMusic): return 0.2
+        case (.bodyMedium, .appleMusic): return 0.3
+        case (.labelMedium, .appleMusic): return 0.25
+        case (.labelSmall, .appleMusic): return 0.3
+        case (.displayLarge, .legacy): return -0.8
+        case (.headlineLarge, .legacy): return -0.7
+        case (.headlineMedium, .legacy): return -0.4
+        case (.titleLarge, .legacy): return -0.3
+        case (.titleMedium, .legacy): return -0.2
+        default: return 0
+        }
+    }
+}
+
+private struct AudenFontModifier: ViewModifier {
+    let style: AppTextStyle
+    @AppStorage("auden.theme.typography") private var rawMode = AppTypographyMode.appleMusic.rawValue
+
+    func body(content: Content) -> some View {
+        let mode = AppTypographyMode(rawValue: rawMode) ?? .appleMusic
+        content
+            .font(style.font(mode))
+            .tracking(style.tracking(mode))
+    }
+}
+
+public extension View {
+    /// Font + letter spacing of the Android type scale, following the user's typography setting.
+    func audenFont(_ style: AppTextStyle) -> some View {
+        modifier(AudenFontModifier(style: style))
     }
 }
 

@@ -3,6 +3,13 @@
 
 import SwiftUI
 
+/// Layout constants shared by the root screens.
+public enum AudenLayout {
+    /// Scroll bottom padding. The iOS 26 tab bar and its accessory are native and inset the content
+    /// themselves; before iOS 26 the floating pill bar and mini player are overlaid and need room.
+    public static var bottomScrollPadding: CGFloat { AudenGlassSupport.isNative ? 24 : 150 }
+}
+
 public struct MainShellView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
@@ -10,6 +17,8 @@ public struct MainShellView: View {
     @EnvironmentObject private var authStore: YtMusicAuthStore
     @EnvironmentObject private var player: AudioPlayerEngine
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var glassNamespace
 
     public init() {}
 
@@ -19,6 +28,87 @@ public struct MainShellView: View {
     private var navAccent: Color { theme.accent.navColor(isLightTheme: !isDark) }
 
     public var body: some View {
+        shell
+            .tint(accent)
+            .sheet(isPresented: $router.isAccountSheetPresented) {
+                AccountSheetView()
+                    .environmentObject(router)
+                    .environmentObject(theme)
+                    .environmentObject(authStore)
+            }
+            .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
+                NowPlayingSheetView(player: player)
+                    .environmentObject(router)
+                    .environmentObject(theme)
+                    .environmentObject(artworkController)
+            }
+            .onAppear {
+                if artworkController.image == nil {
+                    artworkController.load(source: .generatedPreset(router.activeCoverPreset))
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var shell: some View {
+        if #available(iOS 26, *) {
+            nativeShell
+        } else {
+            legacyShell
+        }
+    }
+
+    // MARK: iOS 26+ — native Liquid Glass tab bar, minimize on scroll, mini player as bottom accessory
+
+    @available(iOS 26.0, *)
+    private var nativeShell: some View {
+        let selection = Binding<AppTab>(
+            get: { router.selectedTab },
+            set: { router.selectTab($0) }
+        )
+        return TabView(selection: selection) {
+            Tab(AppTab.home.title, systemImage: AppTab.home.systemImage, value: AppTab.home) {
+                rootStack(.home) { HomeRootView() }
+            }
+            Tab(AppTab.explore.title, systemImage: AppTab.explore.systemImage, value: AppTab.explore) {
+                rootStack(.explore) { ExploreRootView() }
+            }
+            Tab(AppTab.library.title, systemImage: AppTab.library.systemImage, value: AppTab.library) {
+                rootStack(.library) { LibraryRootView() }
+            }
+            Tab(AppTab.search.title, systemImage: AppTab.search.systemImage, value: AppTab.search, role: .search) {
+                rootStack(.search) { SearchRootView() }
+            }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            NativeMiniPlayerAccessory(player: player)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func rootStack<Root: View>(_ tab: AppTab, @ViewBuilder root: () -> Root) -> some View {
+        NavigationStack(path: router.bindingForStack(of: tab)) {
+            root()
+                .navigationDestination(for: AppRoute.self) { RouteDestinationView(route: $0) }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            AudenHaptics.light()
+                            router.push(.dj)
+                        } label: {
+                            Image(systemName: "waveform.and.mic")
+                        }
+                        .accessibilityLabel("Auden DJ")
+                    }
+                }
+                .audenSoftScrollEdge()
+        }
+    }
+
+    // MARK: iOS 16–25 — Android's floating pill bar + pill mini player on the material fallback
+
+    private var legacyShell: some View {
         ZStack(alignment: .bottom) {
             tabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -27,26 +117,8 @@ public struct MainShellView: View {
                 miniPlayerBar
                 floatingBottomBar
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 6)
-        }
-        .tint(accent)
-        .sheet(isPresented: $router.isAccountSheetPresented) {
-            AccountSheetView()
-                .environmentObject(router)
-                .environmentObject(theme)
-                .environmentObject(authStore)
-        }
-        .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
-            NowPlayingSheetView(player: player)
-                .environmentObject(router)
-                .environmentObject(theme)
-                .environmentObject(artworkController)
-        }
-        .onAppear {
-            if artworkController.image == nil {
-                artworkController.load(source: .generatedPreset(router.activeCoverPreset))
-            }
+            .padding(.horizontal, AudenMetrics.navGutter)
+            .padding(.bottom, AudenMetrics.navLift)
         }
     }
 
@@ -79,137 +151,215 @@ public struct MainShellView: View {
     private var activeSong: Song? { player.currentSong ?? router.activeSong }
 
     private var miniPlayerBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                router.isNowPlayingPresented = true
-            } label: {
-                HStack(spacing: 12) {
-                    if let song = activeSong {
-                        RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
-                            .frame(width: 40, height: 40)
-                    } else {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: router.activeCoverPreset.gradientColors,
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 40, height: 40)
-                            .overlay(
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.9))
-                            )
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(activeSong?.title ?? router.activeCoverPreset.title)
-                            .font(AppTypography.titleMedium(theme.typography))
-                            .foregroundStyle(colors.onBackground)
-                            .lineLimit(1)
-                        Text(activeSong?.artist ?? router.activeCoverPreset.artist)
-                            .font(AppTypography.labelMedium())
-                            .foregroundStyle(colors.onSurfaceVariant)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-                }
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                player.togglePlayPause()
-            } label: {
-                Group {
-                    if player.playbackState == .loading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(colors.onBackground)
-                    }
-                }
-                .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
-
-            Button {
-                player.nextTrack()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(colors.onSurfaceVariant)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Siguiente")
+        MiniPlayerPill(player: player, colors: colors) {
+            router.isNowPlayingPresented = true
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(colors.outline.opacity(0.6), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(isDark ? 0.35 : 0.10), radius: 14, y: 6)
-        .accessibilityLabel("Mini reproductor")
     }
 
+    /// `FloatingBottomBar.kt`: pill, 4pt inset, accent indicator at 14% that stretches 16% while it travels.
     private var floatingBottomBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(AppTab.allCases) { tab in
-                    let isSelected = router.selectedTab == tab
-                    Button {
-                        router.selectTab(tab)
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: isSelected ? tab.selectedSystemImage : tab.systemImage)
-                                .font(.system(size: 18, weight: isSelected ? .semibold : .regular))
-                            Text(tab.title)
-                                .font(AppTypography.labelSmall())
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(isSelected ? navAccent : colors.onSurfaceVariant)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            isSelected ? navAccent.opacity(isDark ? 0.16 : 0.12) : .clear,
-                            in: Capsule()
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
+            FloatingPillTabBar(
+                tabs: AppTab.allCases,
+                selected: router.selectedTab,
+                accent: navAccent,
+                inactive: colors.onSurfaceVariant,
+                reduceMotion: reduceMotion || theme.reduceAnimation
+            ) { tab in
+                AudenHaptics.selection()
+                router.selectTab(tab)
             }
-            .padding(4)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(colors.outline.opacity(0.55), lineWidth: 0.5)
-            )
-            .shadow(color: .black.opacity(isDark ? 0.40 : 0.12), radius: 16, y: 6)
 
             Button {
+                AudenHaptics.light()
                 router.push(.dj)
             } label: {
                 Image(systemName: "waveform.and.mic")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(navAccent)
                     .frame(width: 52, height: 52)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(
-                        Circle()
-                            .strokeBorder(colors.outline.opacity(0.55), lineWidth: 0.5)
-                    )
-                    .shadow(color: .black.opacity(isDark ? 0.40 : 0.12), radius: 16, y: 6)
+                    .audenGlass(in: Circle(), interactive: true, solidFill: colors.surface)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Auden DJ")
         }
+    }
+}
+
+// MARK: - Mini player (shared content)
+
+/// Android `MiniPlayer.kt`: 40pt art with 8pt corner, title/artist, 40pt glyph slots with 8pt gap.
+private struct MiniPlayerContent: View {
+    @ObservedObject var player: AudioPlayerEngine
+    @EnvironmentObject private var router: AppRouter
+    let colors: AppThemeColors
+    let compact: Bool
+    let open: () -> Void
+
+    private var song: Song? { player.currentSong ?? router.activeSong }
+
+    var body: some View {
+        HStack(spacing: AudenMetrics.miniTitleGap) {
+            Button(action: open) {
+                HStack(spacing: AudenMetrics.miniTitleGap) {
+                    artwork
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song?.title ?? router.activeCoverPreset.title)
+                            .audenFont(.titleMedium)
+                            .foregroundStyle(colors.onBackground)
+                            .lineLimit(1)
+                        if !compact {
+                            Text(song?.artist ?? router.activeCoverPreset.artist)
+                                .audenFont(.labelMedium)
+                                .foregroundStyle(colors.onSurfaceVariant)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mini reproductor")
+
+            HStack(spacing: AudenMetrics.miniTransportGap) {
+                Button {
+                    AudenHaptics.light()
+                    player.togglePlayPause()
+                } label: {
+                    Group {
+                        if player.playbackState == .loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(colors.onBackground)
+                        }
+                    }
+                    .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
+
+                if !compact {
+                    Button {
+                        AudenHaptics.light()
+                        player.nextTrack()
+                    } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(colors.onBackground)
+                            .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Siguiente")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var artwork: some View {
+        if let song {
+            RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: AudenMetrics.miniArtCorner)
+                .frame(width: AudenMetrics.miniArt, height: AudenMetrics.miniArt)
+        } else {
+            RoundedRectangle(cornerRadius: AudenMetrics.miniArtCorner, style: .continuous)
+                .fill(LinearGradient(colors: router.activeCoverPreset.gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: AudenMetrics.miniArt, height: AudenMetrics.miniArt)
+                .overlay(Image(systemName: "music.note").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.9)))
+        }
+    }
+}
+
+/// Pill mini player for iOS < 26 (Android: `RoundedCornerShape(percent = 50)`, 0.5dp white 10% border).
+private struct MiniPlayerPill: View {
+    @ObservedObject var player: AudioPlayerEngine
+    let colors: AppThemeColors
+    let open: () -> Void
+
+    var body: some View {
+        MiniPlayerContent(player: player, colors: colors, compact: false, open: open)
+            .padding(.horizontal, AudenMetrics.miniPadH)
+            .padding(.vertical, AudenMetrics.miniPadV)
+            .audenGlass(
+                in: Capsule(),
+                solidFill: colors.surface,
+                edgeWidth: AudenMetrics.miniEdgeWidth,
+                edgeOpacity: AudenMetrics.miniEdgeOpacity
+            )
+    }
+}
+
+/// Content of `.tabViewBottomAccessory` (iOS 26): the system draws the glass and morphs it with the tab bar.
+@available(iOS 26.0, *)
+private struct NativeMiniPlayerAccessory: View {
+    @ObservedObject var player: AudioPlayerEngine
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var theme: ThemeSettings
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        MiniPlayerContent(
+            player: player,
+            colors: .resolve(isDark: theme.isDark(systemScheme: colorScheme)),
+            compact: placement == .inline
+        ) {
+            router.isNowPlayingPresented = true
+        }
+        .padding(.horizontal, AudenMetrics.miniPadH)
+    }
+}
+
+// MARK: - Floating pill tab bar (iOS < 26)
+
+private struct FloatingPillTabBar: View {
+    let tabs: [AppTab]
+    let selected: AppTab
+    let accent: Color
+    let inactive: Color
+    let reduceMotion: Bool
+    let onSelect: (AppTab) -> Void
+
+    @Namespace private var indicatorSpace
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: AudenMetrics.tabGap) {
+            ForEach(tabs) { tab in
+                let isSelected = selected == tab
+                Button { onSelect(tab) } label: {
+                    VStack(spacing: 1) {
+                        Image(systemName: isSelected ? tab.selectedSystemImage : tab.systemImage)
+                            .font(.system(size: 22, weight: isSelected ? .semibold : .regular))
+                            .frame(height: AudenMetrics.tabIconSize)
+                        Text(tab.title)
+                            .font(.system(size: AudenMetrics.tabLabelSize, weight: .medium))
+                            .tracking(AudenMetrics.tabLabelTracking)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? accent : inactive)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(accent.opacity(AudenMetrics.indicatorOpacity))
+                                .matchedGeometryEffect(id: "indicator", in: indicatorSpace)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(AudenMetrics.pillInset)
+        .animation(reduceMotion ? nil : .audenGlassSpring, value: selected)
+        .audenGlass(in: Capsule(), solidFill: colorScheme == .dark ? Color(rgb: 0x0D0D0F) : Color(rgb: 0xF7F7F9))
     }
 }
 
@@ -240,11 +390,11 @@ private struct AccountSheetView: View {
                             .frame(width: 44, height: 44)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(authStore.account?.name ?? "Cuenta conectada")
-                                    .font(AppTypography.titleMedium())
+                                    .audenFont(.titleMedium)
                                     .foregroundStyle(colors.onBackground)
                                 if let email = authStore.account?.email, !email.isEmpty {
                                     Text(email)
-                                        .font(AppTypography.bodyMedium())
+                                        .audenFont(.bodyMedium)
                                         .foregroundStyle(colors.onSurfaceVariant)
                                 }
                             }
@@ -261,7 +411,7 @@ private struct AccountSheetView: View {
                                                 .foregroundStyle(colors.onBackground)
                                             if !channel.subtitle.isEmpty {
                                                 Text(channel.subtitle)
-                                                    .font(AppTypography.labelMedium())
+                                                    .audenFont(.labelMedium)
                                                     .foregroundStyle(colors.onSurfaceVariant)
                                             }
                                         }

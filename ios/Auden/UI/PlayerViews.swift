@@ -67,11 +67,11 @@ public struct NowPlayingSheetView: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(activeSong?.title ?? router.activeCoverPreset.title)
-                                .font(AppTypography.titleMedium())
+                                .audenFont(.titleMedium)
                                 .foregroundStyle(palette.onBackground)
                                 .lineLimit(1)
                             Text(activeSong?.artist ?? router.activeCoverPreset.artist)
-                                .font(AppTypography.bodyMedium())
+                                .audenFont(.bodyMedium)
                                 .foregroundStyle(palette.onBackgroundVariant)
                                 .lineLimit(1)
                         }
@@ -94,26 +94,27 @@ public struct NowPlayingSheetView: View {
                         .scaleEffect(player.isPlaying ? 1.0 : 0.92)
                         .animation(theme.reduceAnimation ? nil : .spring(response: 0.38, dampingFraction: 0.78), value: player.isPlaying)
 
-                    VStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(activeSong?.title ?? router.activeCoverPreset.title)
-                            .font(AppTypography.headlineMedium(theme.typography))
+                            .audenFont(.titleLarge)
                             .foregroundStyle(palette.onBackground)
                             .lineLimit(2)
-                            .multilineTextAlignment(.center)
+                            .multilineTextAlignment(.leading)
 
                         Text(activeSong?.artist ?? router.activeCoverPreset.artist)
-                            .font(AppTypography.bodyLarge())
+                            .audenFont(.bodyLarge)
                             .foregroundStyle(palette.onBackgroundVariant)
                             .lineLimit(1)
 
                         if let streamInfo = player.activeStreamInfo {
                             Text(streamInfo)
-                                .font(AppTypography.labelSmall())
+                                .audenFont(.labelSmall)
                                 .foregroundStyle(palette.accent)
                                 .padding(.top, 2)
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
                 }
 
                 scrubberSection
@@ -221,7 +222,7 @@ public struct NowPlayingSheetView: View {
                 }
                 Text("-" + formatTime(max(0, player.duration - displayedTime)))
             }
-            .font(AppTypography.labelSmall().monospacedDigit())
+            .audenFont(.labelSmall).monospacedDigit()
             .foregroundStyle(palette.onBackgroundVariant)
         }
     }
@@ -241,12 +242,13 @@ public struct NowPlayingSheetView: View {
                 player.previousTrack()
             } label: {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(.system(size: 34, weight: .semibold))
                     .foregroundStyle(palette.onBackground)
             }
             .accessibilityLabel("Anterior")
 
             Button {
+                AudenHaptics.medium()
                 player.togglePlayPause()
             } label: {
                 Group {
@@ -266,7 +268,7 @@ public struct NowPlayingSheetView: View {
                 player.nextTrack()
             } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(.system(size: 34, weight: .semibold))
                     .foregroundStyle(palette.onBackground)
             }
             .accessibilityLabel("Siguiente")
@@ -283,17 +285,19 @@ public struct NowPlayingSheetView: View {
     }
 
     private var secondaryActionBar: some View {
+        AudenGlassContainer(spacing: 12) {
         HStack(spacing: 12) {
             Button {
-                withAnimation(theme.reduceAnimation ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
+                AudenHaptics.selection()
+                withAnimation(theme.reduceAnimation ? nil : .audenGlassSpring) {
                     showLyrics.toggle()
                 }
             } label: {
                 Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(showLyrics ? palette.accent : palette.onBackground)
-                    .padding(9)
-                    .background(palette.elevated.opacity(0.65), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
             }
             .accessibilityLabel(showLyrics ? "Ocultar letras" : "Mostrar letras")
 
@@ -301,32 +305,32 @@ public struct NowPlayingSheetView: View {
                 showEqualizer = true
             } label: {
                 Label("EQ", systemImage: "slider.vertical.3")
-                    .font(AppTypography.labelMedium())
+                    .audenFont(.labelMedium)
                     .foregroundStyle(player.equalizerSettings.enabled ? palette.accent : palette.onBackground)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.elevated.opacity(0.65), in: Capsule())
+                    .padding(.vertical, 12)
+                    .audenGlass(in: Capsule(), interactive: true, solidFill: palette.elevated)
             }
 
             Button {
                 showAudioOptions = true
             } label: {
                 Label("Audio", systemImage: "gauge.with.dots.needle.67percent")
-                    .font(AppTypography.labelMedium())
+                    .audenFont(.labelMedium)
                     .foregroundStyle((player.playbackSpeed != 1.0 || player.crossfadeSeconds > 0 || player.skipSilenceEnabled) ? palette.accent : palette.onBackground)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.elevated.opacity(0.65), in: Capsule())
+                    .padding(.vertical, 12)
+                    .audenGlass(in: Capsule(), interactive: true, solidFill: palette.elevated)
             }
 
             Button {
                 showSleepTimer = true
             } label: {
                 Image(systemName: player.sleepTimer.isRunning ? "moon.zzz.fill" : "moon.zzz")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(player.sleepTimer.isRunning ? palette.accent : palette.onBackground)
-                    .padding(9)
-                    .background(palette.elevated.opacity(0.65), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
             }
             .accessibilityLabel("Temporizador de apagado")
 
@@ -334,12 +338,13 @@ public struct NowPlayingSheetView: View {
                 showQueue = true
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(palette.onBackground)
-                    .padding(9)
-                    .background(palette.elevated.opacity(0.65), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
             }
             .accessibilityLabel("Cola de reproducción")
+        }
         }
     }
 
@@ -348,7 +353,7 @@ public struct NowPlayingSheetView: View {
             Image(systemName: player.outputMonitor.currentRoute.symbolName)
                 .font(.system(size: 13, weight: .semibold))
             Text(player.outputMonitor.currentRoute.name)
-                .font(AppTypography.labelMedium())
+                .audenFont(.labelMedium)
                 .lineLimit(1)
             AirPlayRoutePickerView(tintColor: UIColor(palette.onBackgroundVariant))
                 .frame(width: 24, height: 24)
@@ -412,7 +417,7 @@ public struct QueueSheetView: View {
                             Text("Siguiente en la cola")
                             Spacer()
                             Button("Vaciar") { player.clearUserQueue() }
-                                .font(AppTypography.labelMedium())
+                                .audenFont(.labelMedium)
                                 .foregroundStyle(accent)
                         }
                     }
@@ -652,7 +657,7 @@ public struct EqualizerView: View {
                                 Button(preset.displayName) {
                                     settings.applyPreset(preset)
                                 }
-                                .font(AppTypography.labelMedium())
+                                .audenFont(.labelMedium)
                                 .foregroundStyle(selected ? .white : colors.onBackground)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
@@ -668,7 +673,7 @@ public struct EqualizerView: View {
                     ForEach(0..<EqLayout.manualCount, id: \.self) { index in
                         HStack(spacing: 12) {
                             Text(EqLayout.manualLabels[index])
-                                .font(AppTypography.labelMedium().monospacedDigit())
+                                .audenFont(.labelMedium).monospacedDigit()
                                 .frame(width: 44, alignment: .leading)
                             Slider(
                                 value: Binding(
@@ -680,7 +685,7 @@ public struct EqualizerView: View {
                             )
                             .tint(accent)
                             Text(String(format: "%+.1f", settings.bandsDb[index]))
-                                .font(AppTypography.labelSmall().monospacedDigit())
+                                .audenFont(.labelSmall).monospacedDigit()
                                 .foregroundStyle(colors.onSurfaceVariant)
                                 .frame(width: 44, alignment: .trailing)
                         }
