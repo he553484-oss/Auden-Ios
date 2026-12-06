@@ -311,14 +311,14 @@ public final class ScrobblingService: ObservableObject {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        let bodyStr = params
+        let parts: [String] = params
             .sorted { $0.key < $1.key }
             .map { key, val in
                 let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
                 let v = val.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? val
                 return "\(k)=\(v)"
             }
-            .joined(separator: "&")
+        let bodyStr: String = parts.joined(separator: "&")
         req.httpBody = Data(bodyStr.utf8)
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
