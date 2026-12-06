@@ -600,6 +600,16 @@ public struct LocalPlaylistDetailView: View {
                             }
                             .accessibilityLabel("Actualizar playlist desde Spotify")
                         }
+                        Menu {
+                            ForEach(PlaylistFileFormat.allCases) { fmt in
+                                Button("Exportar \(fmt.title)") {
+                                    _ = try? PlaylistTransferIO.exportToFilesDirectory(playlist: playlist, format: fmt)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Exportar playlist")
                         EditButton()
                         Button {
                             renameText = playlist.title

@@ -612,12 +612,16 @@ public struct RouteDestinationView: View {
             DjHubView()
         case .transfer:
             SpotifyTransferView()
-        default:
-            FeatureStageView(
-                title: route.title,
-                detail: "Ruta registrada en AppRouter. Su módulo funcional se implementa en su fase correspondiente."
-            )
-            .background(colors.background.ignoresSafeArea())
+        case .accountScrobbling:
+            ScrobblingSettingsView()
+        case .listenTogether:
+            ListenTogetherView()
+        case .sources:
+            LocalLibraryView(initialTab: .folders)
+        case .replay, .history:
+            ReplayAndHistoryView()
+        case .moods:
+            ExploreRootView()
         }
     }
 }
@@ -734,6 +738,28 @@ public struct SettingsRootView: View {
                 }
             }
             .listRowBackground(colors.surface)
+
+            Section("Herramientas y extras") {
+                Button { router.push(.listenTogether) } label: {
+                    Label("Escuchar juntos (WebSocket)", systemImage: "person.2.wave.2.fill")
+                }
+                Button { router.push(.accountScrobbling) } label: {
+                    Label("Scrobbling (Last.fm / ListenBrainz)", systemImage: "waveform.path.ecg")
+                }
+                Button { router.push(.transfer) } label: {
+                    Label("Importar desde Spotify", systemImage: "arrow.triangle.2.circlepath")
+                }
+                Button { router.push(.downloads) } label: {
+                    Label("Gestor de descargas", systemImage: "arrow.down.circle")
+                }
+                Button { router.push(.replay) } label: {
+                    Label("Historial y Replay", systemImage: "clock.arrow.circlepath")
+                }
+                Button { router.push(.equalizer) } label: {
+                    Label("Ecualizador de 10 bandas", systemImage: "slider.vertical.3")
+                }
+            }
+            .listRowBackground(colors.surface)
         }
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
@@ -835,12 +861,17 @@ public struct SettingsSectionView: View {
             DownloadSettingsFormView(colors: colors, accent: accent)
                 .navigationTitle(category.title)
 
-        default:
-            FeatureStageView(
-                title: category.title,
-                detail: "Sección lista en el router de ajustes; sus controles se habilitan al completar su fase."
-            )
-            .background(colors.background.ignoresSafeArea())
+        case .playback:
+            PlaybackSettingsFormView()
+                .scrollContentBackground(.hidden)
+                .background(colors.background.ignoresSafeArea())
+                .navigationTitle(category.title)
+
+        case .accounts:
+            AccountsSettingsFormView()
+                .scrollContentBackground(.hidden)
+                .background(colors.background.ignoresSafeArea())
+                .navigationTitle(category.title)
         }
     }
 }
@@ -915,36 +946,6 @@ private struct LyricsSettingsFormView: View {
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .tint(accent)
-    }
-}
-
-private struct FeatureStageView: View {
-    let title: String
-    let detail: String
-
-    @EnvironmentObject private var theme: ThemeSettings
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
-    private var colors: AppThemeColors { .resolve(isDark: isDark) }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "music.quarternote.3")
-                .font(.system(size: 36))
-                .foregroundStyle(colors.onSurfaceVariant)
-            Text(title)
-                .font(AppTypography.headlineMedium(theme.typography))
-                .foregroundStyle(colors.onBackground)
-            Text(detail)
-                .font(AppTypography.bodyMedium())
-                .foregroundStyle(colors.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

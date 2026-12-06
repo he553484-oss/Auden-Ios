@@ -14,6 +14,7 @@ public struct AudenApp: App {
 
     public init() {
         _audioStatus = State(initialValue: AudioSessionHelper.configurePlaybackSession())
+        _ = ScrobblingService.shared
     }
 
     public var body: some Scene {

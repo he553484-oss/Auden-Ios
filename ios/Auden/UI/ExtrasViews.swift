@@ -1,0 +1,448 @@
+// Auden — iOS port of Yahel0506/Auden (fork of BitChord)
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+import SwiftUI
+import UniformTypeIdentifiers
+import GRDB
+
+public struct ListenTogetherView: View {
+    @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var player: AudioPlayerEngine
+    @ObservedObject private var party = ListenTogetherClient.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var codeInput = ""
+    @State private var isBusy = false
+    @State private var localError: String?
+
+    public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+
+    public var body: some View {
+        List {
+            Section("Estado del servidor") {
+                HStack {
+                    Label(party.effectiveServerBase, systemImage: "server.rack")
+                        .font(AppTypography.labelSmall())
+                        .lineLimit(1)
+                    Spacer()
+                    if let online = party.serverOnline {
+                        Text(online ? "En línea (\(party.serverLatencyMs ?? 0) ms)" : "Sin conexión")
+                            .font(AppTypography.labelSmall())
+                            .foregroundStyle(online ? .green : colors.accentRed)
+                    } else {
+                        ProgressView().scaleEffect(0.75)
+                    }
+                }
+                TextField("Apodo en sala", text: $party.nickname)
+                TextField("Servidor personalizado (https://...)", text: $party.customServerUrl)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Comprobar conexión") {
+                    Task { await party.probeHealth() }
+                }
+            }
+
+            if let code = party.partyCode {
+                Section("Sala activa: \(code)") {
+                    HStack {
+                        Text("Estado")
+                        Spacer()
+                        Text(party.connection == .live ? "En vivo (\(party.roundTripMs) ms)" : "Conectando...")
+                            .foregroundStyle(party.connection == .live ? .green : .orange)
+                    }
+
+                    if let song = party.playback.track {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(song.title).font(AppTypography.bodyMedium())
+                                Text(song.artist).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                            }
+                            Spacer()
+                            Button {
+                                if party.playback.isPlaying { party.sendPause() } else { party.sendPlay() }
+                            } label: {
+                                Image(systemName: party.playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                    .font(.title2)
+                                    .foregroundStyle(accent)
+                            }
+                            .accessibilityLabel(party.playback.isPlaying ? "Pausar sala" : "Reproducir sala")
+                        }
+                    }
+
+                    if let current = player.currentSong {
+                        Button("Compartir canción actual en la sala") {
+                            party.sendTrack(current)
+                        }
+                    }
+
+                    if party.you?.isHost == true {
+                        Toggle("Solo el anfitrión controla", isOn: Binding(
+                            get: { party.hostOnlyControl },
+                            set: { party.sendHostOnlyControl($0) }
+                        ))
+                    }
+
+                    ForEach(party.members) { member in
+                        HStack {
+                            Text(member.name)
+                            if member.isHost == true {
+                                Text("Anfitrión")
+                                    .font(AppTypography.labelSmall())
+                                    .foregroundStyle(accent)
+                            }
+                            Spacer()
+                            if party.you?.isHost == true && member.memberId != party.you?.memberId {
+                                Button("Expulsar", role: .destructive) {
+                                    party.kick(memberId: member.memberId)
+                                }
+                                .font(AppTypography.labelSmall())
+                            }
+                        }
+                    }
+
+                    Button("Salir de la sala", role: .destructive) {
+                        party.leaveParty()
+                    }
+                }
+            } else {
+                Section("Crear o unirse") {
+                    Button {
+                        Task {
+                            isBusy = true; localError = nil
+                            do { try await party.createParty() } catch { localError = error.localizedDescription }
+                            isBusy = false
+                        }
+                    } label: {
+                        Label("Crear sala nueva", systemImage: "person.2.wave.2.fill")
+                    }
+                    .disabled(isBusy)
+
+                    HStack {
+                        TextField("Código (6 letras/números)", text: $codeInput)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                        Button("Unirse") {
+                            Task {
+                                isBusy = true; localError = nil
+                                do { try await party.joinParty(code: codeInput) } catch { localError = error.localizedDescription }
+                                isBusy = false
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .disabled(isBusy || codeInput.trimmingCharacters(in: .whitespaces).count < 6)
+                    }
+                }
+            }
+
+            if let err = localError ?? party.errorMessage {
+                Section {
+                    Text(err).foregroundStyle(colors.accentRed)
+                }
+            }
+        }
+        .navigationTitle("Escuchar juntos")
+        .task { await party.probeHealth() }
+    }
+}
+
+public struct ScrobblingSettingsView: View {
+    @ObservedObject private var service = ScrobblingService.shared
+    @State private var lastFmUser = ""
+    @State private var lastFmPass = ""
+    @State private var apiKey = ScrobblingService.shared.lastFmApiKey
+    @State private var apiSecret = ScrobblingService.shared.lastFmSecret
+    @State private var lbToken = ScrobblingService.shared.listenBrainzToken
+    @State private var errorMsg: String?
+
+    public init() {}
+
+    public var body: some View {
+        Form {
+            Section("Last.fm / Libre.fm") {
+                Toggle("Habilitar scrobbling", isOn: Binding(
+                    get: { service.settings.lastFmEnabled },
+                    set: { var s = service.settings; s.lastFmEnabled = $0; service.updateSettings(s) }
+                ))
+                TextField("Endpoint (Last.fm o Libre.fm)", text: Binding(
+                    get: { service.settings.lastFmEndpoint },
+                    set: { var s = service.settings; s.lastFmEndpoint = $0; service.updateSettings(s) }
+                ))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                TextField("API Key", text: $apiKey)
+                    .onChange(of: apiKey) { service.lastFmApiKey = $0 }
+                SecureField("Shared Secret", text: $apiSecret)
+                    .onChange(of: apiSecret) { service.lastFmSecret = $0 }
+
+                if !service.settings.lastFmUsername.isEmpty {
+                    HStack {
+                        Text("Sesión activa: \(service.settings.lastFmUsername)")
+                        Spacer()
+                        Button("Cerrar sesión", role: .destructive) { service.signOutLastFm() }
+                    }
+                } else {
+                    TextField("Usuario", text: $lastFmUser)
+                        .textInputAutocapitalization(.never)
+                    SecureField("Contraseña", text: $lastFmPass)
+                    Button("Conectar cuenta") {
+                        Task {
+                            errorMsg = nil
+                            do {
+                                try await service.signInLastFm(username: lastFmUser, password: lastFmPass)
+                                lastFmPass = ""
+                            } catch {
+                                errorMsg = error.localizedDescription
+                            }
+                        }
+                    }
+                    .disabled(lastFmUser.isEmpty || lastFmPass.isEmpty)
+                }
+            }
+
+            Section("ListenBrainz") {
+                Toggle("Habilitar ListenBrainz", isOn: Binding(
+                    get: { service.settings.listenBrainzEnabled },
+                    set: { var s = service.settings; s.listenBrainzEnabled = $0; service.updateSettings(s) }
+                ))
+                SecureField("User Token de ListenBrainz", text: $lbToken)
+                    .onChange(of: lbToken) { service.listenBrainzToken = $0 }
+            }
+
+            Section("Reglas y cola") {
+                VStack(alignment: .leading) {
+                    Text("Umbral de scrobble: \(Int(service.settings.delayPercent * 100))%")
+                    Slider(value: Binding(
+                        get: { service.settings.delayPercent },
+                        set: { var s = service.settings; s.delayPercent = $0; service.updateSettings(s) }
+                    ), in: 0.25...0.9, step: 0.05)
+                }
+                HStack {
+                    Text("Pendientes en cola")
+                    Spacer()
+                    Text("\(service.pendingQueue.count)")
+                }
+                if !service.pendingQueue.isEmpty {
+                    Button("Reintentar pendientes") {
+                        Task { await service.flushPendingQueue() }
+                    }
+                }
+                if let msg = errorMsg ?? service.lastStatusMessage {
+                    Text(msg).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Scrobbling")
+    }
+}
+
+public struct PlaybackSettingsFormView: View {
+    @EnvironmentObject private var player: AudioPlayerEngine
+    @EnvironmentObject private var router: AppRouter
+
+    public init() {}
+
+    public var body: some View {
+        Form {
+            Section("Motor de audio") {
+                VStack(alignment: .leading) {
+                    Text(String(format: "Velocidad: %.2fx", player.playbackSpeed))
+                    Slider(value: $player.playbackSpeed, in: 0.5...2.0, step: 0.05)
+                }
+                VStack(alignment: .leading) {
+                    Text(player.crossfadeSeconds > 0 ? String(format: "Crossfade: %.1f s", player.crossfadeSeconds) : "Gapless (sin crossfade)")
+                    Slider(value: $player.crossfadeSeconds, in: 0...12, step: 0.5)
+                }
+                Toggle("Saltar silencios", isOn: $player.skipSilenceEnabled)
+                Toggle("Reproducción automática (AutoPlay)", isOn: $player.autoplayEnabled)
+            }
+
+            Section("Herramientas") {
+                Button("Ecualizador de 10 bandas") { router.push(.equalizer) }
+                Button("Scrobbling (Last.fm / ListenBrainz)") { router.push(.accountScrobbling) }
+                Button("Escuchar juntos (WebSocket)") { router.push(.listenTogether) }
+            }
+        }
+    }
+}
+
+public struct AccountsSettingsFormView: View {
+    @ObservedObject private var spotify = SpotifyAuthSession.shared
+    @ObservedObject private var ytm = YtMusicAuthStore.shared
+    @ObservedObject private var playlists = LocalPlaylistsStore.shared
+    @EnvironmentObject private var router: AppRouter
+
+    @State private var fishKey = FishVoiceService.shared.configuredApiKey() ?? ""
+    @State private var showPlaylistImporter = false
+    @State private var showBackupImporter = false
+    @State private var exportFormat: PlaylistFileFormat = .m3u8
+    @State private var statusBanner: String?
+
+    public init() {}
+
+    public var body: some View {
+        Form {
+            Section("Cuentas y transferencia") {
+                HStack {
+                    Text("YouTube Music")
+                    Spacer()
+                    Text(ytm.isSignedIn ? (ytm.account?.name ?? "Conectado") : "Sin iniciar sesión")
+                        .foregroundStyle(.secondary)
+                }
+                Button("Importar desde Spotify (solo lectura)") { router.push(.transfer) }
+                Button("Scrobbling (Last.fm / Libre.fm / ListenBrainz)") { router.push(.accountScrobbling) }
+                Button("Escuchar juntos") { router.push(.listenTogether) }
+            }
+
+            Section("Playlists M3U8 / XSPF / Auden JSON") {
+                Button("Importar archivo (.m3u8 / .xspf / .json)") { showPlaylistImporter = true }
+                Picker("Formato de exportación", selection: $exportFormat) {
+                    ForEach(PlaylistFileFormat.allCases) { f in Text(f.title).tag(f) }
+                }
+                ForEach(playlists.playlists) { pl in
+                    Button("Exportar \"\(pl.title)\" a Archivos") {
+                        do {
+                            let url = try PlaylistTransferIO.exportToFilesDirectory(playlist: pl, format: exportFormat)
+                            statusBanner = "Exportado: Auden/Playlists/\(url.lastPathComponent)"
+                        } catch {
+                            statusBanner = error.localizedDescription
+                        }
+                    }
+                }
+            }
+
+            Section("Copia de seguridad completa") {
+                Button("Exportar backup JSON a Archivos") {
+                    do {
+                        let url = try LibraryBackupManager.exportToFilesDirectory()
+                        statusBanner = "Backup guardado: Auden/Backups/\(url.lastPathComponent)"
+                    } catch {
+                        statusBanner = error.localizedDescription
+                    }
+                }
+                Button("Restaurar backup JSON...") { showBackupImporter = true }
+            }
+
+            Section("Auden DJ · Fish Audio") {
+                SecureField("FISH_API_KEY", text: $fishKey)
+                Button("Guardar clave de voz") {
+                    FishVoiceService.shared.setUserApiKey(fishKey)
+                    statusBanner = fishKey.isEmpty ? "Clave eliminada (modo solo texto)." : "Clave Fish Audio guardada."
+                }
+            }
+
+            if let statusBanner {
+                Section { Text(statusBanner).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .sheet(isPresented: $showPlaylistImporter) {
+            DocumentDataPicker(types: [
+                UTType(filenameExtension: "m3u8"),
+                UTType(filenameExtension: "m3u"),
+                UTType(filenameExtension: "xspf"),
+                .xml,
+                .json,
+                .plainText,
+                .data
+            ].compactMap { $0 }) { url, data in
+                do {
+                    let doc = try PlaylistTransferIO.parse(data: data, suggestedName: url.deletingPathExtension().lastPathComponent)
+                    let created = try LocalPlaylistsStore.shared.create(title: doc.title, songs: doc.songs, kind: "IMPORTED")
+                    statusBanner = "Playlist importada: \(created.title) (\(doc.songs.count) canciones)"
+                } catch {
+                    statusBanner = error.localizedDescription
+                }
+            }
+        }
+        .sheet(isPresented: $showBackupImporter) {
+            DocumentDataPicker(types: [.json, .data]) { _, data in
+                do {
+                    let summary = try LibraryBackupManager.restoreBackup(data: data)
+                    statusBanner = "Restaurado: \(summary.tracks) canciones, \(summary.playlists) playlists, \(summary.playEvents) eventos."
+                } catch {
+                    statusBanner = error.localizedDescription
+                }
+            }
+        }
+    }
+}
+
+public struct ReplayAndHistoryView: View {
+    @EnvironmentObject private var player: AudioPlayerEngine
+    @State private var eventsCount = 0
+    @State private var topTracks: [TrackRecord] = []
+
+    public init() {}
+
+    public var body: some View {
+        List {
+            Section("Resumen de escucha") {
+                HStack {
+                    Text("Eventos registrados")
+                    Spacer()
+                    Text("\(eventsCount)").monospacedDigit()
+                }
+                HStack {
+                    Text("Playlists locales")
+                    Spacer()
+                    Text("\(LocalPlaylistsStore.shared.playlists.count)").monospacedDigit()
+                }
+            }
+            if !topTracks.isEmpty {
+                Section("Canciones en biblioteca") {
+                    ForEach(topTracks, id: \.title) { rec in
+                        Button {
+                            player.playSong(rec.toSong(), source: QueueSource(title: "Historial", type: .history))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rec.title)
+                                Text(rec.artist).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Historial y Replay")
+        .task {
+            if let result = try? await AudenDb.shared.dbQueue.read({ conn -> (Int, [TrackRecord]) in
+                let count = try PlayEventRecord.fetchCount(conn)
+                let tracks = try TrackRecord.limit(25).fetchAll(conn)
+                return (count, tracks)
+            }) {
+                eventsCount = result.0
+                topTracks = result.1
+            }
+        }
+    }
+}
+
+private struct DocumentDataPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let onPicked: (URL, Data) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPicked: (URL, Data) -> Void
+        init(onPicked: @escaping (URL, Data) -> Void) { self.onPicked = onPicked }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first, let data = try? Data(contentsOf: url) else { return }
+            onPicked(url, data)
+        }
+    }
+}
