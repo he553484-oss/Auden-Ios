@@ -145,10 +145,10 @@ public struct HomeRootView: View {
                     .background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Auden DJ")
-                        .font(AppTypography.titleSmall())
+                        .font(AppTypography.titleMedium())
                         .foregroundStyle(colors.onSurface)
                     Text(dj.currentScriptText ?? "Sets temáticos a tu medida y comentarios en voz")
-                        .font(AppTypography.bodySmall())
+                        .font(AppTypography.labelSmall())
                         .foregroundStyle(colors.onSurfaceVariant)
                         .lineLimit(1)
                 }

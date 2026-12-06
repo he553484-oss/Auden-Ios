@@ -35,7 +35,7 @@ public struct DjHubView: View {
                         Image(systemName: "text.bubble")
                             .foregroundStyle(accent)
                         Text(err.localizedDescription)
-                            .font(AppTypography.bodySmall())
+                            .font(AppTypography.labelSmall())
                             .foregroundStyle(colors.onSurfaceVariant)
                         Spacer()
                         Button("Configurar") { showVoiceSheet = true }
@@ -262,7 +262,7 @@ public struct DjHubView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                                 Text(card.title)
-                                    .font(AppTypography.labelLarge())
+                                    .font(AppTypography.labelMedium())
                                     .foregroundStyle(colors.onSurface)
                                     .lineLimit(1)
                                 Text(card.subtitle)
@@ -296,7 +296,7 @@ public struct DjHubView: View {
                                 .foregroundStyle(colors.onSurface)
                             if !entry.subtitle.isEmpty {
                                 Text(entry.subtitle)
-                                    .font(AppTypography.bodySmall())
+                                    .font(AppTypography.labelSmall())
                                     .foregroundStyle(colors.onSurfaceVariant)
                                     .lineLimit(1)
                             }
@@ -323,10 +323,10 @@ public struct DjHubView: View {
                 .font(.system(size: 38))
                 .foregroundStyle(accent)
             Text("Necesitas al menos unas canciones locales o escuchadas")
-                .font(AppTypography.titleSmall())
+                .font(AppTypography.titleMedium())
                 .multilineTextAlignment(.center)
             Text("Puedes escribir directamente lo que quieres escuchar arriba (ej. artista, género o estado de ánimo).")
-                .font(AppTypography.bodySmall())
+                .font(AppTypography.labelSmall())
                 .foregroundStyle(colors.onSurfaceVariant)
                 .multilineTextAlignment(.center)
         }
