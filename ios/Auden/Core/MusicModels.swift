@@ -247,19 +247,18 @@ public enum ArtworkURLHelper {
     }
 
     private static func extractHost(_ url: String) -> String {
-        let afterScheme: String
+        let afterScheme: Substring
         if let range = url.range(of: "://") {
-            afterScheme = String(url[range.upperBound...])
+            afterScheme = url[range.upperBound...]
         } else if url.hasPrefix("//") {
-            afterScheme = String(url.dropFirst(2))
+            afterScheme = url.dropFirst(2)
         } else {
-            afterScheme = url
+            afterScheme = Substring(url)
         }
-        return afterScheme
-            .split(separator: "/", maxSplits: 1).first.map(String.init)?
-            .split(separator: ":", maxSplits: 1).first.map(String.init)?
-            .split(separator: "?", maxSplits: 1).first.map(String.init)?
-            .lowercased() ?? ""
+        let pathHead = afterScheme.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let hostOnly = pathHead.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let clean = hostOnly.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        return String(clean).lowercased()
     }
 }
 
