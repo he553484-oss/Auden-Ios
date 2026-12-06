@@ -1,0 +1,26 @@
+// Auden — iOS port of Yahel0506/Auden (fork of BitChord)
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+import SwiftUI
+
+@main
+public struct AudenApp: App {
+    @StateObject private var theme = ThemeSettings()
+    @StateObject private var router = AppRouter()
+    @StateObject private var artworkController = ArtworkController()
+    @State private var audioStatus: BackgroundAudioStatus
+
+    public init() {
+        _audioStatus = State(initialValue: AudioSessionHelper.configurePlaybackSession())
+    }
+
+    public var body: some Scene {
+        WindowGroup {
+            MainShellView()
+                .environmentObject(theme)
+                .environmentObject(router)
+                .environmentObject(artworkController)
+                .preferredColorScheme(theme.mode.colorScheme)
+        }
+    }
+}

@@ -1,0 +1,147 @@
+// Auden — iOS port of Yahel0506/Auden (fork of BitChord)
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+import Foundation
+import SwiftUI
+
+public enum SettingsCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case appearance
+    case playback
+    case lyrics
+    case downloads
+    case accounts
+    case about
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .appearance: return "Apariencia"
+        case .playback: return "Reproducción y Audio"
+        case .lyrics: return "Letras"
+        case .downloads: return "Descargas y Archivos"
+        case .accounts: return "Cuentas y Transferencia"
+        case .about: return "Licencia y Créditos"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .appearance: return "paintbrush.fill"
+        case .playback: return "waveform"
+        case .lyrics: return "quote.bubble.fill"
+        case .downloads: return "arrow.down.circle.fill"
+        case .accounts: return "person.crop.circle.fill"
+        case .about: return "doc.text.fill"
+        }
+    }
+}
+
+/// App navigation routes adapted from `app/.../ui/navigation/AppNavigator.kt` for iOS.
+public enum AppRoute: Hashable, Sendable {
+    case settings
+    case settingsSection(SettingsCategory)
+    case accountScrobbling
+    case transfer
+    case sources
+    case listenTogether
+    case equalizer
+    case replay
+    case history
+    case downloads
+    case dj
+    case moods
+    case releaseDetail(title: String, subtitle: String, preset: ArtworkPresetSample)
+
+    public var title: String {
+        switch self {
+        case .settings: return "Ajustes"
+        case .settingsSection(let category): return category.title
+        case .accountScrobbling: return "Scrobbling"
+        case .transfer: return "Transferir música"
+        case .sources: return "Fuentes"
+        case .listenTogether: return "Escuchar juntos"
+        case .equalizer: return "Ecualizador"
+        case .replay: return "Replay"
+        case .history: return "Historial"
+        case .downloads: return "Descargas"
+        case .dj: return "Auden DJ"
+        case .moods: return "Estados de ánimo"
+        case .releaseDetail(let title, _, _): return title
+        }
+    }
+}
+
+@MainActor
+public final class AppRouter: ObservableObject {
+    @Published public var selectedTab: AppTab = .home
+    @Published public var stacks: [AppTab: [AppRoute]] = [
+        .home: [],
+        .explore: [],
+        .library: [],
+        .search: []
+    ]
+    @Published public var isNowPlayingPresented: Bool = false
+    @Published public var isAccountSheetPresented: Bool = false
+    @Published public var activeCoverPreset: ArtworkPresetSample = .midnightCobalt
+
+    public init() {}
+
+    public var currentStack: [AppRoute] {
+        stacks[selectedTab] ?? []
+    }
+
+    public var visibleRoute: AppRoute? {
+        currentStack.last
+    }
+
+    public func bindingForStack(of tab: AppTab) -> Binding<[AppRoute]> {
+        Binding(
+            get: { self.stacks[tab] ?? [] },
+            set: { self.stacks[tab] = $0 }
+        )
+    }
+
+    public func push(_ route: AppRoute, on tab: AppTab? = nil) {
+        let target = tab ?? selectedTab
+        var stack = stacks[target] ?? []
+        if stack.last == route { return }
+        stack.append(route)
+        stacks[target] = stack
+    }
+
+    public func pushAll(_ routes: [AppRoute], on tab: AppTab? = nil) {
+        for route in routes {
+            push(route, on: tab)
+        }
+    }
+
+    @discardableResult
+    public func pop(on tab: AppTab? = nil) -> Bool {
+        let target = tab ?? selectedTab
+        var stack = stacks[target] ?? []
+        guard !stack.isEmpty else { return false }
+        stack.removeLast()
+        stacks[target] = stack
+        return true
+    }
+
+    public func clear(tab: AppTab? = nil) {
+        if let tab {
+            stacks[tab] = []
+        } else {
+            for key in AppTab.allCases {
+                stacks[key] = []
+            }
+        }
+    }
+
+    public func selectTab(_ tab: AppTab) {
+        if selectedTab == tab {
+            // Re-tapping active tab pops back to root, matching Apple Music.
+            stacks[tab] = []
+        } else {
+            selectedTab = tab
+        }
+    }
+}

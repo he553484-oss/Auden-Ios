@@ -1,0 +1,71 @@
+// Auden — iOS port of Yahel0506/Auden (fork of BitChord)
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+import CoreGraphics
+import XCTest
+@testable import Auden
+
+final class ArtworkPaletteTests: XCTestCase {
+    func testNeutralSaturationIsPreservedBelowThreshold() {
+        XCTAssertEqual(ArtworkColorMath.adaptedArtworkSaturation(0.05, minimum: 0.20, maximum: 0.62), 0.05, accuracy: 0.0001)
+        XCTAssertEqual(ArtworkColorMath.adaptedArtworkSaturation(0.15, minimum: 0.20, maximum: 0.62), 0.20, accuracy: 0.0001)
+        XCTAssertEqual(ArtworkColorMath.adaptedArtworkSaturation(0.95, minimum: 0.20, maximum: 0.62), 0.62, accuracy: 0.0001)
+    }
+
+    func testTopBandScrimAlphaBounds() {
+        XCTAssertEqual(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: 0.0), 0.16, accuracy: 0.0001)
+        XCTAssertEqual(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: 1.0), 0.65, accuracy: 0.0001)
+        XCTAssertEqual(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: 2.0), 0.65, accuracy: 0.0001)
+    }
+
+    func testExtractSeedFromVibrantRedImage() throws {
+        let cgImage = try makeSolidCGImage(r: 230, g: 30, b: 60)
+        let seed = ArtworkColorMath.extractSeed(from: cgImage)
+        XCTAssertNotNil(seed)
+        XCTAssertGreaterThan(seed!.dominant.r, 0.8)
+        XCTAssertLessThan(seed!.dominant.g, 0.25)
+
+        let darkPalette = seed!.toPalette(isDark: true)
+        let lightPalette = seed!.toPalette(isDark: false)
+        XCTAssertEqual(darkPalette.onBackground, .white)
+        XCTAssertEqual(lightPalette.onBackground, .black)
+        XCTAssertNotEqual(darkPalette.background, lightPalette.background)
+    }
+
+    func testExtractSeedFromGrayscaleImageKeepsNeutralSaturation() throws {
+        let cgImage = try makeSolidCGImage(r: 120, g: 120, b: 120)
+        let seed = ArtworkColorMath.extractSeed(from: cgImage)
+        XCTAssertNotNil(seed)
+        let hsl = seed!.dominant.toHSL()
+        XCTAssertLessThan(hsl.s, 0.05)
+    }
+
+    private func makeSolidCGImage(r: UInt8, g: UInt8, b: UInt8) throws -> CGImage {
+        let width = 32
+        let height = 32
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            bytes[i] = r
+            bytes[i + 1] = g
+            bytes[i + 2] = b
+            bytes[i + 3] = 255
+        }
+        let data = Data(bytes)
+        let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))
+        return try XCTUnwrap(
+            CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+            )
+        )
+    }
+}

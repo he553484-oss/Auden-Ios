@@ -53,3 +53,11 @@ AGENTS.md
 
 # Claude Code session files (launch configs, worktrees)
 .claude/
+
+# iOS generated / build artifacts
+*.ipa
+*.xcarchive
+xcuserdata/
+ios/DerivedData/
+ios/.build/
+
