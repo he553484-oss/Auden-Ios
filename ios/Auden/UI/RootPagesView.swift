@@ -567,6 +567,8 @@ public struct RouteDestinationView: View {
             LocalLibraryView(initialTab: tab)
         case .localPlaylist(let id):
             LocalPlaylistDetailView(playlistId: id)
+        case .downloads:
+            DownloadManagerSheet(embedded: true)
         default:
             FeatureStageView(
                 title: route.title,
@@ -784,6 +786,10 @@ public struct SettingsSectionView: View {
 
         case .lyrics:
             LyricsSettingsFormView(colors: colors, accent: accent)
+                .navigationTitle(category.title)
+
+        case .downloads:
+            DownloadSettingsFormView(colors: colors, accent: accent)
                 .navigationTitle(category.title)
 
         default:

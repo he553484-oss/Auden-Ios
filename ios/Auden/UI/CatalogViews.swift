@@ -81,47 +81,53 @@ public struct SongRowView: View {
     }
 
     public var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
-                    .frame(width: 50, height: 50)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isPlaying ? accent : .clear, lineWidth: 2)
-                    )
+        HStack(spacing: 8) {
+            Button(action: onTap) {
+                HStack(spacing: 12) {
+                    RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
+                        .frame(width: 50, height: 50)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isPlaying ? accent : .clear, lineWidth: 2)
+                        )
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(song.title)
-                            .font(AppTypography.titleMedium())
-                            .foregroundStyle(isPlaying ? accent : colors.onBackground)
-                            .lineLimit(1)
-                        if song.isExplicit == true {
-                            Text("E")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(colors.onSurfaceVariant)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 3))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(song.title)
+                                .font(AppTypography.titleMedium())
+                                .foregroundStyle(isPlaying ? accent : colors.onBackground)
+                                .lineLimit(1)
+                            if song.isExplicit == true {
+                                Text("E")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(colors.onSurfaceVariant)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 3))
+                            }
                         }
+                        Text(song.artist)
+                            .font(AppTypography.bodyMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                            .lineLimit(1)
                     }
-                    Text(song.artist)
-                        .font(AppTypography.bodyMedium())
-                        .foregroundStyle(colors.onSurfaceVariant)
-                        .lineLimit(1)
-                }
 
-                Spacer()
+                    Spacer()
 
-                if let duration = song.durationText {
-                    Text(duration)
-                        .font(AppTypography.labelMedium())
-                        .foregroundStyle(colors.onSurfaceVariant)
+                    if let duration = song.durationText {
+                        Text(duration)
+                            .font(AppTypography.labelMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                    }
                 }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if !song.videoId.hasPrefix("local:") && !song.videoId.hasPrefix("file:") {
+                TrackDownloadButton(song: song, tint: accent)
+            }
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -577,6 +583,21 @@ public struct BrowseDetailView: View {
                                     .background(palette.elevated, in: Circle())
                             }
                             .accessibilityLabel("Buscar letras en lote")
+
+                            Button {
+                                DownloadManager.shared.enqueueAll(
+                                    songs,
+                                    collectionTitle: displayTitle,
+                                    albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle
+                                )
+                            } label: {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(palette.onBackground)
+                                    .frame(width: 42, height: 42)
+                                    .background(palette.elevated, in: Circle())
+                            }
+                            .accessibilityLabel("Descargar todo")
                         }
                     }
 

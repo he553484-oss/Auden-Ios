@@ -323,8 +323,9 @@ public final class ActiveLyricsController: ObservableObject {
                 return
             }
 
-            if !skipStored, let localPath = song.localPath ?? song.localUri,
-               let fileUrl = self.resolveLocalFileURL(localPath),
+            if !skipStored,
+               let fileUrl = ((song.localPath ?? song.localUri).flatMap { self.resolveLocalFileURL($0) }
+                    ?? DownloadManager.shared.localFileURL(forVideoId: song.videoId)),
                let embedded = EmbeddedLyricsReader.read(fileURL: fileUrl),
                let result = LyricsRepository.finalize(source: embedded.source, artifact: embedded) {
                 guard !Task.isCancelled, self.currentKey == key else { return }

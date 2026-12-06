@@ -336,6 +336,101 @@ public struct UnlinkedPairRecord: Codable, FetchableRecord, PersistableRecord, E
     }
 }
 
+public struct DownloadQueueRecord: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
+    public static let databaseTableName = "download_queue"
+
+    public var id: String { videoId }
+    public var videoId: String
+    public var songJson: String
+    public var fromCollection: String?
+    public var albumArtist: String?
+    public var trackNumber: Int?
+    public var discNumber: Int?
+    public var year: Int?
+    public var attempt: Int
+    public var status: String // queued, running, failed
+    public var errorMessage: String?
+    public var createdAt: Int64
+    public var updatedAt: Int64
+
+    public init(
+        videoId: String,
+        songJson: String,
+        fromCollection: String? = nil,
+        albumArtist: String? = nil,
+        trackNumber: Int? = nil,
+        discNumber: Int? = nil,
+        year: Int? = nil,
+        attempt: Int = 0,
+        status: String = "queued",
+        errorMessage: String? = nil,
+        createdAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        updatedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.videoId = videoId
+        self.songJson = songJson
+        self.fromCollection = fromCollection
+        self.albumArtist = albumArtist
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.year = year
+        self.attempt = attempt
+        self.status = status
+        self.errorMessage = errorMessage
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct DownloadedTrackRecord: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
+    public static let databaseTableName = "downloaded_track"
+
+    public var id: String { videoId }
+    public var videoId: String
+    public var relativePath: String
+    public var lyricsRelativePath: String?
+    public var coverRelativePath: String?
+    public var albumArtist: String?
+    public var trackNumber: Int?
+    public var discNumber: Int?
+    public var year: Int?
+    public var sourceUrl: String?
+    public var format: String
+    public var bytes: Int64
+    public var downloadedAt: Int64
+    public var songJson: String
+
+    public init(
+        videoId: String,
+        relativePath: String,
+        lyricsRelativePath: String? = nil,
+        coverRelativePath: String? = nil,
+        albumArtist: String? = nil,
+        trackNumber: Int? = nil,
+        discNumber: Int? = nil,
+        year: Int? = nil,
+        sourceUrl: String? = nil,
+        format: String = "m4a",
+        bytes: Int64 = 0,
+        downloadedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        songJson: String
+    ) {
+        self.videoId = videoId
+        self.relativePath = relativePath
+        self.lyricsRelativePath = lyricsRelativePath
+        self.coverRelativePath = coverRelativePath
+        self.albumArtist = albumArtist
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.year = year
+        self.sourceUrl = sourceUrl
+        self.format = format
+        self.bytes = bytes
+        self.downloadedAt = downloadedAt
+        self.songJson = songJson
+    }
+}
+
 /// GRDB SQLite database mirroring Android's `AudenDb`.
 public final class AudenDb: @unchecked Sendable {
     public static let shared: AudenDb = {
@@ -473,6 +568,39 @@ public final class AudenDb: @unchecked Sendable {
                 t.column("localUri", .text).notNull()
                 t.column("createdAt", .integer).notNull()
                 t.primaryKey(["videoId", "localUri"])
+            }
+        }
+
+        migrator.registerMigration("v2_downloads") { db in
+            try db.create(table: "download_queue") { t in
+                t.primaryKey("videoId", .text).notNull()
+                t.column("songJson", .text).notNull()
+                t.column("fromCollection", .text)
+                t.column("albumArtist", .text)
+                t.column("trackNumber", .integer)
+                t.column("discNumber", .integer)
+                t.column("year", .integer)
+                t.column("attempt", .integer).notNull().defaults(to: 0)
+                t.column("status", .text).notNull().defaults(to: "queued")
+                t.column("errorMessage", .text)
+                t.column("createdAt", .integer).notNull()
+                t.column("updatedAt", .integer).notNull()
+            }
+
+            try db.create(table: "downloaded_track") { t in
+                t.primaryKey("videoId", .text).notNull()
+                t.column("relativePath", .text).notNull()
+                t.column("lyricsRelativePath", .text)
+                t.column("coverRelativePath", .text)
+                t.column("albumArtist", .text)
+                t.column("trackNumber", .integer)
+                t.column("discNumber", .integer)
+                t.column("year", .integer)
+                t.column("sourceUrl", .text)
+                t.column("format", .text).notNull().defaults(to: "m4a")
+                t.column("bytes", .integer).notNull().defaults(to: 0)
+                t.column("downloadedAt", .integer).notNull()
+                t.column("songJson", .text).notNull()
             }
         }
 

@@ -507,6 +507,11 @@ public final class AudioPlayerEngine: ObservableObject {
             return .audioFile(file, "Archivo local")
         }
 
+        if let dlURL = DownloadManager.shared.localFileURL(forVideoId: song.videoId),
+           let file = try? AVAudioFile(forReading: dlURL) {
+            return .audioFile(file, "Descargado")
+        }
+
         // 2. Prepared gapless/prefetched file
         if let nextPreparedFile, nextPreparedFile.videoId == song.videoId {
             self.nextPreparedFile = nil
