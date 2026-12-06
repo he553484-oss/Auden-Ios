@@ -281,9 +281,20 @@ public struct DownloadManagerSheet: View {
         let playableURL = DownloadManager.downloadsRootURL.appendingPathComponent(rec.relativePath)
 
         Button {
-            var localSong = song
-            localSong.localPath = playableURL.path
-            localSong.localUri = playableURL.absoluteString
+            let localSong = Song(
+                videoId: song.videoId,
+                title: song.title,
+                artist: song.artist,
+                thumbnailUrl: song.thumbnailUrl,
+                durationText: song.durationText,
+                artistId: song.artistId,
+                artists: song.artists,
+                albumId: song.albumId,
+                albumName: song.albumName,
+                localUri: playableURL.absoluteString,
+                localPath: playableURL.path,
+                trackNumber: song.trackNumber
+            )
             router.playSong(
                 localSong,
                 artworkController: artworkController,
@@ -404,7 +415,7 @@ public struct DownloadSettingsFormView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.footnote.monospaced())
-                    Text("Vista previa: \(DownloadLayout.preview(settings.folderTemplate))")
+                    Text("Vista previa: \(DownloadLayout.preview(template: settings.folderTemplate))")
                         .font(.caption2)
                         .foregroundStyle(DownloadLayout.isValid(template: settings.folderTemplate) ? colors.onSurfaceVariant : .red)
                 }
