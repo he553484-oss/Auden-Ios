@@ -52,6 +52,8 @@ public struct NowPlayingSheetView: View {
                     .frame(width: 40, height: 5)
                     .padding(.top, 10)
                     .onTapGesture { dismiss() }
+                    .accessibilityLabel("Cerrar reproductor")
+                    .accessibilityAddTraits(.isButton)
 
                 if showLyrics {
                     HStack(spacing: 12) {

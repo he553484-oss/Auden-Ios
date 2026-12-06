@@ -702,6 +702,11 @@ public struct LyricsSourcesSettingsSheet: View {
                                     .font(.title3)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(
+                                preferences.enabledSources.contains(source)
+                                    ? "Desactivar fuente \(source.label)"
+                                    : "Activar fuente \(source.label)"
+                            )
 
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
@@ -768,6 +773,7 @@ public struct LyricsBatchProgressBanner: View {
                         batch.cancel()
                     }
                     .font(AppTypography.labelSmall())
+                    .accessibilityLabel("Cancelar búsqueda de letras en lote")
                 }
                 ProgressView(value: Double(batch.completedCount), total: Double(max(1, batch.totalCount)))
             }

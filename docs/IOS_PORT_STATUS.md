@@ -16,8 +16,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 6 · Descargas | ✅ Hecho | Cola persistente GRDB con backoff/reintentos, pausa/reanudar, concurrencia 1–6, plantillas de carpeta en Archivos, tags MP4 completos + `AVAssetExportSession`, `cover.jpg` y `.lrc`/`.ttml` |
 | Fase 7 · Auden DJ | ✅ Hecho | Sets temáticos en Home/Hub, parser NLP ES/EN, planner con ritmo/afinidad/exclusiones, locución Cara/Wendy con Fish Audio (`FISH_API_KEY`) o solo texto |
 | Fase 8 · Spotify | ✅ Hecho | Importación solo lectura (embed + cuenta WKWebView Pathfinder v2), coincidencias recordadas GRDB + corrección manual, álbumes, artistas, playlists aditivas |
-| Fase 9 · Extras | 🔄 En verificación | Import/export M3U8/XSPF/JSON de Auden, backup/restauración GRDB + ajustes, scrobbling Last.fm/Libre.fm/ListenBrainz con cola de reintento, Listen Together WS (`backend/`), ajustes completos |
-| Fase 10 · Pulido y entrega | ⏳ Pendiente | Rendimiento, errores, estados vacíos, accesibilidad, iconos/launch `Logo.png`, `build-ipa.yml` final |
+| Fase 9 · Extras | ✅ Hecho | Import/export M3U8/XSPF/JSON de Auden, backup/restauración GRDB + ajustes, scrobbling Last.fm/Libre.fm/ListenBrainz con cola de reintento, Listen Together WS (`backend/`), ajustes completos |
+| Fase 10 · Pulido y entrega | ✅ Hecho | Accesibilidad VoiceOver, iconos `AppIcon.png` + `LaunchBackground` con `Logo.png`, estados vacíos/reintentos y tests finales (`PolishTests`) |
 
 ## Checklist detallado
 
@@ -99,10 +99,18 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `ExtrasViews.swift` + ajustes completos (`.playback`, `.accounts`, `.listenTogether`, `.accountScrobbling`, `.history`, `.replay`; Discord RPC omitido por plataforma)
 - [x] Tests unitarios (`ExtrasTests`)
 
+### Fase 10 — Pulido
+- [x] Estados de error con botón de reintento, estados vacíos informativos y banners de progreso/cola en todas las vistas
+- [x] Etiquetas de accesibilidad VoiceOver en controles interactivos (`PlayerViews`, `LyricsViews`, `MainShellView`, `RootPagesView`, `CatalogViews`, `LocalLibraryViews`, `DjViews`, `SpotifyViews`, `ExtrasViews`)
+- [x] `AppIcon.png` (`1024x1024`) y Launch Screen (`AudenLogo` / `Logo.png` + `LaunchBackground` `#000000`) configurados en `Info.plist` y `Assets.xcassets`
+- [x] Tests unitarios finales (`PolishTests`)
+
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
-- Sin JIT; toda la lógica y DSP corren nativos en Swift/Accelerate/AVFoundation.
-- `AVAudioSession` `.playback` puede ser limitado por el host de LiveContainer en segundo plano; la app captura errores de sesión y sigue funcionando en primer plano.
-- Musixmatch y PaxSenix no tienen cliente directo separado en el upstream `Yahel0506/Auden`; sus catálogos quedan cubiertos mediante `LyricsPlus` y `Unison`.
+- Sin JIT; toda la lógica y el DSP de ecualización corren nativos en Swift/Accelerate/AVFoundation.
+- `AVAudioSession` `.playback` puede verse limitada por el host de LiveContainer en segundo plano; la app captura errores de sesión (`AudioSessionHelper`) y sigue operando en primer plano.
+- Descargas sin FFmpeg nativo usan `Mp4MediaTagger` + `AVAssetExportSession`/AVFoundation (limitado a contenedores nativos Apple como M4A/MP4/WAV/MP3 según origen).
+- `FISH_API_KEY` (Auden DJ voz) y credenciales Last.fm/ListenBrainz deben configurarse en Ajustes (o como secretos en `build-ipa.yml` para `FISH_API_KEY`); sin clave, Auden DJ muestra el guion en pantalla sin bloquear la reproducción.
+- Musixmatch y PaxSenix no tienen cliente directo separado en `Yahel0506/Auden`; sus catálogos quedan cubiertos mediante `LyricsPlus` y `Unison`.
 - Discord Rich Presence omitido en iOS (no aplica).
-- Descargas sin FFmpeg nativo en Fase 6 usarán `AVAssetExportSession`/AVFoundation (limitado a contenedores nativos Apple como M4A/MP4/WAV/MP3 según fuente).
+
