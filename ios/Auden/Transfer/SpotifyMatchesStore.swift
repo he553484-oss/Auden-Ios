@@ -121,7 +121,7 @@ public final class SpotifyMatchesStore: ObservableObject {
         }
         let spId = String(sourceId.dropFirst("spotify:playlist:".count))
         let remoteTracks = try await client.playlistTracks(playlistId: spId)
-        let origin = try? db.dbQueue.read { try PlaylistOriginRecord.fetchOne($0, key: playlistId) }
+        let origin = try? await db.dbQueue.read { try PlaylistOriginRecord.fetchOne($0, key: playlistId) }
         let previousSnapshot = Set((origin?.snapshot ?? "").split(separator: ",").map(String.init))
         let existingSongIds = Set(local.songs.map(\.videoId))
 
