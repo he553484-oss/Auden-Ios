@@ -8,8 +8,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase | Estado | Resumen |
 |---|---|---|
 | Paso 0 · Decisión técnica | ✅ Hecho | SwiftUI iOS 16+ + GRDB (`docs/IOS_PORT_PLAN.md`) |
-| Fase 1 · Base, navegación y tema | 🔄 En progreso | Proyecto XcodeGen, CI macOS, tabs, tema Apple Music claro/oscuro, paleta portada, backdrop blur |
-| Fase 2 · Streaming YouTube Music | ⏳ Pendiente | InnerTube API, búsqueda, Home híbrido, álbumes, artistas, playlists, cuenta |
+| Fase 1 · Base, navegación y tema | ✅ Hecho | Proyecto XcodeGen, CI macOS en verde, tabs, tema Apple Music claro/oscuro, paleta portada, backdrop blur |
+| Fase 2 · Streaming YouTube Music | 🔄 En verificación | InnerTube API, StreamResolver, búsqueda + sugerencias, Home híbrido, álbumes, artistas, playlists, cuenta WKWebView |
 | Fase 3 · Reproductor | ⏳ Pendiente | AVFoundation/AVAudioEngine, cola, gapless, crossfade, velocidad, sleep timer, EQ, skip silence, Now Playing + pantalla de bloqueo |
 | Fase 4 · Biblioteca local | ⏳ Pendiente | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador, playlists locales, vínculo con streaming |
 | Fase 5 · Letras | ⏳ Pendiente | LRCLIB, Musixmatch, Genius, KuGou, Megalobiz, BetterLyrics, PaxSenix, animación por palabra, proveedor/offset por canción, lote, `.lrc`/`.ttml`/tags |
@@ -33,6 +33,16 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] Navegación base (Inicio, Explorar, Biblioteca, Buscar, botón DJ, rutas apiladas, mini-reproductor)
 - [x] Tema estilo Apple Music (claro/oscuro/sistema, 10 colores de acento, `ArtworkPalette` desde portada, `BlurredBackdrop` de portada completa)
 - [x] Tests unitarios (`ArtworkPaletteTests`, `AppAccentTests`, `AppRouterTests`)
+
+### Fase 2 — Streaming YouTube Music
+- [x] `MusicModels.swift` (`Song`, `HomeShelf`, `SearchResult`, `ArtistPageData`, `LibraryPageData`, `AccountChannel`)
+- [x] `InnertubeClient.swift` (SAPISIDHASH, `visitorData`, `SessionScope`, browse, search, library, account, player)
+- [x] `InnertubeParser.swift` (Home, Moods & Genres, Search + filtros, Álbumes, Playlists, Artistas, Cuenta)
+- [x] `StreamResolver.swift` (resolución nativa `/youtubei/v1/player` priorizando M4A/AAC para AVFoundation)
+- [x] `YtMusicRepository.swift` + `HomeComposer.swift` (Home híbrido + paginación + fusión de playlist en álbumes)
+- [x] `YtMusicAuthStore.swift` (sesión en sandbox + login `WKWebView` + selector de canal de marca)
+- [x] UI de Inicio, Explorar, Biblioteca, Buscar, Álbum/Playlist y Artista con backdrop blur por portada
+- [x] Tests unitarios (`InnertubeParserTests`, `HomeComposerTests`, `StreamResolverTests`)
 
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).

@@ -7,6 +7,8 @@ public struct HomeRootView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
+    @EnvironmentObject private var authStore: YtMusicAuthStore
+    @StateObject private var viewModel = HomeFeedViewModel()
     @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
@@ -20,40 +22,54 @@ public struct HomeRootView: View {
             VStack(alignment: .leading, spacing: 24) {
                 headerRow
 
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Tema dinámico por portada")
-                        .font(AppTypography.headlineMedium(theme.typography))
-                        .foregroundStyle(colors.onBackground)
-
-                    Text("Toca una portada para aplicar su paleta extraída y el fondo blur completo en el reproductor y la ficha.")
-                        .font(AppTypography.bodyMedium())
-                        .foregroundStyle(colors.onSurfaceVariant)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            ForEach(ArtworkPresetSample.allCases) { preset in
-                                CoverPreviewCard(
-                                    preset: preset,
-                                    isSelected: router.activeCoverPreset == preset,
-                                    accent: accent,
-                                    colors: colors
-                                ) {
-                                    router.activeCoverPreset = preset
-                                    artworkController.load(source: .generatedPreset(preset))
-                                    router.push(.releaseDetail(
-                                        title: preset.title,
-                                        subtitle: preset.artist,
-                                        preset: preset
-                                    ))
-                                }
-                            }
+                if viewModel.isLoading && viewModel.shelves.isEmpty {
+                    ProgressView("Cargando YouTube Music...")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                } else if let err = viewModel.errorMessage, viewModel.shelves.isEmpty {
+                    VStack(spacing: 10) {
+                        Text(err)
+                            .font(AppTypography.bodyMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                            .multilineTextAlignment(.center)
+                        Button("Reintentar") {
+                            Task { await viewModel.reload() }
                         }
-                        .padding(.vertical, 4)
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                } else {
+                    ForEach(viewModel.shelves) { shelf in
+                        HomeShelfSectionView(
+                            shelf: shelf,
+                            colors: colors,
+                            accent: accent,
+                            onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
+                            onShowAll: { router.push(.shelfShowAll(shelf)) }
+                        )
+                    }
+
+                    Button {
+                        Task { await viewModel.loadMoreIfNeeded() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if viewModel.isLoadingMore {
+                                ProgressView()
+                            } else {
+                                Text("Cargar más recomendaciones")
+                                    .font(AppTypography.labelMedium())
+                                    .foregroundStyle(accent)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 10)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Accesos rápidos")
+                    Text("Apariencia y Sistema")
                         .font(AppTypography.titleLarge(theme.typography))
                         .foregroundStyle(colors.onBackground)
 
@@ -65,16 +81,6 @@ public struct HomeRootView: View {
                         colors: colors
                     ) {
                         router.push(.settingsSection(.appearance))
-                    }
-
-                    QuickActionRow(
-                        title: "Reproductor con fondo blur",
-                        subtitle: "Abre el reproductor completo con paleta de portada",
-                        systemImage: "play.rectangle.fill",
-                        accent: accent,
-                        colors: colors
-                    ) {
-                        router.isNowPlayingPresented = true
                     }
 
                     QuickActionRow(
@@ -92,8 +98,15 @@ public struct HomeRootView: View {
             .padding(.top, 12)
             .padding(.bottom, 150)
         }
+        .refreshable {
+            await viewModel.reload()
+        }
         .background(colors.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: authStore.isSignedIn) {
+            await authStore.applyToClient()
+            await viewModel.loadIfNeeded()
+        }
     }
 
     private var headerRow: some View {
@@ -105,9 +118,14 @@ public struct HomeRootView: View {
             Button {
                 router.isAccountSheetPresented = true
             } label: {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(accent)
+                if let avatar = authStore.account?.thumbnailUrl {
+                    RemoteArtworkView(urlString: avatar, px: 96, cornerRadius: 18, isCircle: true)
+                        .frame(width: 32, height: 32)
+                } else {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(accent)
+                }
             }
             .accessibilityLabel("Cuenta y Ajustes")
         }
@@ -117,6 +135,106 @@ public struct HomeRootView: View {
 public struct ExploreRootView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var artworkController: ArtworkController
+    @StateObject private var viewModel = ExploreFeedViewModel()
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text("Explorar")
+                    .font(AppTypography.displayLarge(theme.typography))
+                    .foregroundStyle(colors.onBackground)
+
+                if viewModel.isLoading && viewModel.moodSections.isEmpty && viewModel.newReleases.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 36)
+                } else {
+                    ForEach(viewModel.newReleases) { shelf in
+                        HomeShelfSectionView(
+                            shelf: shelf,
+                            colors: colors,
+                            accent: accent,
+                            onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
+                            onShowAll: { router.push(.shelfShowAll(shelf)) }
+                        )
+                    }
+
+                    if !viewModel.chartSongs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Éxitos del momento")
+                                .font(AppTypography.headlineMedium())
+                                .foregroundStyle(colors.onBackground)
+                            ForEach(viewModel.chartSongs.prefix(8)) { song in
+                                SongRowView(
+                                    song: song,
+                                    isPlaying: router.activeSong?.videoId == song.videoId,
+                                    colors: colors,
+                                    accent: accent
+                                ) {
+                                    router.selectSong(song, artworkController: artworkController)
+                                }
+                            }
+                        }
+                    }
+
+                    ForEach(viewModel.moodSections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.title)
+                                .font(AppTypography.headlineMedium())
+                                .foregroundStyle(colors.onBackground)
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                                ForEach(section.items.prefix(12)) { mood in
+                                    Button {
+                                        router.push(.moodDetail(mood))
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            RoundedRectangle(cornerRadius: 2)
+                                                .fill(moodStripeColor(mood.stripeColor) ?? accent)
+                                                .frame(width: 4, height: 22)
+                                            Text(mood.title)
+                                                .font(AppTypography.titleMedium())
+                                                .foregroundStyle(colors.onBackground)
+                                                .lineLimit(1)
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 12)
+                                        .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 150)
+        }
+        .refreshable { await viewModel.reload() }
+        .background(colors.background.ignoresSafeArea())
+        .task { await viewModel.loadIfNeeded() }
+    }
+
+    private func moodStripeColor(_ raw: Int64?) -> Color? {
+        guard let raw else { return nil }
+        return Color(rgb: UInt32(truncatingIfNeeded: raw & 0x00FFFFFF))
+    }
+}
+
+public struct LibraryRootView: View {
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var artworkController: ArtworkController
+    @EnvironmentObject private var authStore: YtMusicAuthStore
+    @StateObject private var viewModel = LibraryViewModel()
     @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
@@ -128,22 +246,86 @@ public struct ExploreRootView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Explorar")
-                    .font(AppTypography.displayLarge(theme.typography))
-                    .foregroundStyle(colors.onBackground)
+                VStack(spacing: 2) {
+                    LibraryCategoryRow(title: "Canciones locales", icon: "music.note", accent: accent, colors: colors) {
+                        router.push(.downloads)
+                    }
+                    LibraryCategoryRow(title: "Descargas", icon: "arrow.down.circle.fill", accent: accent, colors: colors) {
+                        router.push(.downloads)
+                    }
+                    LibraryCategoryRow(title: "Historial", icon: "clock.fill", accent: accent, colors: colors) {
+                        router.push(.history)
+                    }
+                    LibraryCategoryRow(title: "Ecualizador", icon: "slider.vertical.3", accent: accent, colors: colors) {
+                        router.push(.equalizer)
+                    }
+                }
+                .background(colors.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    ExploreTile(title: "Estados de ánimo", icon: "sparkles", accent: accent, colors: colors) {
-                        router.push(.moods)
+                if !authStore.isSignedIn {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("YouTube Music")
+                            .font(AppTypography.headlineMedium())
+                            .foregroundStyle(colors.onBackground)
+                        Text("Inicia sesión para ver tus playlists, álbumes guardados, artistas y Me gusta.")
+                            .font(AppTypography.bodyMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                        Button {
+                            router.isAccountSheetPresented = true
+                        } label: {
+                            Text("Iniciar sesión")
+                                .font(AppTypography.titleMedium())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 10)
+                                .background(accent, in: Capsule())
+                        }
                     }
-                    ExploreTile(title: "Auden DJ", icon: "waveform.and.mic", accent: accent, colors: colors) {
-                        router.push(.dj)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(colors.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if viewModel.isLoading && viewModel.libraryPage == nil {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                } else if let lib = viewModel.libraryPage {
+                    if !lib.likedSongs.isEmpty {
+                        Button {
+                            router.push(.browseDetail(
+                                browseId: YtMusicRepository.likedMusicBrowseId,
+                                title: "Música que te gusta",
+                                subtitle: "\(lib.likedSongs.count)+ canciones",
+                                thumbnailUrl: lib.likedSongs.first?.thumbnailUrl
+                            ))
+                        } label: {
+                            HStack(spacing: 12) {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(accent.opacity(0.2))
+                                    .frame(width: 52, height: 52)
+                                    .overlay(Image(systemName: "heart.fill").foregroundStyle(accent))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Música que te gusta")
+                                        .font(AppTypography.titleMedium())
+                                        .foregroundStyle(colors.onBackground)
+                                    Text("\(lib.likedSongs.count) pistas cargadas")
+                                        .font(AppTypography.bodyMedium())
+                                        .foregroundStyle(colors.onSurfaceVariant)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(colors.onSurfaceVariant)
+                            }
+                            .padding(12)
+                            .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    ExploreTile(title: "Replay", icon: "chart.bar.fill", accent: accent, colors: colors) {
-                        router.push(.replay)
-                    }
-                    ExploreTile(title: "Escuchar juntos", icon: "person.2.wave.2.fill", accent: accent, colors: colors) {
-                        router.push(.listenTogether)
+
+                    ForEach(lib.shelves) { shelf in
+                        HomeShelfSectionView(
+                            shelf: shelf,
+                            colors: colors,
+                            accent: accent,
+                            onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
+                            onShowAll: { router.push(.shelfShowAll(shelf)) }
+                        )
                     }
                 }
             }
@@ -151,46 +333,9 @@ public struct ExploreRootView: View {
             .padding(.top, 12)
             .padding(.bottom, 150)
         }
-        .background(colors.background.ignoresSafeArea())
-    }
-}
-
-public struct LibraryRootView: View {
-    @EnvironmentObject private var router: AppRouter
-    @EnvironmentObject private var theme: ThemeSettings
-    @Environment(\.colorScheme) private var colorScheme
-
-    public init() {}
-
-    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
-    private var colors: AppThemeColors { .resolve(isDark: isDark) }
-    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
-
-    public var body: some View {
-        List {
-            Section {
-                LibraryCategoryRow(title: "Canciones", icon: "music.note", accent: accent) {
-                    router.push(.downloads)
-                }
-                LibraryCategoryRow(title: "Géneros", icon: "guitars.fill", accent: accent) {
-                    router.push(.moods)
-                }
-                LibraryCategoryRow(title: "Carpetas", icon: "folder.fill", accent: accent) {
-                    router.push(.downloads)
-                }
-                LibraryCategoryRow(title: "Descargas", icon: "arrow.down.circle.fill", accent: accent) {
-                    router.push(.downloads)
-                }
-                LibraryCategoryRow(title: "Historial", icon: "clock.fill", accent: accent) {
-                    router.push(.history)
-                }
-                LibraryCategoryRow(title: "Ecualizador", icon: "slider.vertical.3", accent: accent) {
-                    router.push(.equalizer)
-                }
-            }
-            .listRowBackground(colors.surface)
+        .refreshable {
+            if authStore.isSignedIn { await viewModel.reload() }
         }
-        .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Biblioteca")
         .toolbar {
@@ -204,39 +349,180 @@ public struct LibraryRootView: View {
                 .accessibilityLabel("Ajustes")
             }
         }
+        .task(id: authStore.isSignedIn) {
+            if authStore.isSignedIn {
+                await authStore.applyToClient()
+                await viewModel.reload()
+            }
+        }
     }
 }
 
 public struct SearchRootView: View {
+    @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var artworkController: ArtworkController
+    @StateObject private var viewModel = SearchViewModel()
     @Environment(\.colorScheme) private var colorScheme
-    @State private var query = ""
 
     public init() {}
 
     private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
     private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
 
     public var body: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 38, weight: .semibold))
-                    .foregroundStyle(colors.onSurfaceVariant)
-                Text(query.isEmpty ? "Buscar música, álbumes y artistas" : "Buscando «\(query)»")
-                    .font(AppTypography.titleMedium(theme.typography))
-                    .foregroundStyle(colors.onBackground)
-                Text("El cliente de streaming InnerTube y la indexación local se conectan en las fases 2 y 4.")
-                    .font(AppTypography.bodyMedium())
-                    .foregroundStyle(colors.onSurfaceVariant)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(SearchFilter.allCases) { item in
+                            let selected = viewModel.filter == item
+                            Button {
+                                viewModel.filter = item
+                                if !viewModel.query.isEmpty {
+                                    viewModel.submitSearch()
+                                }
+                            } label: {
+                                Text(item.label)
+                                    .font(AppTypography.labelMedium())
+                                    .foregroundStyle(selected ? .white : colors.onBackground)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(selected ? accent : colors.surfaceVariant, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if viewModel.isLoading {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 36)
+                } else if !viewModel.results.isEmpty {
+                    LazyVStack(spacing: 12) {
+                        ForEach(viewModel.results) { item in
+                            searchResultRow(item)
+                        }
+                        Button {
+                            Task { await viewModel.loadMoreIfNeeded() }
+                        } label: {
+                            if viewModel.isLoadingMore {
+                                ProgressView()
+                            } else {
+                                Text("Cargar más resultados")
+                                    .font(AppTypography.labelMedium())
+                                    .foregroundStyle(accent)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                } else if !viewModel.query.isEmpty {
+                    if !viewModel.typeaheadResults.isEmpty {
+                        Text("Coincidencias rápidas")
+                            .font(AppTypography.titleMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                        ForEach(viewModel.typeaheadResults) { item in
+                            searchResultRow(item)
+                        }
+                    }
+                    if !viewModel.suggestions.isEmpty {
+                        Text("Sugerencias")
+                            .font(AppTypography.titleMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                        ForEach(viewModel.suggestions, id: \.self) { suggestion in
+                            Button {
+                                viewModel.submitSearch(suggestion)
+                            } label: {
+                                HStack {
+                                    Image(systemName: "magnifyingglass")
+                                        .foregroundStyle(colors.onSurfaceVariant)
+                                    Text(suggestion)
+                                        .foregroundStyle(colors.onBackground)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 38, weight: .semibold))
+                            .foregroundStyle(colors.onSurfaceVariant)
+                        Text("Busca canciones, álbumes, artistas y playlists")
+                            .font(AppTypography.titleMedium(theme.typography))
+                            .foregroundStyle(colors.onBackground)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 56)
+                }
+
+                if let error = viewModel.errorMessage {
+                    Text(error)
+                        .font(AppTypography.bodyMedium())
+                        .foregroundStyle(colors.accentRed)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 150)
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Buscar")
-        .searchable(text: $query, prompt: "Artistas, canciones, letras y más")
+        .searchable(text: $viewModel.query, prompt: "Artistas, canciones, letras y más")
+        .onChange(of: viewModel.query) { newValue in
+            viewModel.onQueryChanged(newValue)
+        }
+        .onSubmit(of: .search) {
+            viewModel.submitSearch()
+        }
+    }
+
+    @ViewBuilder
+    private func searchResultRow(_ item: SearchResult) -> some View {
+        switch item {
+        case .topTrack(let song), .track(let song):
+            SongRowView(
+                song: song,
+                isPlaying: router.activeSong?.videoId == song.videoId,
+                colors: colors,
+                accent: accent
+            ) {
+                router.selectSong(song, artworkController: artworkController)
+            }
+        case .browse(let browse):
+            Button {
+                router.openBrowseItem(browse, artworkController: artworkController)
+            } label: {
+                HStack(spacing: 12) {
+                    RemoteArtworkView(
+                        urlString: browse.thumbnailUrl,
+                        px: Song.rowArtPx,
+                        cornerRadius: 8,
+                        isCircle: browse.type == .artist
+                    )
+                    .frame(width: 50, height: 50)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(browse.title)
+                            .font(AppTypography.titleMedium())
+                            .foregroundStyle(colors.onBackground)
+                            .lineLimit(1)
+                        Text(browse.subtitle)
+                            .font(AppTypography.bodyMedium())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 
@@ -261,6 +547,14 @@ public struct RouteDestinationView: View {
             SettingsSectionView(category: category)
         case .releaseDetail(let title, let subtitle, let preset):
             ReleaseDetailPreviewView(title: title, subtitle: subtitle, preset: preset)
+        case .browseDetail(let browseId, let title, let subtitle, let thumb):
+            BrowseDetailView(browseId: browseId, initialTitle: title, initialSubtitle: subtitle, initialThumbnail: thumb)
+        case .artistDetail(let browseId, let name, let thumb):
+            ArtistDetailView(browseId: browseId, initialName: name, initialThumbnail: thumb)
+        case .moodDetail(let mood):
+            MoodDetailView(mood: mood)
+        case .shelfShowAll(let shelf):
+            ShelfShowAllView(shelf: shelf)
         default:
             FeatureStageView(
                 title: route.title,
@@ -343,23 +637,6 @@ public struct ReleaseDetailPreviewView: View {
                             .padding(.vertical, 12)
                             .background(palette.elevated, in: Capsule())
                     }
-
-                    Divider().overlay(palette.divider)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Paleta extraída")
-                            .font(AppTypography.labelMedium())
-                            .foregroundStyle(palette.onBackgroundVariant)
-                        HStack(spacing: 12) {
-                            PaletteChip(label: "Fondo", color: palette.background, textColor: palette.onBackground)
-                            PaletteChip(label: "Wash", color: palette.wash, textColor: palette.onBackground)
-                            PaletteChip(label: "Elevado", color: palette.elevated, textColor: palette.onBackground)
-                            PaletteChip(label: "Acento", color: palette.accent, textColor: .black)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(palette.elevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 24)
@@ -368,10 +645,6 @@ public struct ReleaseDetailPreviewView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            router.activeCoverPreset = preset
-            artworkController.load(source: .generatedPreset(preset))
-        }
     }
 }
 
@@ -537,50 +810,6 @@ private struct FeatureStageView: View {
     }
 }
 
-private struct CoverPreviewCard: View {
-    let preset: ArtworkPresetSample
-    let isSelected: Bool
-    let accent: Color
-    let colors: AppThemeColors
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: preset.gradientColors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 148, height: 148)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(isSelected ? accent : .clear, lineWidth: 2.5)
-                    )
-                    .overlay(
-                        Image(systemName: "waveform")
-                            .font(.system(size: 32, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.82))
-                    )
-
-                Text(preset.title)
-                    .font(AppTypography.titleMedium())
-                    .foregroundStyle(colors.onBackground)
-                    .lineLimit(1)
-                Text(preset.artist)
-                    .font(AppTypography.labelMedium())
-                    .foregroundStyle(colors.onSurfaceVariant)
-                    .lineLimit(1)
-            }
-            .frame(width: 148)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct QuickActionRow: View {
     let title: String
     let subtitle: String
@@ -621,35 +850,11 @@ private struct QuickActionRow: View {
     }
 }
 
-private struct ExploreTile: View {
-    let title: String
-    let icon: String
-    let accent: Color
-    let colors: AppThemeColors
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text(title)
-                    .font(AppTypography.titleMedium())
-                    .foregroundStyle(colors.onBackground)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct LibraryCategoryRow: View {
     let title: String
     let icon: String
     let accent: Color
+    let colors: AppThemeColors
     let action: () -> Void
 
     var body: some View {
@@ -659,30 +864,17 @@ private struct LibraryCategoryRow: View {
                     .foregroundStyle(accent)
                     .frame(width: 24)
                 Text(title)
+                    .font(AppTypography.titleMedium())
+                    .foregroundStyle(colors.onBackground)
                 Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(colors.onSurfaceVariant)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
         }
-    }
-}
-
-private struct PaletteChip: View {
-    let label: String
-    let color: Color
-    let textColor: Color
-
-    var body: some View {
-        VStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(color)
-                .frame(height: 36)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 1)
-                )
-            Text(label)
-                .font(AppTypography.labelSmall())
-                .foregroundStyle(textColor)
-        }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
     }
 }

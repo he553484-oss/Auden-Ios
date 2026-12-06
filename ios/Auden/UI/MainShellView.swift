@@ -7,6 +7,7 @@ public struct MainShellView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
+    @EnvironmentObject private var authStore: YtMusicAuthStore
     @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
@@ -40,10 +41,12 @@ public struct MainShellView: View {
             AccountSheetView()
                 .environmentObject(router)
                 .environmentObject(theme)
+                .environmentObject(authStore)
         }
         .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
             NowPlayingBackdropSheet(
                 palette: activePalette,
+                song: router.activeSong,
                 preset: router.activeCoverPreset,
                 isDark: isDark
             )
@@ -89,27 +92,32 @@ public struct MainShellView: View {
             router.isNowPlayingPresented = true
         } label: {
             HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: router.activeCoverPreset.gradientColors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                if let song = router.activeSong {
+                    RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
+                        .frame(width: 40, height: 40)
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: router.activeCoverPreset.gradientColors,
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
-                    .frame(width: 40, height: 40)
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.9))
-                    )
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.9))
+                        )
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(router.activeCoverPreset.title)
+                    Text(router.activeSong?.title ?? router.activeCoverPreset.title)
                         .font(AppTypography.titleMedium(theme.typography))
                         .foregroundStyle(colors.onBackground)
                         .lineLimit(1)
-                    Text(router.activeCoverPreset.artist)
+                    Text(router.activeSong?.artist ?? router.activeCoverPreset.artist)
                         .font(AppTypography.labelMedium())
                         .foregroundStyle(colors.onSurfaceVariant)
                         .lineLimit(1)
@@ -194,8 +202,10 @@ public struct MainShellView: View {
 private struct AccountSheetView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var authStore: YtMusicAuthStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var showLoginSheet = false
 
     private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
     private var colors: AppThemeColors { .resolve(isDark: isDark) }
@@ -204,6 +214,65 @@ private struct AccountSheetView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Sesión de YouTube Music") {
+                    if authStore.isSignedIn {
+                        HStack(spacing: 12) {
+                            RemoteArtworkView(
+                                urlString: authStore.account?.thumbnailUrl,
+                                px: 120,
+                                cornerRadius: 24,
+                                isCircle: true
+                            )
+                            .frame(width: 44, height: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(authStore.account?.name ?? "Cuenta conectada")
+                                    .font(AppTypography.titleMedium())
+                                    .foregroundStyle(colors.onBackground)
+                                if let email = authStore.account?.email, !email.isEmpty {
+                                    Text(email)
+                                        .font(AppTypography.bodyMedium())
+                                        .foregroundStyle(colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+
+                        if !authStore.channels.isEmpty {
+                            ForEach(authStore.channels) { channel in
+                                Button {
+                                    Task { await authStore.selectChannel(channel) }
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(channel.name)
+                                                .foregroundStyle(colors.onBackground)
+                                            if !channel.subtitle.isEmpty {
+                                                Text(channel.subtitle)
+                                                    .font(AppTypography.labelMedium())
+                                                    .foregroundStyle(colors.onSurfaceVariant)
+                                            }
+                                        }
+                                        Spacer()
+                                        if authStore.selectedChannel?.key == channel.key {
+                                            Image(systemName: "checkmark").foregroundStyle(accent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Button("Cerrar sesión", role: .destructive) {
+                            Task { await authStore.signOut() }
+                        }
+                    } else {
+                        Button {
+                            showLoginSheet = true
+                        } label: {
+                            Label("Iniciar sesión en YouTube Music", systemImage: "person.badge.key.fill")
+                        }
+                    }
+                }
+                .listRowBackground(colors.surface)
+
                 Section("Cuenta y Funciones") {
                     Button {
                         dismiss()
@@ -242,12 +311,20 @@ private struct AccountSheetView: View {
                     Button("Listo") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showLoginSheet) {
+                YtMusicLoginSheet { cookie, channel in
+                    Task {
+                        await authStore.saveCapturedSession(cookieHeader: cookie, pageChannel: channel)
+                    }
+                }
+            }
         }
     }
 }
 
 private struct NowPlayingBackdropSheet: View {
     let palette: ArtworkPalette
+    let song: Song?
     let preset: ArtworkPresetSample
     let isDark: Bool
 
@@ -275,55 +352,39 @@ private struct NowPlayingBackdropSheet: View {
 
                 Spacer()
 
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: preset.gradientColors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                if let song {
+                    RemoteArtworkView(urlString: song.artworkAt(Song.playerArtPx), px: Song.playerArtPx, cornerRadius: 22)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 310)
+                        .shadow(color: .black.opacity(0.45), radius: 28, y: 16)
+                } else {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: preset.gradientColors,
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(maxWidth: 310)
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.system(size: 76, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
-                    )
-                    .shadow(color: .black.opacity(0.45), radius: 28, y: 16)
-
-                VStack(spacing: 6) {
-                    Text(preset.title)
-                        .font(AppTypography.headlineMedium(theme.typography))
-                        .foregroundStyle(palette.onBackground)
-                    Text(preset.artist)
-                        .font(AppTypography.bodyLarge())
-                        .foregroundStyle(palette.onBackgroundVariant)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 310)
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 76, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                        )
+                        .shadow(color: .black.opacity(0.45), radius: 28, y: 16)
                 }
 
-                HStack(spacing: 10) {
-                    ForEach(ArtworkPresetSample.allCases) { item in
-                        Button {
-                            router.activeCoverPreset = item
-                            artworkController.load(source: .generatedPreset(item))
-                        } label: {
-                            Circle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: item.gradientColors,
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 30, height: 30)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(.white, lineWidth: item == router.activeCoverPreset ? 2 : 0)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.title)
-                    }
+                VStack(spacing: 6) {
+                    Text(song?.title ?? preset.title)
+                        .font(AppTypography.headlineMedium(theme.typography))
+                        .foregroundStyle(palette.onBackground)
+                        .multilineTextAlignment(.center)
+                    Text(song?.artist ?? preset.artist)
+                        .font(AppTypography.bodyLarge())
+                        .foregroundStyle(palette.onBackgroundVariant)
+                        .multilineTextAlignment(.center)
                 }
 
                 HStack(spacing: 42) {
@@ -340,7 +401,7 @@ private struct NowPlayingBackdropSheet: View {
                 Button {
                     dismiss()
                 } label: {
-                    Text("Cerrar vista previa")
+                    Text("Cerrar")
                         .font(AppTypography.labelMedium())
                         .foregroundStyle(palette.onBackground)
                         .padding(.horizontal, 18)

@@ -8,6 +8,7 @@ public struct AudenApp: App {
     @StateObject private var theme = ThemeSettings()
     @StateObject private var router = AppRouter()
     @StateObject private var artworkController = ArtworkController()
+    @StateObject private var authStore = YtMusicAuthStore.shared
     @State private var audioStatus: BackgroundAudioStatus
 
     public init() {
@@ -20,6 +21,7 @@ public struct AudenApp: App {
                 .environmentObject(theme)
                 .environmentObject(router)
                 .environmentObject(artworkController)
+                .environmentObject(authStore)
                 .preferredColorScheme(theme.mode.colorScheme)
         }
     }

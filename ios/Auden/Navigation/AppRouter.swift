@@ -52,6 +52,10 @@ public enum AppRoute: Hashable, Sendable {
     case dj
     case moods
     case releaseDetail(title: String, subtitle: String, preset: ArtworkPresetSample)
+    case browseDetail(browseId: String, title: String, subtitle: String, thumbnailUrl: String?)
+    case artistDetail(browseId: String, name: String, thumbnailUrl: String?)
+    case moodDetail(MoodGenre)
+    case shelfShowAll(HomeShelf)
 
     public var title: String {
         switch self {
@@ -68,6 +72,10 @@ public enum AppRoute: Hashable, Sendable {
         case .dj: return "Auden DJ"
         case .moods: return "Estados de ánimo"
         case .releaseDetail(let title, _, _): return title
+        case .browseDetail(_, let title, _, _): return title
+        case .artistDetail(_, let name, _): return name
+        case .moodDetail(let mood): return mood.title
+        case .shelfShowAll(let shelf): return shelf.title
         }
     }
 }
@@ -84,8 +92,50 @@ public final class AppRouter: ObservableObject {
     @Published public var isNowPlayingPresented: Bool = false
     @Published public var isAccountSheetPresented: Bool = false
     @Published public var activeCoverPreset: ArtworkPresetSample = .midnightCobalt
+    @Published public var activeSong: Song?
 
     public init() {}
+
+    public func openShelfItem(_ item: ShelfItem, artworkController: ArtworkController) {
+        if let browseId = item.browseId {
+            if item.isArtist || browseId.hasPrefix("UC") {
+                push(.artistDetail(browseId: browseId, name: item.title, thumbnailUrl: item.thumbnailUrl))
+            } else {
+                push(.browseDetail(browseId: browseId, title: item.title, subtitle: item.subtitle, thumbnailUrl: item.thumbnailUrl))
+            }
+            if let thumb = item.thumbnailUrl, let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
+                artworkController.load(source: .remote(url))
+            }
+        } else if let videoId = item.videoId {
+            let song = Song(
+                videoId: videoId,
+                title: item.title,
+                artist: InnertubeParser.artistFromSubtitle(item.subtitle),
+                thumbnailUrl: item.thumbnailUrl,
+                isVideo: item.isVideo
+            )
+            selectSong(song, artworkController: artworkController)
+        }
+    }
+
+    public func openBrowseItem(_ item: BrowseItem, artworkController: ArtworkController) {
+        switch item.type {
+        case .artist:
+            push(.artistDetail(browseId: item.browseId, name: item.title, thumbnailUrl: item.thumbnailUrl))
+        case .album, .playlist, .other:
+            push(.browseDetail(browseId: item.browseId, title: item.title, subtitle: item.subtitle, thumbnailUrl: item.thumbnailUrl))
+        }
+        if let thumb = item.thumbnailUrl, let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
+            artworkController.load(source: .remote(url))
+        }
+    }
+
+    public func selectSong(_ song: Song, artworkController: ArtworkController) {
+        activeSong = song
+        if let urlStr = song.artworkAt(Song.cardArtPx), let url = URL(string: urlStr) {
+            artworkController.load(source: .remote(url))
+        }
+    }
 
     public var currentStack: [AppRoute] {
         stacks[selectedTab] ?? []
