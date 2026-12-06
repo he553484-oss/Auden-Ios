@@ -9,6 +9,7 @@ public struct HomeRootView: View {
     @EnvironmentObject private var artworkController: ArtworkController
     @EnvironmentObject private var authStore: YtMusicAuthStore
     @StateObject private var viewModel = HomeFeedViewModel()
+    @ObservedObject private var dj = DjSessionManager.shared
     @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
@@ -21,6 +22,7 @@ public struct HomeRootView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 headerRow
+                djHomeBanner
 
                 if viewModel.isLoading && viewModel.shelves.isEmpty {
                     ProgressView("Cargando YouTube Music...")
@@ -129,6 +131,36 @@ public struct HomeRootView: View {
             }
             .accessibilityLabel("Cuenta y Ajustes")
         }
+    }
+
+    private var djHomeBanner: some View {
+        Button {
+            router.push(.dj)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "waveform.and.mic")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 40, height: 40)
+                    .background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Auden DJ")
+                        .font(AppTypography.titleSmall())
+                        .foregroundStyle(colors.onSurface)
+                    Text(dj.currentScriptText ?? "Sets temáticos a tu medida y comentarios en voz")
+                        .font(AppTypography.bodySmall())
+                        .foregroundStyle(colors.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(colors.onSurfaceVariant)
+            }
+            .padding(12)
+            .background(colors.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -569,6 +601,8 @@ public struct RouteDestinationView: View {
             LocalPlaylistDetailView(playlistId: id)
         case .downloads:
             DownloadManagerSheet(embedded: true)
+        case .dj:
+            DjHubView()
         default:
             FeatureStageView(
                 title: route.title,

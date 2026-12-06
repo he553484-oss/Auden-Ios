@@ -13,8 +13,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 3 · Reproductor | ✅ Hecho | AVAudioEngine doble deck, cola 3 niveles, gapless, crossfade, velocidad 0.5-2x, sleep timer, EQ 10 bandas, skip silence, Now Playing + bloqueo + indicador de salida |
 | Fase 4 · Biblioteca local | ✅ Hecho | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador incremental, playlists locales con mosaicos, identificación YTM |
 | Fase 5 · Letras | ✅ Hecho | 13 proveedores (`lrc.red`, BiniLyrics, BetterLyrics, Portato, LyricsPlus, SimpMusic, Unison, YT Captions, YTM, Megalobiz, KuGou, LRCLIB, Genius), animación Apple Music por palabra/sílaba, offset y proveedor por canción, lote, `.lrc`/`.ttml` y tags embebidos |
-| Fase 6 · Descargas | 🔄 En verificación | Cola persistente GRDB con backoff/reintentos, pausa/reanudar, concurrencia 1–6, plantillas de carpeta en Archivos, tags MP4 completos + `AVAssetExportSession`, `cover.jpg` y `.lrc`/`.ttml` |
-| Fase 7 · Auden DJ | ⏳ Pendiente | Sets temáticos en Home, motivo hablado, Fish Audio ES/EN (`FISH_API_KEY`) con fallback texto |
+| Fase 6 · Descargas | ✅ Hecho | Cola persistente GRDB con backoff/reintentos, pausa/reanudar, concurrencia 1–6, plantillas de carpeta en Archivos, tags MP4 completos + `AVAssetExportSession`, `cover.jpg` y `.lrc`/`.ttml` |
+| Fase 7 · Auden DJ | 🔄 En verificación | Sets temáticos en Home/Hub, parser NLP ES/EN, planner con ritmo/afinidad/exclusiones, locución Cara/Wendy con Fish Audio (`FISH_API_KEY`) o solo texto |
 | Fase 8 · Spotify | ⏳ Pendiente | Importación solo lectura, coincidencias recordadas con corrección manual, álbumes, artistas, playlists auto-actualizables |
 | Fase 9 · Extras | ⏳ Pendiente | M3U8/XSPF/JSON, backup/restauración, Last.fm, ListenBrainz, Listen Together WS (`backend/`), ajustes completos |
 | Fase 10 · Pulido y entrega | ⏳ Pendiente | Rendimiento, errores, estados vacíos, accesibilidad, iconos/launch `Logo.png`, `build-ipa.yml` final |
@@ -76,6 +76,14 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `DownloadManager.swift` (cola persistente con reintentos y backoff exponencial `5s/15s/45s`, pausa/reanudar, concurrencia `1...6`, solo Wi-Fi con `NWPathMonitor`, `cover.jpg` y sidecars `.lrc`/`.ttml` en `Documents/Auden/Downloads/`)
 - [x] `DownloadViews.swift` + hooks en `AudioPlayerEngine`, `LyricsStore`, `CatalogViews` y `RootPagesView`
 - [x] Tests unitarios (`DownloadTests`)
+
+### Fase 7 — Auden DJ
+- [x] `DjModels.swift` + `DjRequestParser.swift` (16 estados de ánimo, décadas/géneros/exclusiones/alias ES y EN)
+- [x] `DjPlanner.swift` + `DjShelves.swift` (puntuación temporal/afinidad, descanso de artistas, flow por BPM/álbum, sets temáticos)
+- [x] `DjWriter.swift` + `dj_pronunciations.tsv` (plantillas ES/EN, diccionario y deletreo para TTS sin alterar texto en pantalla)
+- [x] `FishVoiceService.swift` + `DjSessionManager.swift` (TTS PCM→WAV 24kHz con `FISH_API_KEY` vía Ajustes o secreto `build-ipa.yml`, fallback automático a texto)
+- [x] `DjViews.swift` + integración en Home y `.dj` (barra libre, guion en vivo, Más/Menos de esto, guardar como playlist local)
+- [x] Tests unitarios (`DjTests`)
 
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
