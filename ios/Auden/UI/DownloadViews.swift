@@ -295,7 +295,7 @@ public struct DownloadManagerSheet: View {
                 localPath: playableURL.path,
                 trackNumber: song.trackNumber
             )
-            router.playSong(
+            router.selectSong(
                 localSong,
                 artworkController: artworkController,
                 source: QueueSource(title: "Descargas", type: .browse, id: "downloads")
