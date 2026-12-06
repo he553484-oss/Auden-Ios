@@ -827,6 +827,7 @@ public struct SettingsRootView: View {
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Ajustes")
+        .audenSoftScrollEdge()
     }
 }
 

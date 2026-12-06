@@ -80,6 +80,7 @@ public struct SpotifyTransferView: View {
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Importar desde Spotify")
+        .audenSoftScrollEdge()
         .sheet(isPresented: $showLoginSheet) {
             SpotifyLoginSheet { spdc in
                 auth.setSpdcCookie(spdc)
@@ -117,20 +118,23 @@ public struct SpotifyTransferView: View {
             Spacer()
             if auth.isSignedIn {
                 Button("Salir") {
+                    AudenHaptics.light()
                     auth.signOut()
                     playlists = []
                     albums = []
                     artists = []
                 }
-                .buttonStyle(.bordered)
+                .audenGlassButtonStyle()
             } else {
-                Button("Iniciar sesión") { showLoginSheet = true }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
+                Button("Iniciar sesión") {
+                    AudenHaptics.light()
+                    showLoginSheet = true
+                }
+                .audenGlassButtonStyle(prominent: true)
             }
         }
         .padding(14)
-        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var linkImportCard: some View {
@@ -142,18 +146,18 @@ public struct SpotifyTransferView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(10)
-                    .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 10))
+                    .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
                 Button("Importar") {
+                    AudenHaptics.medium()
                     let raw = linkInput
                     Task { await importByLink(raw) }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(accent)
+                .audenGlassButtonStyle(prominent: true)
                 .disabled(linkInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isImporting)
             }
         }
         .padding(14)
-        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var unmatchedReviewCard: some View {

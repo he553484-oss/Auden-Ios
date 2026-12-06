@@ -72,9 +72,11 @@ public struct DjHubView: View {
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Auden DJ")
+        .audenSoftScrollEdge()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
+                    AudenHaptics.light()
                     showVoiceSheet = true
                 } label: {
                     Image(systemName: "waveform.and.mic")
@@ -94,8 +96,7 @@ public struct DjHubView: View {
                     .audenFont(.labelMedium)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(colors.surface, in: Capsule())
-                    .shadow(radius: 8)
+                    .audenGlass(in: Capsule(), solidFill: colors.surface)
                     .padding(.bottom, 16)
             }
         }
@@ -111,12 +112,14 @@ public struct DjHubView: View {
                     .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
                     .submitLabel(.go)
                     .onSubmit {
+                        AudenHaptics.light()
                         let text = promptText
                         promptText = ""
                         Task { await dj.steer(rawRequest: text) }
                     }
 
                 Button {
+                    AudenHaptics.medium()
                     let text = promptText
                     promptText = ""
                     Task {
@@ -134,20 +137,24 @@ public struct DjHubView: View {
                             .font(.system(size: 16, weight: .semibold))
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(accent)
+                .audenGlassButtonStyle(prominent: true)
             }
 
-            HStack(spacing: 8) {
-                ForEach(["Rock de los 90", "Algo tranquilo", "Descubrir", "Favoritas"], id: \.self) { chip in
-                    Button(chip) {
-                        Task { await dj.steer(rawRequest: chip) }
+            AudenGlassContainer(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["Rock de los 90", "Algo tranquilo", "Descubrir", "Favoritas"], id: \.self) { chip in
+                            Button(chip) {
+                                AudenHaptics.selection()
+                                Task { await dj.steer(rawRequest: chip) }
+                            }
+                            .audenFont(.labelSmall)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .audenGlass(in: Capsule(), interactive: true, solidFill: colors.surfaceVariant)
+                            .foregroundStyle(colors.onSurface)
+                        }
                     }
-                    .audenFont(.labelSmall)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(colors.surfaceVariant.opacity(0.8), in: Capsule())
-                    .foregroundStyle(colors.onSurface)
                 }
             }
         }
@@ -161,9 +168,12 @@ public struct DjHubView: View {
                     .foregroundStyle(accent)
                 Spacer()
                 if dj.isRunning {
-                    Button("Detener") { dj.stop() }
-                        .audenFont(.labelMedium)
-                        .foregroundStyle(colors.accentRed)
+                    Button("Detener") {
+                        AudenHaptics.light()
+                        dj.stop()
+                    }
+                    .audenFont(.labelMedium)
+                    .foregroundStyle(colors.accentRed)
                 }
             }
 
@@ -174,43 +184,47 @@ public struct DjHubView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    Task { await dj.moreLikeThis() }
-                } label: {
-                    Label("Más de esto", systemImage: "hand.thumbsup")
-                        .audenFont(.labelMedium)
-                }
-                .buttonStyle(.bordered)
-                .tint(accent)
-
-                Button {
-                    Task { await dj.lessLikeThis() }
-                } label: {
-                    Label("Menos de esto", systemImage: "hand.thumbsdown")
-                        .audenFont(.labelMedium)
-                }
-                .buttonStyle(.bordered)
-
-                Spacer()
-
-                Button {
-                    if let created = dj.saveActiveSetAsLocalPlaylist() {
-                        savedToast = "Playlist guardada: \(created.title)"
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { savedToast = nil }
+            AudenGlassContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button {
+                        AudenHaptics.light()
+                        Task { await dj.moreLikeThis() }
+                    } label: {
+                        Label("Más de esto", systemImage: "hand.thumbsup")
+                            .audenFont(.labelMedium)
                     }
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
+                    .audenGlassButtonStyle()
+
+                    Button {
+                        AudenHaptics.light()
+                        Task { await dj.lessLikeThis() }
+                    } label: {
+                        Label("Menos de esto", systemImage: "hand.thumbsdown")
+                            .audenFont(.labelMedium)
+                    }
+                    .audenGlassButtonStyle()
+
+                    Spacer()
+
+                    Button {
+                        AudenHaptics.selection()
+                        if let created = dj.saveActiveSetAsLocalPlaylist() {
+                            savedToast = "Playlist guardada: \(created.title)"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { savedToast = nil }
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .audenGlassButtonStyle()
+                    .accessibilityLabel("Guardar set como playlist local")
                 }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("Guardar set como playlist local")
             }
         }
         .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(colors.surface)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
+        .audenGlass(
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+            tint: accent.opacity(0.10),
+            solidFill: colors.surface
         )
     }
 

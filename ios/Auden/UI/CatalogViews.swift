@@ -859,7 +859,7 @@ public struct ArtistDetailView: View {
                                             songs: topSongs,
                                             startIndex: 0,
                                             artworkController: artworkController,
-                                            source: QueueSource(title: artistPage?.name ?? initialName, type: .artist, id: browseId)
+                                            source: QueueSource(title: artistPage?.name ?? initialName, type: .browse, id: browseId)
                                         )
                                     } label: {
                                         Image(systemName: "play.fill")

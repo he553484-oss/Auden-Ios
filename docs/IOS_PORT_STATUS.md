@@ -18,6 +18,7 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 8 · Spotify | ✅ Hecho | Importación solo lectura (embed + cuenta WKWebView Pathfinder v2), coincidencias recordadas GRDB + corrección manual, álbumes, artistas, playlists aditivas |
 | Fase 9 · Extras | ✅ Hecho | Import/export M3U8/XSPF/JSON de Auden, backup/restauración GRDB + ajustes, scrobbling Last.fm/Libre.fm/ListenBrainz con cola de reintento, Listen Together WS (`backend/`), ajustes completos |
 | Fase 10 · Pulido y entrega | ✅ Hecho | Accesibilidad VoiceOver, iconos `AppIcon.png` + `LaunchBackground` con `Logo.png`, estados vacíos/reintentos y tests finales (`PolishTests`) |
+| Fase 11 · Fidelidad visual + Liquid Glass | ✅ Hecho | `AudenGlass` (iOS 26+ nativo + fallback material/sólido), `TabView` nativo + `tabViewBottomAccessory`, tipografía + Dynamic Type Android, paridad pantalla por pantalla (`docs/IOS_UI_PARITY.md`) |
 
 ## Checklist detallado
 

@@ -158,6 +158,7 @@ public struct DownloadManagerSheet: View {
                             }
                             Spacer()
                             Button {
+                                AudenHaptics.light()
                                 manager.togglePause()
                             } label: {
                                 Image(systemName: manager.isPaused ? "play.circle.fill" : "pause.circle.fill")

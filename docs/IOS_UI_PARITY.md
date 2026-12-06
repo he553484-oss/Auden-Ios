@@ -25,23 +25,26 @@ Fuente: `Yahel0506/Auden@main` (`app/`, `sharedUi/`). Android imita iOS: barra f
 | `PlayerLyrics.kt` | `LYRIC_EASING cubic(0.41,0,0.12,0.99)`, 400 ms | `Animation.audenLyric` |
 | `PlayerLyrics.kt` | coro 23/29sp, sub-letra 20/25sp α 0.85, sub-coro 16/21sp | 23 / 20 pt |
 | `PlayerControls.kt` | acción inferior 44dp, icono 26dp, mosaico activo 35dp r7 α 0.62; salto 53dp | botones 44 pt en vidrio; saltos 34 pt |
-| `NowPlayingScreen.kt` | título 20sp (`titleLarge`), alineado a la izquierda, miniatura 54dp | `.titleLarge` alineado a la izquierda |
+| `NowPlayingScreen.kt` | título 20sp (`titleLarge`), izquierda, miniatura 54dp, deslizar portada/cerrar | `.titleLarge` izquierda, swipe pista + drag-to-dismiss + transición |
+| `ExploreScreen.kt` | `MOOD_CARD_ASPECT 1.72`, `22dp` radio, `12dp` gap, gradiente duotono | tarjetas `1.72` radio 22 pt duotono + scrim + texto blanco |
+| `DetailScreen.kt` | `SLEEVE_FRACTION 0.76` r12 s18, `RELEASE_SIDE_BUTTON 50dp` gap 14 | portada 268 r12 s18 + botones 50 pt en `AudenGlassContainer` |
 | `ArtworkPalette.kt`, `ArtworkMeshBackdrop.kt` | paleta de portada, malla de color | `ArtworkPalette.swift` / `BlurredBackdrop.swift` (Fase 1) |
 | `res/` iconos Material | `play_arrow`, `skip_next`, `queue_music`, `bedtime`, `lyrics`… | SF Symbols `play.fill`, `forward.fill`, `list.bullet`, `moon.zzz`, `quote.bubble` |
 
 ## (b) Checklist por pantalla
 
-- [x] Tema y tipografía (escala, tracking, pesos dibujados)
+- [x] Tema, tipografía y Dynamic Type (`AppTextStyle` con tracking + pesos dibujados + `dynamicScale`, Reducir movimiento y Reducir transparencia sólidos)
 - [x] Componente `AudenGlass` (`Theme/AudenGlass.swift`): `glassEffect`, `GlassEffectContainer`, `glassEffectID`, `.glass`/`.glassProminent`, respaldo material, sólido con Reducir transparencia
 - [x] Barra de pestañas: `TabView` nativo + `tabBarMinimizeBehavior(.onScrollDown)` + rol búsqueda (iOS 26); píldora flotante (iOS < 26)
 - [x] Mini reproductor: `tabViewBottomAccessory` (iOS 26) / píldora de vidrio
-- [x] Reproductor completo: controles en vidrio, título 20 pt a la izquierda, haptics en reproducir y letras
-- [x] Letras: tamaños, alfa, escala, easing y brillo de Android; sin vidrio sobre el texto
-- [x] Hojas, menús y barras de herramientas: nativas (vidrio automático en iOS 26), `scrollEdgeEffectStyle(.soft)`
-- [x] Home / Buscar / Biblioteca / álbum / artista / playlist / Descargas / DJ / Spotify / Ajustes: tipografía Android + `bottomScrollPadding`
-- [ ] Igualar el estiramiento líquido del indicador (STRETCH/SQUASH) y el lente de refracción de portadas de mezcla (`MixGlass`)
+- [x] Reproductor completo: controles en vidrio, título 20 pt a la izquierda, swipe portada/cerrar, transición de canción y haptics
+- [x] Letras + Hoja de proveedor: tamaños, alfa, escala, easing y brillo de Android; barra flotante en vidrio sin cubrir el texto
+- [x] Home (4 pistas por columna en listas + banner DJ vidrio), Explorar (tarjetas mood `1.72` duotono), Buscar (chips vidrio + reintento)
+- [x] Biblioteca (tarjetas `24pt`, filas `52pt`, divisores al texto), Álbum/Artista/Playlist (`50pt` círculo vidrio + `shuffle`), Descargas, DJ, Spotify y Ajustes
+- [ ] No igualable sin shader propio: estiramiento líquido de píldora (`STRETCH`/`SQUASH`) y refracción `MixGlass` (ver §c)
 
 ## (c) No igualable
 - Refracción AGSL/`RuntimeShader` de `MixGlass` y `navGlass`: iOS 26 usa el vidrio del sistema (otra física).
 - `additiveChrome`/`vibrantChrome` (`BlendMode.ColorDodge`): sin equivalente directo en SwiftUI.
 - Estiramiento del indicador: en iOS 26 lo hace el sistema; < 26 se anima con `matchedGeometryEffect`.
+

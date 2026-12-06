@@ -131,18 +131,54 @@ public enum AppTextStyle: CaseIterable, Sendable {
     case displayLarge, headlineLarge, headlineMedium, titleLarge, titleMedium
     case bodyLarge, bodyMedium, labelMedium, labelSmall
 
-    public func font(_ mode: AppTypographyMode = .appleMusic) -> Font {
+    public var pointSize: CGFloat {
         switch self {
-        case .displayLarge: return AppTypography.displayLarge(mode)
-        case .headlineLarge: return AppTypography.headlineLarge(mode)
-        case .headlineMedium: return AppTypography.headlineMedium(mode)
-        case .titleLarge: return AppTypography.titleLarge(mode)
-        case .titleMedium: return AppTypography.titleMedium(mode)
-        case .bodyLarge: return AppTypography.bodyLarge()
-        case .bodyMedium: return AppTypography.bodyMedium()
-        case .labelMedium: return AppTypography.labelMedium()
-        case .labelSmall: return AppTypography.labelSmall()
+        case .displayLarge: return 34
+        case .headlineLarge: return 30
+        case .headlineMedium: return 22
+        case .titleLarge: return 20
+        case .titleMedium: return 16
+        case .bodyLarge: return 16
+        case .bodyMedium: return 14
+        case .labelMedium: return 12
+        case .labelSmall: return 11
         }
+    }
+
+    public func weight(_ mode: AppTypographyMode = .appleMusic) -> Font.Weight {
+        switch (self, mode) {
+        case (.displayLarge, .legacy), (.headlineLarge, .legacy): return .heavy
+        case (.displayLarge, .appleMusic), (.headlineLarge, .appleMusic): return .bold
+        case (.headlineMedium, .legacy), (.titleLarge, .legacy): return .bold
+        case (.headlineMedium, .appleMusic), (.titleLarge, .appleMusic): return .semibold
+        case (.titleMedium, .legacy): return .semibold
+        case (.titleMedium, .appleMusic): return .medium
+        case (.bodyLarge, _), (.bodyMedium, _): return .regular
+        case (.labelMedium, _), (.labelSmall, _): return .medium
+        }
+    }
+
+    public static func dynamicScale(for size: DynamicTypeSize) -> CGFloat {
+        switch size {
+        case .xSmall: return 0.85
+        case .small: return 0.90
+        case .medium: return 0.95
+        case .large: return 1.0
+        case .xLarge: return 1.08
+        case .xxLarge: return 1.16
+        case .xxxLarge: return 1.24
+        case .accessibility1: return 1.32
+        case .accessibility2: return 1.40
+        case .accessibility3: return 1.48
+        case .accessibility4: return 1.54
+        case .accessibility5: return 1.60
+        @unknown default: return 1.0
+        }
+    }
+
+    public func font(_ mode: AppTypographyMode = .appleMusic, dynamicTypeSize: DynamicTypeSize = .large) -> Font {
+        let scaled = (pointSize * Self.dynamicScale(for: dynamicTypeSize)).rounded()
+        return .system(size: scaled, weight: weight(mode))
     }
 
     /// `letterSpacing` in `Theme.kt`, in points.
@@ -170,11 +206,12 @@ public enum AppTextStyle: CaseIterable, Sendable {
 private struct AudenFontModifier: ViewModifier {
     let style: AppTextStyle
     @AppStorage("auden.theme.typography") private var rawMode = AppTypographyMode.appleMusic.rawValue
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
         let mode = AppTypographyMode(rawValue: rawMode) ?? .appleMusic
         content
-            .font(style.font(mode))
+            .font(style.font(mode, dynamicTypeSize: dynamicTypeSize))
             .tracking(style.tracking(mode))
     }
 }

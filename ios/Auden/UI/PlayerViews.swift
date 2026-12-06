@@ -10,9 +10,11 @@ public struct NowPlayingSheetView: View {
     @EnvironmentObject private var artworkController: ArtworkController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var sysReduceMotion
 
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
+    @State private var dragDismissOffset: CGFloat = 0
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var showSleepTimer = false
@@ -25,6 +27,7 @@ public struct NowPlayingSheetView: View {
         self.player = player
     }
 
+    private var effectiveReduceMotion: Bool { theme.reduceAnimation || sysReduceMotion }
     private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var palette: ArtworkPalette {
@@ -43,7 +46,7 @@ public struct NowPlayingSheetView: View {
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
-                reduceAnimation: theme.reduceAnimation
+                reduceAnimation: effectiveReduceMotion
             )
 
             VStack(spacing: showLyrics ? 12 : 18) {
@@ -51,7 +54,10 @@ public struct NowPlayingSheetView: View {
                     .fill(palette.onBackgroundVariant.opacity(0.45))
                     .frame(width: 40, height: 5)
                     .padding(.top, 10)
-                    .onTapGesture { dismiss() }
+                    .onTapGesture {
+                        AudenHaptics.light()
+                        dismiss()
+                    }
                     .accessibilityLabel("Cerrar reproductor")
                     .accessibilityAddTraits(.isButton)
 
@@ -84,15 +90,32 @@ public struct NowPlayingSheetView: View {
                         lyrics: lyricsController,
                         preferences: lyricsPreferences,
                         palette: palette,
-                        reduceMotion: theme.reduceAnimation
+                        reduceMotion: effectiveReduceMotion
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Spacer(minLength: 4)
 
                     coverArtwork
+                        .id(activeSong?.videoId ?? router.activeCoverPreset.rawValue)
+                        .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.94)))
                         .scaleEffect(player.isPlaying ? 1.0 : 0.92)
-                        .animation(theme.reduceAnimation ? nil : .spring(response: 0.38, dampingFraction: 0.78), value: player.isPlaying)
+                        .animation(effectiveReduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78), value: player.isPlaying)
+                        .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.32), value: activeSong?.videoId)
+                        .gesture(
+                            DragGesture(minimumDistance: 28)
+                                .onEnded { value in
+                                    if abs(value.translation.width) > abs(value.translation.height) * 1.4 {
+                                        if value.translation.width < -52 {
+                                            AudenHaptics.light()
+                                            player.nextTrack()
+                                        } else if value.translation.width > 52 {
+                                            AudenHaptics.light()
+                                            player.previousTrack()
+                                        }
+                                    }
+                                }
+                        )
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(activeSong?.title ?? router.activeCoverPreset.title)
@@ -130,6 +153,25 @@ public struct NowPlayingSheetView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 16)
         }
+        .offset(y: dragDismissOffset)
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    if !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.2 {
+                        dragDismissOffset = value.translation.height * 0.55
+                    }
+                }
+                .onEnded { value in
+                    if !isScrubbing && value.translation.height > 110 {
+                        AudenHaptics.light()
+                        dismiss()
+                    } else {
+                        withAnimation(effectiveReduceMotion ? nil : .audenGlassSpring) {
+                            dragDismissOffset = 0
+                        }
+                    }
+                }
+        )
         .sheet(isPresented: $showQueue) {
             QueueSheetView(player: player)
                 .environmentObject(theme)

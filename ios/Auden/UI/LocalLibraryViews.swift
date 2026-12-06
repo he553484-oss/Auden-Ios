@@ -73,6 +73,7 @@ public struct LocalLibraryView: View {
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Música local")
         .navigationBarTitleDisplayMode(.inline)
+        .audenSoftScrollEdge()
         .searchable(text: $filterText, prompt: "Filtrar canciones, géneros o carpetas")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

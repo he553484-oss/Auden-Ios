@@ -365,58 +365,73 @@ public struct SyncedLyricsPanelView: View {
     }
 
     private var controlsBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                showProviders = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "text.bubble")
-                    Text(lyrics.currentSource?.label ?? "Proveedor")
-                        .lineLimit(1)
+        AudenGlassContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    AudenHaptics.light()
+                    showProviders = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.bubble")
+                        Text(lyrics.currentSource?.label ?? "Proveedor")
+                            .lineLimit(1)
+                    }
+                    .audenFont(.labelMedium)
+                    .foregroundStyle(palette.onBackground)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .audenGlass(in: Capsule(), interactive: true, solidFill: palette.elevated)
                 }
-                .audenFont(.labelMedium)
-                .foregroundStyle(palette.onBackground)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(palette.elevated.opacity(0.65), in: Capsule())
-            }
+                .buttonStyle(.plain)
 
-            Button {
-                showOffset = true
-            } label: {
-                let sec = Double(lyrics.effectiveOffsetMs) / 1000.0
-                let label = lyrics.effectiveOffsetMs == 0 ? "Sincronía" : String(format: "%+.1fs", sec)
-                Label(label, systemImage: "timer")
-                    .audenFont(.labelMedium).monospacedDigit()
-                    .foregroundStyle(lyrics.effectiveOffsetMs != 0 ? palette.accent : palette.onBackground)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(palette.elevated.opacity(0.65), in: Capsule())
-            }
+                Button {
+                    AudenHaptics.light()
+                    showOffset = true
+                } label: {
+                    let sec = Double(lyrics.effectiveOffsetMs) / 1000.0
+                    let label = lyrics.effectiveOffsetMs == 0 ? "Sincronía" : String(format: "%+.1fs", sec)
+                    Label(label, systemImage: "timer")
+                        .audenFont(.labelMedium).monospacedDigit()
+                        .foregroundStyle(lyrics.effectiveOffsetMs != 0 ? palette.accent : palette.onBackground)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .audenGlass(
+                            in: Capsule(),
+                            interactive: true,
+                            tint: lyrics.effectiveOffsetMs != 0 ? palette.accent.opacity(0.25) : nil,
+                            solidFill: palette.elevated
+                        )
+                }
+                .buttonStyle(.plain)
 
-            Spacer()
+                Spacer()
 
-            Button {
-                showFileImporter = true
-            } label: {
-                Image(systemName: "doc.badge.plus")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.onBackground)
-                    .padding(8)
-                    .background(palette.elevated.opacity(0.65), in: Circle())
-            }
-            .accessibilityLabel("Importar archivo .lrc o .ttml")
+                Button {
+                    AudenHaptics.light()
+                    showFileImporter = true
+                } label: {
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.onBackground)
+                        .frame(width: 36, height: 36)
+                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Importar archivo .lrc o .ttml")
 
-            Button {
-                showSourcesSettings = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.onBackground)
-                    .padding(8)
-                    .background(palette.elevated.opacity(0.65), in: Circle())
+                Button {
+                    AudenHaptics.light()
+                    showSourcesSettings = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.onBackground)
+                        .frame(width: 36, height: 36)
+                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Configurar fuentes de letras")
             }
-            .accessibilityLabel("Configurar fuentes de letras")
         }
     }
 }
@@ -509,10 +524,11 @@ public struct LyricsProviderSheet: View {
 
                     HStack(spacing: 12) {
                         Button {
+                            AudenHaptics.selection()
                             lyrics.selectProvider(source)
                             if state == .found { dismiss() }
                         } label: {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 12) {
                                 stateBadge(state: state, isCurrent: isCurrent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(source.label)
@@ -533,6 +549,7 @@ public struct LyricsProviderSheet: View {
                                 .frame(width: 28, height: 28)
                         } else if isStored {
                             Button(role: .destructive) {
+                                AudenHaptics.light()
                                 lyrics.removeStoredProvider(source)
                             } label: {
                                 Image(systemName: "checkmark.circle.fill")
@@ -543,6 +560,7 @@ public struct LyricsProviderSheet: View {
                             .accessibilityLabel("Eliminar letra guardada de \(source.label)")
                         } else {
                             Button {
+                                AudenHaptics.light()
                                 lyrics.downloadProvider(source)
                             } label: {
                                 Image(systemName: "arrow.down.circle")
@@ -553,11 +571,12 @@ public struct LyricsProviderSheet: View {
                             .accessibilityLabel("Guardar letra de \(source.label)")
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             }
             .navigationTitle("Proveedor de letras")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Recargar") {
