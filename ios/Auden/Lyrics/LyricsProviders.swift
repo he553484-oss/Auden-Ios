@@ -857,7 +857,7 @@ public enum LrcLibProvider {
 public enum MegalobizProvider {
     private static let base = "https://www.megalobiz.com"
     private static let linkRegex = try! NSRegularExpression(pattern: #"href=[\"'](/lrc/maker/download/[^\"']+)[\"']"#, options: .caseInsensitive)
-    private static let bodyRegex = try! NSRegularExpression(pattern: #"id=[\"']lrc_[^\"']*_details[\"'][^>]*>(.*?)</span>"#, options: [.caseInsensitive, .dotMatchesAll])
+    private static let bodyRegex = try! NSRegularExpression(pattern: #"id=[\"']lrc_[^\"']*_details[\"'][^>]*>(.*?)</span>"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
     private static let brRegex = try! NSRegularExpression(pattern: #"<br\s*/?>"#, options: .caseInsensitive)
     private static let tagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
 
@@ -1012,7 +1012,7 @@ public enum GeniusProvider {
                 #"<style[^>]*>.*?</style>"#,
                 #"<button[^>]*>.*?</button>"#
             ] {
-                if let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesAll]) {
+                if let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) {
                     block = rx.stringByReplacingMatches(in: block, range: NSRange(block.startIndex..., in: block), withTemplate: "")
                 }
             }
