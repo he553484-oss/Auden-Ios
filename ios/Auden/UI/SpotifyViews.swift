@@ -1,0 +1,402 @@
+// Auden — iOS port of Yahel0506/Auden (fork of BitChord)
+// Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+import SwiftUI
+import WebKit
+
+public struct SpotifyTransferView: View {
+    @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var router: AppRouter
+    @ObservedObject private var auth = SpotifyAuthSession.shared
+    @ObservedObject private var store = SpotifyMatchesStore.shared
+    @ObservedObject private var localPlaylists = LocalPlaylistsStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var linkInput = ""
+    @State private var selectedSection = 0 // 0 link/playlists, 1 albums, 2 artists
+    @State private var playlists: [SpotifyPlaylistItem] = []
+    @State private var albums: [SpotifyAlbumItem] = []
+    @State private var artists: [SpotifyArtistItem] = []
+    @State private var isLoadingLibrary = false
+    @State private var errorMessage: String?
+    @State private var showLoginSheet = false
+    @State private var manualTarget: SpotifyTrackItem?
+    @State private var manualCandidates: [Song] = []
+    @State private var isSearchingManual = false
+    @State private var activeTargetPlaylistId: String?
+
+    public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                accountCard
+                linkImportCard
+
+                if store.isImporting {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: Double(store.progressDone), total: Double(max(1, store.progressTotal)))
+                            .tint(accent)
+                        Text("Emparejando canciones \(store.progressDone)/\(store.progressTotal)...")
+                            .font(AppTypography.labelSmall())
+                            .foregroundStyle(colors.onSurfaceVariant)
+                    }
+                    .padding(12)
+                    .background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                if let summary = store.lastSummary {
+                    Text(summary)
+                        .font(AppTypography.labelSmall())
+                        .foregroundStyle(accent)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                if !store.unmatchedItems.isEmpty {
+                    unmatchedReviewCard
+                }
+
+                if !linkedLocalPlaylists.isEmpty {
+                    linkedPlaylistsCard
+                }
+
+                if auth.isSignedIn {
+                    spotifyLibrarySection
+                }
+
+                if let err = errorMessage {
+                    Text(err)
+                        .font(AppTypography.labelSmall())
+                        .foregroundStyle(colors.accentRed)
+                }
+            }
+            .padding(16)
+        }
+        .background(colors.background.ignoresSafeArea())
+        .navigationTitle("Importar desde Spotify")
+        .sheet(isPresented: $showLoginSheet) {
+            SpotifyLoginSheet { spdc in
+                auth.setSpdcCookie(spdc)
+                showLoginSheet = false
+                Task { await loadLibrary() }
+            }
+        }
+        .sheet(item: $manualTarget) { track in
+            manualPickerSheet(for: track)
+        }
+        .task(id: auth.isSignedIn) {
+            if auth.isSignedIn && playlists.isEmpty {
+                await loadLibrary()
+            }
+        }
+    }
+
+    private var linkedLocalPlaylists: [LocalPlaylist] {
+        localPlaylists.playlists.filter { ($0.sourceId ?? "").hasPrefix("spotify:playlist:") }
+    }
+
+    private var accountCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "music.note.list")
+                .font(.title2)
+                .foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(auth.isSignedIn ? "Spotify conectado (solo lectura)" : "Conectar cuenta de Spotify")
+                    .font(AppTypography.titleMedium())
+                    .foregroundStyle(colors.onSurface)
+                Text(auth.isSignedIn ? "Lee tus playlists, álbumes y artistas sin modificar Spotify." : "O pega arriba cualquier enlace público sin iniciar sesión.")
+                    .font(AppTypography.labelSmall())
+                    .foregroundStyle(colors.onSurfaceVariant)
+            }
+            Spacer()
+            if auth.isSignedIn {
+                Button("Salir") {
+                    auth.signOut()
+                    playlists = []
+                    albums = []
+                    artists = []
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Iniciar sesión") { showLoginSheet = true }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+            }
+        }
+        .padding(14)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var linkImportCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Importar por enlace público")
+                .font(AppTypography.titleMedium())
+            HStack(spacing: 8) {
+                TextField("https://open.spotify.com/playlist/...", text: $linkInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(10)
+                    .background(colors.surfaceVariant, in: RoundedRectangle(cornerRadius: 10))
+                Button("Importar") {
+                    let raw = linkInput
+                    Task { await importByLink(raw) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .disabled(linkInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isImporting)
+            }
+        }
+        .padding(14)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var unmatchedReviewCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Sin coincidencia (\(store.unmatchedItems.count)) · Corrección manual")
+                .font(AppTypography.titleMedium())
+            ForEach(store.unmatchedItems) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(AppTypography.bodyMedium())
+                        Text(item.artist).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                    }
+                    Spacer()
+                    Button("Elegir") {
+                        manualTarget = item
+                        Task {
+                            isSearchingManual = true
+                            manualCandidates = await store.searchManualCandidates(for: item)
+                            isSearchingManual = false
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(14)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var linkedPlaylistsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Playlists vinculadas (auto-actualización aditiva)")
+                    .font(AppTypography.titleMedium())
+                Spacer()
+                Button("Actualizar todo") {
+                    Task {
+                        for pl in linkedLocalPlaylists {
+                            _ = try? await store.refreshPlaylistAdditively(playlistId: pl.id)
+                        }
+                    }
+                }
+                .font(AppTypography.labelMedium())
+                .foregroundStyle(accent)
+            }
+
+            ForEach(linkedLocalPlaylists) { pl in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pl.title).font(AppTypography.bodyMedium())
+                        Text("\(pl.songs.count) canciones").font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                    }
+                    Spacer()
+                    Button {
+                        Task { _ = try? await store.refreshPlaylistAdditively(playlistId: pl.id) }
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Actualizar playlist desde Spotify")
+                }
+            }
+        }
+        .padding(14)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var spotifyLibrarySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Biblioteca Spotify", selection: $selectedSection) {
+                Text("Playlists").tag(0)
+                Text("Álbumes").tag(1)
+                Text("Artistas").tag(2)
+            }
+            .pickerStyle(.segmented)
+
+            if isLoadingLibrary {
+                ProgressView("Leyendo tu biblioteca de Spotify...")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+            } else if selectedSection == 0 {
+                ForEach(playlists) { pl in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pl.name).font(AppTypography.bodyMedium())
+                            if let owner = pl.owner {
+                                Text(owner).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                            }
+                        }
+                        Spacer()
+                        Button("Importar") {
+                            Task { await importLibraryPlaylist(pl) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .disabled(store.isImporting)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else if selectedSection == 1 {
+                ForEach(albums) { al in
+                    Button {
+                        router.push(.browseDetail(browseId: "search:\(al.name) \(al.artist)", title: al.name, subtitle: al.artist, thumbnailUrl: al.imageUrl))
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(al.name).font(AppTypography.bodyMedium()).foregroundStyle(colors.onSurface)
+                                Text(al.artist).font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(colors.onSurfaceVariant)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                ForEach(artists) { ar in
+                    HStack {
+                        Text(ar.name).font(AppTypography.bodyMedium())
+                        Spacer()
+                        Text("Seguido").font(AppTypography.labelSmall()).foregroundStyle(colors.onSurfaceVariant)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .padding(14)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func manualPickerSheet(for item: SpotifyTrackItem) -> some View {
+        NavigationStack {
+            List {
+                Section("Buscando en YouTube Music") {
+                    Text("\(item.title) — \(item.artist)")
+                        .font(AppTypography.titleMedium())
+                }
+                if isSearchingManual {
+                    ProgressView()
+                } else {
+                    ForEach(manualCandidates) { cand in
+                        Button {
+                            store.overrideMatch(spotifyTrack: item, with: cand, playlistId: activeTargetPlaylistId)
+                            manualTarget = nil
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(cand.title).font(AppTypography.bodyMedium())
+                                Text("\(cand.artist)\(cand.albumName.map { " · \($0)" } ?? "")")
+                                    .font(AppTypography.labelSmall())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Corregir coincidencia")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { manualTarget = nil }
+                }
+            }
+        }
+    }
+
+    private func importByLink(_ raw: String) async {
+        errorMessage = nil
+        do {
+            let fetched = try await SpotifyClient.shared.fetchPublicPlaylist(input: raw)
+            let created = try await store.importPlaylist(fetched.playlist, tracks: fetched.tracks)
+            activeTargetPlaylistId = created.id
+            linkInput = ""
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func importLibraryPlaylist(_ pl: SpotifyPlaylistItem) async {
+        errorMessage = nil
+        do {
+            let tracks = try await SpotifyClient.shared.playlistTracks(playlistId: pl.id)
+            let created = try await store.importPlaylist(pl, tracks: tracks)
+            activeTargetPlaylistId = created.id
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadLibrary() async {
+        isLoadingLibrary = true
+        errorMessage = nil
+        defer { isLoadingLibrary = false }
+        do {
+            async let pls = SpotifyClient.shared.playlists()
+            async let albs = SpotifyClient.shared.albums()
+            async let arts = SpotifyClient.shared.artists()
+            (playlists, albums, artists) = try await (pls, albs, arts)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+public struct SpotifyLoginSheet: UIViewRepresentable {
+    public let onConnected: (String) -> Void
+
+    public init(onConnected: @escaping (String) -> Void) {
+        self.onConnected = onConnected
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator(onConnected: onConnected) }
+
+    public func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+        wv.load(URLRequest(url: URL(string: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F")!))
+        return wv
+    }
+
+    public func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    public final class Coordinator: NSObject, WKNavigationDelegate {
+        let onConnected: (String) -> Void
+        private var finished = false
+
+        init(onConnected: @escaping (String) -> Void) {
+            self.onConnected = onConnected
+        }
+
+        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !finished, let url = webView.url?.absoluteString, url.hasPrefix("https://open.spotify.com") else { return }
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+                guard let self, !self.finished,
+                      let spdc = cookies.first(where: { $0.name == "sp_dc" && $0.domain.contains("spotify.com") })?.value,
+                      !spdc.isEmpty else { return }
+                self.finished = true
+                DispatchQueue.main.async {
+                    self.onConnected(spdc)
+                }
+            }
+        }
+    }
+}

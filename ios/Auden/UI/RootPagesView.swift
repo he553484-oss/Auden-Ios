@@ -377,7 +377,14 @@ public struct LibraryRootView: View {
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Biblioteca")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    router.push(.transfer)
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .foregroundStyle(accent)
+                }
+                .accessibilityLabel("Importar desde Spotify")
                 Button {
                     router.push(.settings)
                 } label: {
@@ -603,6 +610,8 @@ public struct RouteDestinationView: View {
             DownloadManagerSheet(embedded: true)
         case .dj:
             DjHubView()
+        case .transfer:
+            SpotifyTransferView()
         default:
             FeatureStageView(
                 title: route.title,

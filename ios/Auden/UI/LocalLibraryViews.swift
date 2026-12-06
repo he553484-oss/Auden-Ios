@@ -592,6 +592,14 @@ public struct LocalPlaylistDetailView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        if (playlist.sourceId ?? "").hasPrefix("spotify:playlist:") {
+                            Button {
+                                Task { _ = try? await SpotifyMatchesStore.shared.refreshPlaylistAdditively(playlistId: playlist.id) }
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                            .accessibilityLabel("Actualizar playlist desde Spotify")
+                        }
                         EditButton()
                         Button {
                             renameText = playlist.title
@@ -599,6 +607,7 @@ public struct LocalPlaylistDetailView: View {
                         } label: {
                             Image(systemName: "pencil")
                         }
+                        .accessibilityLabel("Renombrar playlist")
                     }
                 }
                 .alert("Renombrar playlist", isPresented: $showRenameAlert) {

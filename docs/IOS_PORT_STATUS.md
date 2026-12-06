@@ -14,8 +14,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 4 · Biblioteca local | ✅ Hecho | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador incremental, playlists locales con mosaicos, identificación YTM |
 | Fase 5 · Letras | ✅ Hecho | 13 proveedores (`lrc.red`, BiniLyrics, BetterLyrics, Portato, LyricsPlus, SimpMusic, Unison, YT Captions, YTM, Megalobiz, KuGou, LRCLIB, Genius), animación Apple Music por palabra/sílaba, offset y proveedor por canción, lote, `.lrc`/`.ttml` y tags embebidos |
 | Fase 6 · Descargas | ✅ Hecho | Cola persistente GRDB con backoff/reintentos, pausa/reanudar, concurrencia 1–6, plantillas de carpeta en Archivos, tags MP4 completos + `AVAssetExportSession`, `cover.jpg` y `.lrc`/`.ttml` |
-| Fase 7 · Auden DJ | 🔄 En verificación | Sets temáticos en Home/Hub, parser NLP ES/EN, planner con ritmo/afinidad/exclusiones, locución Cara/Wendy con Fish Audio (`FISH_API_KEY`) o solo texto |
-| Fase 8 · Spotify | ⏳ Pendiente | Importación solo lectura, coincidencias recordadas con corrección manual, álbumes, artistas, playlists auto-actualizables |
+| Fase 7 · Auden DJ | ✅ Hecho | Sets temáticos en Home/Hub, parser NLP ES/EN, planner con ritmo/afinidad/exclusiones, locución Cara/Wendy con Fish Audio (`FISH_API_KEY`) o solo texto |
+| Fase 8 · Spotify | 🔄 En verificación | Importación solo lectura (embed + cuenta WKWebView Pathfinder v2), coincidencias recordadas GRDB + corrección manual, álbumes, artistas, playlists aditivas |
 | Fase 9 · Extras | ⏳ Pendiente | M3U8/XSPF/JSON, backup/restauración, Last.fm, ListenBrainz, Listen Together WS (`backend/`), ajustes completos |
 | Fase 10 · Pulido y entrega | ⏳ Pendiente | Rendimiento, errores, estados vacíos, accesibilidad, iconos/launch `Logo.png`, `build-ipa.yml` final |
 
@@ -84,6 +84,12 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `FishVoiceService.swift` + `DjSessionManager.swift` (TTS PCM→WAV 24kHz con `FISH_API_KEY` vía Ajustes o secreto `build-ipa.yml`, fallback automático a texto)
 - [x] `DjViews.swift` + integración en Home y `.dj` (barra libre, guion en vivo, Más/Menos de esto, guardar como playlist local)
 - [x] Tests unitarios (`DjTests`)
+
+### Fase 8 — Spotify
+- [x] `SpotifyClient.swift` (enlace público `__NEXT_DATA__`, token harvesters WKWebView, Pathfinder v2 GQL para playlists/Likes/álbumes/artistas en solo lectura)
+- [x] `SpotifyMatchesStore.swift` (tabla GRDB `spotify_match` + `TrackMatcher` con corrección manual y refresco aditivo vía `playlist_origin`)
+- [x] `SpotifyViews.swift` + rutas `.transfer` y `LibraryRootView` / `LocalPlaylistDetailView`
+- [x] Tests unitarios (`SpotifyTests`)
 
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
