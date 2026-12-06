@@ -71,7 +71,7 @@ private func audenNativeGlass(interactive: Bool, tint: Color?) -> Glass {
     return glass
 }
 
-private struct AudenGlassModifier<S: Shape>: ViewModifier {
+private struct AudenGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
     let tint: Color?
@@ -102,7 +102,7 @@ private struct AudenGlassModifier<S: Shape>: ViewModifier {
 public extension View {
     /// The one glass of the app: native `glassEffect` on iOS 26+, material + hairline edge below,
     /// opaque under Reduce Transparency. Use on controls and navigation only, never over lyrics text.
-    func audenGlass<S: Shape>(
+    func audenGlass<S: InsettableShape>(
         in shape: S,
         interactive: Bool = false,
         tint: Color? = nil,
