@@ -164,7 +164,7 @@ public enum DownloadLayout {
         }
     }
 
-    private static func padTwo($0Int n: Int?) -> String {
+    private static func padTwo(_ n: Int?) -> String {
         guard let n, n > 0 else { return "" }
         return String(format: "%02d", n)
     }
