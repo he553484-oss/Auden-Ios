@@ -122,7 +122,7 @@ public actor InnertubeClient {
     public static let shared = InnertubeClient()
 
     private static let musicBase = "https://music.youtube.com/youtubei/v1"
-    private static let musicOrigin = "https://music.youtube.com"
+    public static let musicOrigin = "https://music.youtube.com"
     private static let youtubeOrigin = "https://www.youtube.com"
     private static let defaultWebRemixVersion = "1.20250101.01.00"
     private static let webRemixClientId = "67"
