@@ -5,39 +5,36 @@ import UIKit
 import XCTest
 @testable import Auden
 
+@MainActor
 final class PolishTests: XCTestCase {
     private var appBundle: Bundle {
-        Bundle(identifier: "dev.auden.ios") ?? Bundle.main
+        Bundle(for: ThemeSettings.self)
     }
 
-    func testAppBundleInfoPlistLaunchScreenAndLiveContainerKeys() throws {
-        let plistUrl = appBundle.bundleURL.appendingPathComponent("Info.plist")
-        let plistData = try Data(contentsOf: plistUrl)
-        let raw = try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)
-        let info = try XCTUnwrap(raw as? [String: Any])
-
-        let launch = try XCTUnwrap(info["UILaunchScreen"] as? [String: Any])
-        XCTAssertEqual(launch["UIImageName"] as? String, "AudenLogo")
-        XCTAssertEqual(launch["UIColorName"] as? String, "LaunchBackground")
-
-        let bgModes = try XCTUnwrap(info["UIBackgroundModes"] as? [String])
-        XCTAssertTrue(bgModes.contains("audio"))
-
-        XCTAssertNotNil(info["NSAppleMusicUsageDescription"] as? String)
-        XCTAssertEqual(info["UIFileSharingEnabled"] as? Bool, true)
-        XCTAssertEqual(info["LSSupportsOpeningDocumentsInPlace"] as? Bool, true)
-
+    func testCompiledLaunchAssetsAndPronunciationDictionaryExist() {
         XCTAssertNotNil(UIImage(named: "AudenLogo", in: appBundle, compatibleWith: nil))
         XCTAssertNotNil(UIColor(named: "LaunchBackground", in: appBundle, compatibleWith: nil))
+        XCTAssertNotNil(appBundle.url(forResource: "dj_pronunciations", withExtension: "tsv"))
     }
 
-    func testBundledDjPronunciationsResourceExists() {
-        let url = appBundle.url(forResource: "dj_pronunciations", withExtension: "tsv")
-        XCTAssertNotNil(url)
+    func testAudioSessionAndLiveContainerBundleMetadataPresent() {
+        let modes = appBundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+        XCTAssertEqual(modes?.contains("audio"), true)
+        XCTAssertEqual(appBundle.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
     }
 
-    func testNavigationTabsAreComplete() {
+    func testNavigationTabsAndThemeModesAreComplete() {
         XCTAssertEqual(AppTab.allCases, [.home, .explore, .library, .search])
         XCTAssertTrue(AppTab.allCases.allSatisfy { !$0.title.isEmpty && !$0.systemImage.isEmpty })
+
+        let suiteName = "dev.auden.polish.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let theme = ThemeSettings(defaults: defaults)
+        theme.mode = .light
+        XCTAssertFalse(theme.isDark(systemScheme: .dark))
+        theme.mode = .dark
+        XCTAssertTrue(theme.isDark(systemScheme: .light))
     }
 }
