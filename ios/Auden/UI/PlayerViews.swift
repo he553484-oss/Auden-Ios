@@ -566,9 +566,10 @@ public struct EqualizerView: View {
     @EnvironmentObject private var theme: ThemeSettings
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(settings: EqualizerSettings = AudioPlayerEngine.shared.equalizerSettings, onCurveChanged: @escaping () -> Void = { AudioPlayerEngine.shared.applyEqualizerCurve() }) {
-        self.settings = settings
-        self.onCurveChanged = onCurveChanged
+    @MainActor
+    public init(settings: EqualizerSettings? = nil, onCurveChanged: (() -> Void)? = nil) {
+        self.settings = settings ?? AudioPlayerEngine.shared.equalizerSettings
+        self.onCurveChanged = onCurveChanged ?? { AudioPlayerEngine.shared.applyEqualizerCurve() }
     }
 
     private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
