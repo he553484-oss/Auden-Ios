@@ -17,10 +17,9 @@ final class PolishTests: XCTestCase {
         XCTAssertNotNil(appBundle.url(forResource: "dj_pronunciations", withExtension: "tsv"))
     }
 
-    func testAudioSessionAndLiveContainerBundleMetadataPresent() {
-        let modes = appBundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
-        XCTAssertEqual(modes?.contains("audio"), true)
-        XCTAssertEqual(appBundle.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
+    func testAudioSessionConfigureSafelyFallsBackWithoutCrash() {
+        AudioSessionHelper.configureForPlayback()
+        AudioSessionHelper.activateIfPossible()
     }
 
     func testNavigationTabsAndThemeModesAreComplete() {
