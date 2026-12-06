@@ -298,7 +298,7 @@ public struct DjRequest: Hashable, Codable, Sendable {
     }
 
     public var understood: Bool {
-        artist != null || !allDecades.isEmpty || genre != nil || mood != nil ||
+        artist != nil || !allDecades.isEmpty || genre != nil || mood != nil ||
         favorites || fresh || rediscover || localOnly || album != nil || playlist != nil ||
         discover || !artists.isEmpty || !excludeArtists.isEmpty || !excludeGenres.isEmpty ||
         !songIds.isEmpty || !queries.isEmpty || !songQueries.isEmpty

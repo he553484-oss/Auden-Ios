@@ -183,7 +183,7 @@ public final class DjPlanner {
             out.append(.byGenre(g))
         }
         for mood in DjMood.allCases {
-            if scope.filter({ matchesMood($0, mood: mood, genres: genresOf($0.leadArtist)) }).count >= DjPlanner.minBlock {
+            if scope.filter({ Self.matchesMood($0, mood: mood, genres: genresOf($0.leadArtist)) }).count >= DjPlanner.minBlock {
                 out.append(.byMood(mood))
             }
         }

@@ -307,11 +307,11 @@ public final class DjSessionManager: ObservableObject {
 
     private func loadPool() async {
         let playlistMap = Dictionary(grouping: playlistStore.playlists.flatMap { pl in
-            pl.songs.map { ($0.id, pl.title) }
+            pl.songs.map { ($0.videoId, pl.title) }
         }, by: \.0).mapValues { Array(Set($0.map(\.1))) }
 
         var byId: [String: DjTrack] = [:]
-        if let rows = try? db.dbQueue.read({ conn -> [(TrackRecord, Int, Int, Int64)] in
+        if let rows = try? await db.dbQueue.read({ conn -> [(TrackRecord, Int, Int, Int64)] in
             let tracks = try TrackRecord.fetchAll(conn)
             let cutoff = Int64((Date().timeIntervalSince1970 - 30 * 86400) * 1000)
             let events = try PlayEventRecord.fetchAll(conn)
@@ -379,11 +379,15 @@ public final class DjSessionManager: ObservableObject {
         if let feed = try? await ytm.home() {
             for shelf in feed.shelves {
                 for item in shelf.items {
-                    if case .song(let song) = item, byId[song.videoId] == nil {
-                        byId[song.videoId] = DjTrack(
-                            id: song.videoId, title: song.title, artist: song.artist, album: song.albumName,
-                            art: song.thumbnailUrl, durationSeconds: Int(song.durationMillis / 1000),
-                            plays: 1, plays30: 0, playlists: playlistMap[song.videoId] ?? []
+                    if let vid = item.videoId, byId[vid] == nil {
+                        byId[vid] = DjTrack(
+                            id: vid,
+                            title: item.title,
+                            artist: InnertubeParser.artistFromSubtitle(item.subtitle),
+                            art: item.thumbnailUrl,
+                            plays: 1,
+                            plays30: 0,
+                            playlists: playlistMap[vid] ?? []
                         )
                     }
                 }
