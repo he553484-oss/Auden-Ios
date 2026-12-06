@@ -282,7 +282,7 @@ public final class LibraryIndexer: ObservableObject {
             case .commonKeyArtwork:
                 artworkData = try? await item.load(.dataValue)
             case .commonKeyType:
-                genre = genre ?? (try? await item.load(.stringValue))
+                if genre == nil { genre = try? await item.load(.stringValue) }
             default:
                 break
             }

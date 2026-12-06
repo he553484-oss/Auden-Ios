@@ -277,7 +277,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 140, for: .scrollContent)
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
             }
         }
     }
@@ -308,7 +308,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 140, for: .scrollContent)
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
             }
         }
     }
@@ -345,7 +345,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 140, for: .scrollContent)
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
             }
         }
     }
@@ -414,7 +414,7 @@ public struct LocalLibraryView: View {
             .listRowBackground(colors.surface)
         }
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, 140, for: .scrollContent)
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
     }
 
     private func emptyStateView(icon: String, title: String, subtitle: String) -> some View {
