@@ -18,8 +18,8 @@ final class PolishTests: XCTestCase {
     }
 
     func testAudioSessionConfigureSafelyFallsBackWithoutCrash() {
-        AudioSessionHelper.configureForPlayback()
-        AudioSessionHelper.activateIfPossible()
+        let status = AudioSessionHelper.configurePlaybackSession()
+        XCTAssertFalse(status.description.isEmpty)
     }
 
     func testNavigationTabsAndThemeModesAreComplete() {
