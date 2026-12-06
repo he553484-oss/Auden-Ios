@@ -277,6 +277,8 @@ public final class HomeFeedViewModel: ObservableObject {
         errorMessage = nil
         defer { isLoading = false }
 
+        self.localShelves = LocalPlaylistsStore.shared.buildLocalShelves(localTracks: LibraryIndexer.shared.tracks)
+
         do {
             async let feedTask = YtMusicRepository.shared.home()
             async let recentTask = YtMusicRepository.shared.homeRecentlyPlayed()
@@ -298,7 +300,11 @@ public final class HomeFeedViewModel: ObservableObject {
             self.continuationToken = feed.continuation
             recomputeComposed()
         } catch {
-            self.errorMessage = error.localizedDescription
+            if localShelves.isEmpty {
+                self.errorMessage = error.localizedDescription
+            } else {
+                recomputeComposed()
+            }
         }
     }
 

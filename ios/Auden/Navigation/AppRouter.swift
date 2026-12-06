@@ -56,6 +56,8 @@ public enum AppRoute: Hashable, Sendable {
     case artistDetail(browseId: String, name: String, thumbnailUrl: String?)
     case moodDetail(MoodGenre)
     case shelfShowAll(HomeShelf)
+    case localLibrary(LocalLibraryTab)
+    case localPlaylist(id: String)
 
     public var title: String {
         switch self {
@@ -76,6 +78,8 @@ public enum AppRoute: Hashable, Sendable {
         case .artistDetail(_, let name, _): return name
         case .moodDetail(let mood): return mood.title
         case .shelfShowAll(let shelf): return shelf.title
+        case .localLibrary(let tab): return tab.rawValue
+        case .localPlaylist: return "Playlist local"
         }
     }
 }
@@ -98,7 +102,10 @@ public final class AppRouter: ObservableObject {
 
     public func openShelfItem(_ item: ShelfItem, artworkController: ArtworkController) {
         if let browseId = item.browseId {
-            if item.isArtist || browseId.hasPrefix("UC") {
+            if browseId.hasPrefix("local:playlist:") {
+                let plId = browseId.replacingOccurrences(of: "local:playlist:", with: "")
+                push(.localPlaylist(id: plId))
+            } else if item.isArtist || browseId.hasPrefix("UC") {
                 push(.artistDetail(browseId: browseId, name: item.title, thumbnailUrl: item.thumbnailUrl))
             } else {
                 push(.browseDetail(browseId: browseId, title: item.title, subtitle: item.subtitle, thumbnailUrl: item.thumbnailUrl))
@@ -106,13 +113,16 @@ public final class AppRouter: ObservableObject {
             if let thumb = item.thumbnailUrl, let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
                 artworkController.load(source: .remote(url))
             }
-        } else if let videoId = item.videoId {
+        } else if item.videoId != nil || item.localUri != nil {
+            let vid = item.videoId ?? item.localUri ?? UUID().uuidString
             let song = Song(
-                videoId: videoId,
+                videoId: vid,
                 title: item.title,
                 artist: InnertubeParser.artistFromSubtitle(item.subtitle),
                 thumbnailUrl: item.thumbnailUrl,
-                isVideo: item.isVideo
+                isVideo: item.isVideo,
+                localUri: item.localUri,
+                localPath: item.localUri.flatMap { URL(string: $0)?.isFileURL == true ? URL(string: $0)?.path : nil }
             )
             selectSong(song, artworkController: artworkController)
         }

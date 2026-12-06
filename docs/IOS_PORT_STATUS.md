@@ -10,8 +10,8 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Paso 0 · Decisión técnica | ✅ Hecho | SwiftUI iOS 16+ + GRDB (`docs/IOS_PORT_PLAN.md`) |
 | Fase 1 · Base, navegación y tema | ✅ Hecho | Proyecto XcodeGen, CI macOS en verde, tabs, tema Apple Music claro/oscuro, paleta portada, backdrop blur |
 | Fase 2 · Streaming YouTube Music | ✅ Hecho | InnerTube API, StreamResolver, búsqueda + sugerencias, Home híbrido, álbumes, artistas, playlists, cuenta WKWebView |
-| Fase 3 · Reproductor | 🔄 En verificación | AVAudioEngine doble deck, cola 3 niveles, gapless, crossfade, velocidad 0.5-2x, sleep timer, EQ 10 bandas, skip silence, Now Playing + bloqueo + indicador de salida |
-| Fase 4 · Biblioteca local | ⏳ Pendiente | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador, playlists locales, vínculo con streaming |
+| Fase 3 · Reproductor | ✅ Hecho | AVAudioEngine doble deck, cola 3 niveles, gapless, crossfade, velocidad 0.5-2x, sleep timer, EQ 10 bandas, skip silence, Now Playing + bloqueo + indicador de salida |
+| Fase 4 · Biblioteca local | 🔄 En verificación | MPMediaLibrary + UIDocumentPicker, GRDB `AudenDb`, Canciones/Géneros/Carpetas, indexador incremental, playlists locales con mosaicos, identificación YTM |
 | Fase 5 · Letras | ⏳ Pendiente | LRCLIB, Musixmatch, Genius, KuGou, Megalobiz, BetterLyrics, PaxSenix, animación por palabra, proveedor/offset por canción, lote, `.lrc`/`.ttml`/tags |
 | Fase 6 · Descargas | ⏳ Pendiente | Cola persistente con backoff, pausa, concurrencia, plantillas de carpeta, tags, `cover.jpg` + letras en Archivos, `AVAssetExportSession` |
 | Fase 7 · Auden DJ | ⏳ Pendiente | Sets temáticos en Home, motivo hablado, Fish Audio ES/EN (`FISH_API_KEY`) con fallback texto |
@@ -52,6 +52,14 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` (controles y carátula en pantalla de bloqueo)
 - [x] `AudioOutputMonitor.swift` + `AVRoutePickerView` (indicador de salida y selector AirPlay/Bluetooth/Cable/USB)
 - [x] Tests unitarios (`EqualizerEngineTests`, `QueueTimelineTests`, `SleepTimerTests`)
+
+### Fase 4 — Biblioteca local
+- [x] `AudenDb.swift` (GRDB SQLite con tablas `track`, `playlist`, `playlist_origin`, `playlist_entry`, `followed_artist`, `lyrics_variant`, `song_lyrics_pref`, `play_event`, `spotify_match`, `unlinked_pair`)
+- [x] `LibraryIndexer.swift` (`MPMediaLibrary`, `UIDocumentPickerViewController` con security-scoped bookmarks, metadatos `AVURLAsset`, reconciliación incremental)
+- [x] `LocalLibraryViews.swift` (pestañas Canciones, Géneros, Carpetas y Playlists locales con ordenación y menú contextual)
+- [x] `LocalPlaylistsStore.swift` (crear, editar, fijar, reordenar pistas y portadas mosaico 2×2 sin cuenta)
+- [x] `TrackIdentifier.swift` + `TrackMatcher.swift` (`YoutubeIdInName`, identificación automática YTM, cola de revisión y vinculación/desvinculación manual)
+- [x] Tests unitarios (`AudenDbTests`, `TrackIdentifierTests`)
 
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).

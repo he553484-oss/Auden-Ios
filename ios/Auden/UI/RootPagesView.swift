@@ -248,13 +248,19 @@ public struct LibraryRootView: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(spacing: 2) {
                     LibraryCategoryRow(title: "Canciones locales", icon: "music.note", accent: accent, colors: colors) {
-                        router.push(.downloads)
+                        router.push(.localLibrary(.songs))
+                    }
+                    LibraryCategoryRow(title: "Géneros", icon: "guitars.fill", accent: accent, colors: colors) {
+                        router.push(.localLibrary(.genres))
+                    }
+                    LibraryCategoryRow(title: "Carpetas", icon: "folder.fill", accent: accent, colors: colors) {
+                        router.push(.localLibrary(.folders))
+                    }
+                    LibraryCategoryRow(title: "Playlists locales", icon: "music.note.list", accent: accent, colors: colors) {
+                        router.push(.localLibrary(.playlists))
                     }
                     LibraryCategoryRow(title: "Descargas", icon: "arrow.down.circle.fill", accent: accent, colors: colors) {
                         router.push(.downloads)
-                    }
-                    LibraryCategoryRow(title: "Historial", icon: "clock.fill", accent: accent, colors: colors) {
-                        router.push(.history)
                     }
                     LibraryCategoryRow(title: "Ecualizador", icon: "slider.vertical.3", accent: accent, colors: colors) {
                         router.push(.equalizer)
@@ -557,6 +563,10 @@ public struct RouteDestinationView: View {
             ShelfShowAllView(shelf: shelf)
         case .equalizer:
             EqualizerView()
+        case .localLibrary(let tab):
+            LocalLibraryView(initialTab: tab)
+        case .localPlaylist(let id):
+            LocalPlaylistDetailView(playlistId: id)
         default:
             FeatureStageView(
                 title: route.title,
