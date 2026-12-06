@@ -4,6 +4,7 @@
 import XCTest
 @testable import Auden
 
+@MainActor
 final class ExtrasTests: XCTestCase {
     private func sampleSongs() -> [Song] {
         [
