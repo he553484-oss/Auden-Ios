@@ -1,6 +1,7 @@
 // Auden — iOS port of Yahel0506/Auden (fork of BitChord)
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
+import MediaPlayer
 import SwiftUI
 
 public struct NowPlayingSheetView: View {
@@ -191,6 +192,7 @@ public struct NowPlayingSheetView: View {
         .sheet(isPresented: $showQueue) {
             QueueSheetView(player: player)
                 .environmentObject(theme)
+                .environmentObject(artworkController)
         }
         .sheet(isPresented: $showSleepTimer) {
             SleepTimerSheetView(timer: player.sleepTimer)
@@ -224,16 +226,18 @@ public struct NowPlayingSheetView: View {
 
     private var trackHeaderRow: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(activeSong?.title ?? router.activeCoverPreset.title)
-                    .audenFont(.titleLarge)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                MarqueeText(
+                    activeSong?.title ?? router.activeCoverPreset.title,
+                    style: .titleLarge,
+                    color: .white
+                )
 
-                Text(activeSong?.artist ?? router.activeCoverPreset.artist)
-                    .audenFont(.bodyLarge)
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
+                MarqueeText(
+                    activeSong?.artist ?? router.activeCoverPreset.artist,
+                    style: .bodyLarge,
+                    color: .white.opacity(0.72)
+                )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -393,6 +397,11 @@ public struct NowPlayingSheetView: View {
                 Group {
                     if player.playbackState == .loading {
                         ProgressView().tint(.white).scaleEffect(1.2)
+                    } else if #available(iOS 17, *) {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 46, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 46, weight: .semibold))
@@ -413,7 +422,10 @@ public struct NowPlayingSheetView: View {
             }
             .accessibilityLabel("Siguiente")
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
+
+        AppleMusicVolumeRow()
+            .padding(.top, 2)
     }
 
     private var secondaryActionBar: some View {
@@ -456,9 +468,18 @@ public struct NowPlayingSheetView: View {
 
             Spacer()
 
-            AirPlayRoutePickerView(tintColor: UIColor.white.withAlphaComponent(0.78))
-                .frame(width: 38, height: 38)
-                .accessibilityLabel("Dispositivo de salida")
+            VStack(spacing: 2) {
+                AirPlayRoutePickerView(tintColor: UIColor.white.withAlphaComponent(0.78))
+                    .frame(width: 38, height: 32)
+                if player.outputMonitor.currentRoute.kind != .speaker {
+                    Text(player.outputMonitor.currentRoute.name)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                        .frame(maxWidth: 84)
+                }
+            }
+            .accessibilityLabel("Dispositivo de salida: \(player.outputMonitor.currentRoute.name)")
 
             Spacer()
 
@@ -491,87 +512,235 @@ public struct NowPlayingSheetView: View {
     }
 }
 
+private struct AppleMusicVolumeRow: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.55))
+            SystemVolumeSliderRepresentable()
+                .frame(height: 24)
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.55))
+        }
+    }
+}
+
+private struct SystemVolumeSliderRepresentable: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView(frame: .zero)
+        let vol = MPVolumeView(frame: .zero)
+        vol.showsRouteButton = false
+        vol.tintColor = .white
+        vol.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(vol)
+        NSLayoutConstraint.activate([
+            vol.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            vol.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            vol.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            vol.heightAnchor.constraint(equalToConstant: 24)
+        ])
+        for sub in vol.subviews {
+            if let slider = sub as? UISlider {
+                slider.minimumTrackTintColor = UIColor.white.withAlphaComponent(0.85)
+                slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.24)
+                slider.setThumbImage(UIImage(), for: .normal)
+            }
+        }
+        return container
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
 public struct QueueSheetView: View {
     @ObservedObject var player: AudioPlayerEngine
     @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var artworkController: ArtworkController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
     private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
     private var colors: AppThemeColors { .resolve(isDark: isDark) }
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+    private var palette: ArtworkPalette {
+        theme.dynamicArtworkTheme
+            ? artworkController.palette(isDark: true, fallbackAccent: accent)
+            : ArtworkPalette.fallback(isDark: true, accent: accent)
+    }
 
     public var body: some View {
         NavigationStack {
-            List {
-                if let current = player.currentSong {
-                    Section("Reproduciendo ahora") {
-                        SongRowView(song: current, isPlaying: true, colors: colors, accent: accent) {}
-                    }
-                    .listRowBackground(colors.surface)
-                }
+            ZStack {
+                FullCoverBlurredBackdrop(
+                    image: artworkController.image,
+                    palette: palette,
+                    topBandLuminance: artworkController.seed?.topBandLuminance,
+                    isDark: true,
+                    reduceAnimation: theme.reduceAnimation,
+                    isPlaying: player.isPlaying
+                )
 
-                let upcoming = Array(player.timeline.enumerated().dropFirst(max(0, player.currentIndex + 1)))
-                let userQueued = upcoming.filter { $0.element.queueTier == .userQueue }
-                let contextQueued = upcoming.filter { $0.element.queueTier == .context }
-                let autoplayQueued = upcoming.filter { $0.element.queueTier == .autoplay }
-
-                if !userQueued.isEmpty {
-                    Section {
-                        ForEach(userQueued, id: \.offset) { entry in
-                            SongRowView(song: entry.element, isPlaying: false, colors: colors, accent: accent) {
-                                player.jumpToQueueItem(at: entry.offset)
+                List {
+                    if let current = player.currentSong {
+                        Section {
+                            HStack(spacing: 12) {
+                                RemoteArtworkView(urlString: current.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
+                                    .frame(width: 48, height: 48)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(current.title)
+                                        .audenFont(.titleMedium)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(current.artist)
+                                        .audenFont(.bodyMedium)
+                                        .foregroundStyle(.white.opacity(0.70))
+                                        .lineLimit(1)
+                                }
+                                Spacer()
                             }
-                            .swipeActions {
-                                Button("Quitar", role: .destructive) {
-                                    player.removeQueueItem(at: entry.offset)
+
+                            HStack(spacing: 10) {
+                                queueModeButton(
+                                    icon: "shuffle",
+                                    label: "Aleatorio",
+                                    active: player.shuffleEnabled
+                                ) {
+                                    AudenHaptics.selection()
+                                    player.toggleShuffle()
+                                }
+                                queueModeButton(
+                                    icon: player.repeatMode.systemImage,
+                                    label: player.repeatMode.label,
+                                    active: player.repeatMode != .off
+                                ) {
+                                    AudenHaptics.selection()
+                                    player.repeatMode = player.repeatMode.next
+                                }
+                                queueModeButton(
+                                    icon: "infinity",
+                                    label: "Autoplay",
+                                    active: player.autoplayEnabled
+                                ) {
+                                    AudenHaptics.selection()
+                                    player.autoplayEnabled.toggle()
                                 }
                             }
                         }
-                    } header: {
-                        HStack {
-                            Text("Siguiente en la cola")
-                            Spacer()
-                            Button("Vaciar") { player.clearUserQueue() }
-                                .audenFont(.labelMedium)
-                                .foregroundStyle(accent)
-                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
-                    .listRowBackground(colors.surface)
-                }
 
-                if !contextQueued.isEmpty {
-                    Section("A continuación") {
-                        ForEach(contextQueued, id: \.offset) { entry in
-                            SongRowView(song: entry.element, isPlaying: false, colors: colors, accent: accent) {
-                                player.jumpToQueueItem(at: entry.offset)
+                    let upcoming = Array(player.timeline.enumerated().dropFirst(max(0, player.currentIndex + 1)))
+                    let userQueued = upcoming.filter { $0.element.queueTier == .userQueue }
+                    let contextQueued = upcoming.filter { $0.element.queueTier == .context }
+                    let autoplayQueued = upcoming.filter { $0.element.queueTier == .autoplay }
+
+                    if !userQueued.isEmpty {
+                        Section {
+                            ForEach(userQueued, id: \.offset) { entry in
+                                queueRow(song: entry.element, offset: entry.offset)
+                                    .swipeActions {
+                                        Button("Quitar", role: .destructive) {
+                                            player.removeQueueItem(at: entry.offset)
+                                        }
+                                    }
+                            }
+                        } header: {
+                            HStack {
+                                Text("Siguiente en la cola").foregroundStyle(.white)
+                                Spacer()
+                                Button("Vaciar") { player.clearUserQueue() }
+                                    .audenFont(.labelMedium)
+                                    .foregroundStyle(.white.opacity(0.78))
                             }
                         }
+                        .listRowBackground(Color.white.opacity(0.06))
                     }
-                    .listRowBackground(colors.surface)
-                }
 
-                if !autoplayQueued.isEmpty {
-                    Section("Reproducción automática") {
-                        ForEach(autoplayQueued, id: \.offset) { entry in
-                            SongRowView(song: entry.element, isPlaying: false, colors: colors, accent: accent) {
-                                player.jumpToQueueItem(at: entry.offset)
+                    if !contextQueued.isEmpty {
+                        Section {
+                            ForEach(contextQueued, id: \.offset) { entry in
+                                queueRow(song: entry.element, offset: entry.offset)
                             }
+                        } header: {
+                            Text("A continuación").foregroundStyle(.white)
                         }
+                        .listRowBackground(Color.white.opacity(0.06))
                     }
-                    .listRowBackground(colors.surface)
+
+                    if !autoplayQueued.isEmpty {
+                        Section {
+                            ForEach(autoplayQueued, id: \.offset) { entry in
+                                queueRow(song: entry.element, offset: entry.offset)
+                            }
+                        } header: {
+                            Text("Reproducción automática").foregroundStyle(.white)
+                        }
+                        .listRowBackground(Color.white.opacity(0.06))
+                    }
                 }
+                .scrollContentBackground(.hidden)
             }
-            .scrollContentBackground(.hidden)
-            .background(colors.background.ignoresSafeArea())
             .navigationTitle("Cola")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Listo") { dismiss() }
+                        .foregroundStyle(.white)
                 }
             }
         }
+    }
+
+    private func queueModeButton(icon: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(label).lineLimit(1)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(active ? .black : .white.opacity(0.88))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                active ? Color.white : Color.white.opacity(0.14),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func queueRow(song: Song, offset: Int) -> some View {
+        Button {
+            AudenHaptics.light()
+            player.jumpToQueueItem(at: offset)
+        } label: {
+            HStack(spacing: 12) {
+                RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 6)
+                    .frame(width: 46, height: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title)
+                        .audenFont(.titleMedium)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(song.artist)
+                        .audenFont(.bodyMedium)
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+                Spacer()
+                if let dur = song.durationText {
+                    Text(dur)
+                        .audenFont(.labelSmall)
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

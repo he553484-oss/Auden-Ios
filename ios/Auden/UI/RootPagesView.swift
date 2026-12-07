@@ -188,14 +188,25 @@ public struct ExploreRootView: View {
                             Text("Éxitos del momento")
                                 .audenFont(.headlineMedium)
                                 .foregroundStyle(colors.onBackground)
-                            ForEach(viewModel.chartSongs.prefix(8)) { song in
-                                SongRowView(
-                                    song: song,
-                                    isPlaying: router.activeSong?.videoId == song.videoId,
-                                    colors: colors,
-                                    accent: accent
-                                ) {
-                                    router.selectSong(song, artworkController: artworkController)
+                            ForEach(Array(viewModel.chartSongs.prefix(10).enumerated()), id: \.element.id) { rank, song in
+                                HStack(spacing: 12) {
+                                    Text("\(rank + 1)")
+                                        .font(.system(size: 16, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(colors.onSurfaceVariant)
+                                        .frame(width: 22, alignment: .center)
+
+                                    SongRowView(
+                                        song: song,
+                                        isPlaying: router.activeSong?.videoId == song.videoId,
+                                        colors: colors,
+                                        accent: accent
+                                    ) {
+                                        AudenHaptics.light()
+                                        router.selectSong(song, artworkController: artworkController)
+                                    }
+                                }
+                                if rank < min(viewModel.chartSongs.count, 10) - 1 {
+                                    Divider().padding(.leading, 88)
                                 }
                             }
                         }
@@ -519,17 +530,53 @@ public struct SearchRootView: View {
                         }
                     }
                 } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 38, weight: .semibold))
-                            .foregroundStyle(colors.onSurfaceVariant)
-                        Text("Busca canciones, álbumes, artistas y playlists")
-                            .audenFont(.titleMedium)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Explorar categorías")
+                            .audenFont(.headlineMedium)
                             .foregroundStyle(colors.onBackground)
-                            .multilineTextAlignment(.center)
+                            .padding(.top, 4)
+
+                        let browseCategories: [(title: String, color: UInt32)] = [
+                            ("Éxitos de hoy", 0xFA2D48),
+                            ("Pop Latino", 0xFF6B35),
+                            ("Urbano y Reggaetón", 0x8E44AD),
+                            ("Rock", 0xC0392B),
+                            ("Chill", 0x16A085),
+                            ("Electrónica", 0x2980B9),
+                            ("Para entrenar", 0xD35400),
+                            ("Clásicos", 0x34495E)
+                        ]
+
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                            spacing: 12
+                        ) {
+                            ForEach(browseCategories, id: \.title) { cat in
+                                let c = Color(rgb: cat.color)
+                                Button {
+                                    AudenHaptics.light()
+                                    viewModel.submitSearch(cat.title)
+                                } label: {
+                                    ZStack(alignment: .bottomLeading) {
+                                        LinearGradient(
+                                            colors: [c.opacity(0.88), c, Color.black.opacity(0.45)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                        Text(cat.title)
+                                            .audenFont(.titleMedium)
+                                            .fontWeight(.bold)
+                                            .foregroundStyle(.white)
+                                            .lineLimit(2)
+                                            .padding(14)
+                                    }
+                                    .aspectRatio(1.68, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 56)
                 }
 
                 if let error = viewModel.errorMessage {
