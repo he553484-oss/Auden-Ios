@@ -46,7 +46,8 @@ public struct NowPlayingSheetView: View {
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
-                reduceAnimation: effectiveReduceMotion
+                reduceAnimation: effectiveReduceMotion,
+                isPlaying: player.isPlaying
             )
 
             VStack(spacing: showLyrics ? 12 : 16) {
@@ -112,8 +113,8 @@ public struct NowPlayingSheetView: View {
                     coverArtwork
                         .id(activeSong?.videoId ?? router.activeCoverPreset.rawValue)
                         .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.94)))
-                        .scaleEffect(player.isPlaying ? 1.0 : 0.85)
-                        .animation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: player.isPlaying)
+                        .scaleEffect(player.isPlaying ? 1.0 : 0.78)
+                        .animation(effectiveReduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.72), value: player.isPlaying)
                         .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.30), value: activeSong?.videoId)
                         .gesture(
                             DragGesture(minimumDistance: 28)

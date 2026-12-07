@@ -535,8 +535,8 @@ public final class AudioPlayerEngine: ObservableObject {
             return .audioFile(file, cachedURL, "Caché M4A")
         }
 
-        // 4. Resolve stream and play immediately via AVPlayer (instant HTTP range streaming)
-        let stream = try await StreamResolver.shared.resolve(videoId: song.videoId)
+        // 4. Resolve stream across configured sources (Addons -> JioSaavn -> YouTube Music) and play immediately via AVPlayer
+        let stream = try await MultiSourceStreamResolver.resolve(for: song)
         let info = "\(stream.clientName) · \(stream.kbps) kbps"
         return .remoteStream(stream, info)
     }

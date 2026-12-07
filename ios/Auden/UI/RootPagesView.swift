@@ -655,7 +655,7 @@ public struct RouteDestinationView: View {
         case .listenTogether:
             ListenTogetherView()
         case .sources:
-            LocalLibraryView(initialTab: .folders)
+            SourcesSettingsView()
         case .replay, .history:
             ReplayAndHistoryView()
         case .moods:
@@ -778,6 +778,9 @@ public struct SettingsRootView: View {
             .listRowBackground(colors.surface)
 
             Section("Herramientas y extras") {
+                Button { router.push(.sources) } label: {
+                    Label("Fuentes de música (JioSaavn / Addons)", systemImage: "server.rack")
+                }
                 Button { router.push(.listenTogether) } label: {
                     Label("Escuchar juntos (WebSocket)", systemImage: "person.2.wave.2.fill")
                 }

@@ -168,19 +168,22 @@ public struct FullCoverBlurredBackdrop: View {
     public let topBandLuminance: Double?
     public let isDark: Bool
     public let reduceAnimation: Bool
+    public let isPlaying: Bool
 
     public init(
         image: UIImage?,
         palette: ArtworkPalette,
         topBandLuminance: Double?,
         isDark: Bool,
-        reduceAnimation: Bool
+        reduceAnimation: Bool,
+        isPlaying: Bool = true
     ) {
         self.image = image
         self.palette = palette
         self.topBandLuminance = topBandLuminance
         self.isDark = isDark
         self.reduceAnimation = reduceAnimation
+        self.isPlaying = isPlaying
     }
 
     public var body: some View {
@@ -194,18 +197,42 @@ public struct FullCoverBlurredBackdrop: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: proxy.size.width * 1.25, height: proxy.size.height * 1.25)
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        .blur(radius: 72, opaque: true)
-                        .saturation(isDark ? 1.25 : 1.05)
-                        .opacity(isDark ? 0.58 : 0.42)
+                        .blur(radius: 76, opaque: true)
+                        .saturation(isDark ? 1.35 : 1.12)
+                        .opacity(isDark ? 0.65 : 0.45)
                 }
                 .clipped()
             }
 
+            if #available(iOS 18, *) {
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceAnimation || !isPlaying)) { ctx in
+                    let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.35
+                    let dx = Float(sin(t) * 0.14)
+                    let dy = Float(cos(t * 0.83) * 0.14)
+                    MeshGradient(
+                        width: 3,
+                        height: 3,
+                        points: [
+                            [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                            [0.0, 0.5], [0.5 + dx, 0.5 + dy], [1.0, 0.5],
+                            [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
+                        ],
+                        colors: [
+                            palette.wash.opacity(0.65), palette.accent.opacity(0.42), palette.elevated.opacity(0.55),
+                            palette.elevated.opacity(0.55), palette.wash.opacity(0.75), palette.background.opacity(0.82),
+                            palette.background, palette.background.opacity(0.92), palette.background
+                        ]
+                    )
+                    .opacity(isDark ? 0.58 : 0.42)
+                    .blendMode(.plusLighter)
+                }
+            }
+
             LinearGradient(
                 stops: [
-                    .init(color: palette.wash.opacity(isDark ? 0.35 : 0.50), location: 0.0),
-                    .init(color: palette.background.opacity(isDark ? 0.72 : 0.78), location: 0.52),
-                    .init(color: palette.background.opacity(0.95), location: 1.0)
+                    .init(color: palette.wash.opacity(isDark ? 0.25 : 0.45), location: 0.0),
+                    .init(color: palette.background.opacity(isDark ? 0.58 : 0.72), location: 0.55),
+                    .init(color: palette.background.opacity(0.94), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -215,7 +242,7 @@ public struct FullCoverBlurredBackdrop: View {
             LinearGradient(
                 colors: [
                     (isDark ? Color.black : Color.white)
-                        .opacity(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: topBandLuminance) * (isDark ? 0.65 : 0.35)),
+                        .opacity(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: topBandLuminance) * (isDark ? 0.60 : 0.32)),
                     .clear
                 ],
                 startPoint: .top,

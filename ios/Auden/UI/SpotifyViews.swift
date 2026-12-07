@@ -326,6 +326,21 @@ public struct SpotifyTransferView: View {
     private func importByLink(_ raw: String) async {
         errorMessage = nil
         do {
+            if let deezer = DeezerImporter.parse(input: raw) {
+                let collection = try await DeezerImporter.fetchCollection(link: raw)
+                let pl = SpotifyPlaylistItem(
+                    id: "deezer:\(deezer.type):\(deezer.id)",
+                    name: collection.title,
+                    ownerName: "Deezer",
+                    imageUrl: nil,
+                    trackCount: collection.tracks.count
+                )
+                let created = try await store.importPlaylist(pl, tracks: collection.tracks)
+                activeTargetPlaylistId = created.id
+                linkInput = ""
+                return
+            }
+
             let fetched = try await SpotifyClient.shared.fetchPublicPlaylist(input: raw)
             let created = try await store.importPlaylist(fetched.playlist, tracks: fetched.tracks)
             activeTargetPlaylistId = created.id

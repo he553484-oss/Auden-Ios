@@ -157,24 +157,34 @@ public struct HomeShelfSectionView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if !shelf.subtitle.isEmpty {
-                        Text(shelf.subtitle)
-                            .audenFont(.labelMedium)
-                            .foregroundStyle(colors.onSurfaceVariant)
+            Button {
+                AudenHaptics.light()
+                onShowAll()
+            } label: {
+                HStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !shelf.subtitle.isEmpty {
+                            Text(shelf.subtitle)
+                                .audenFont(.labelMedium)
+                                .foregroundStyle(colors.onSurfaceVariant)
+                        }
+                        HStack(spacing: 4) {
+                            Text(shelf.title)
+                                .audenFont(.headlineMedium)
+                                .foregroundStyle(colors.onBackground)
+                            if shelf.items.count > 4 {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(colors.onSurfaceVariant)
+                            }
+                        }
                     }
-                    Text(shelf.title)
-                        .audenFont(.headlineMedium)
-                        .foregroundStyle(colors.onBackground)
+                    Spacer()
                 }
-                Spacer()
-                if shelf.items.count > 4 {
-                    Button("Ver todo", action: onShowAll)
-                        .audenFont(.labelMedium)
-                        .foregroundStyle(accent)
-                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(shelf.items.count <= 4)
 
             if shelf.layout == .list {
                 let columns = stride(from: 0, to: min(shelf.items.count, 16), by: 4).map {
@@ -1031,7 +1041,22 @@ public struct ArtistDetailView: View {
         .task(id: browseId) {
             isLoading = true
             do {
-                let page = try await YtMusicRepository.shared.artistPage(browseId: browseId)
+                async let pageTask = YtMusicRepository.shared.artistPage(browseId: browseId)
+                async let applePhotoTask = AppleArtistPhotos.shared.photoURL(for: initialName, px: Song.headerArtPx)
+                var page = try await pageTask
+                if let applePhoto = await applePhotoTask {
+                    page = ArtistPageData(
+                        browseId: page.browseId,
+                        name: page.name,
+                        thumbnailUrl: applePhoto,
+                        description: page.description,
+                        subscriberCountText: page.subscriberCountText,
+                        monthlyListenerCount: page.monthlyListenerCount,
+                        subscription: page.subscription,
+                        songs: page.songs,
+                        sections: page.sections
+                    )
+                }
                 self.artistPage = page
                 self.subscription = page.subscription
                 if let thumb = page.thumbnailUrl ?? initialThumbnail,
