@@ -14,7 +14,7 @@ permissions:
 jobs:
   build-ipa:
     name: Archive & Package Unsigned IPA
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
