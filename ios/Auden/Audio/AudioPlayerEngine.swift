@@ -85,10 +85,12 @@ public final class AudioPlayerEngine: ObservableObject {
     private var isGaplessScheduled = false
     private var nextPreparedFile: (videoId: String, file: AVAudioFile)?
 
-    // Fallback AVPlayer if an audio file cannot be decoded into AVAudioFile
+    // Fallback AVPlayer if an audio file cannot be decoded into AVAudioFile or for instant streaming
     private var fallbackPlayer: AVPlayer?
     private var fallbackTimeObserver: Any?
     private var fallbackEndObserver: NSObjectProtocol?
+    private var fallbackStatusObserver: NSKeyValueObservation?
+    private var activeLocalFileURL: URL?
 
     private var tickerTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
@@ -468,16 +470,24 @@ public final class AudioPlayerEngine: ObservableObject {
 
         loadTask = Task {
             do {
-                let prepared = try await prepareLocalAudioFile(for: song)
+                let prepared = try await prepareAudioSource(for: song)
                 guard !Task.isCancelled, generation == activeGeneration else { return }
 
                 switch prepared {
-                case .audioFile(let file, let info):
+                case .audioFile(let file, let url, let info):
+                    self.activeLocalFileURL = url
                     self.activeStreamInfo = info
-                    self.playAudioFile(file, generation: generation)
-                case .remoteFallback(let url, let headers, let info):
+                    self.playAudioFile(file, fileURL: url, generation: generation)
+                case .remoteStream(let stream, let info):
+                    self.activeLocalFileURL = nil
                     self.activeStreamInfo = info
-                    self.playWithFallbackAVPlayer(url: url, headers: headers, generation: generation)
+                    self.playWithFallbackAVPlayer(
+                        url: stream.url,
+                        headers: stream.headers,
+                        song: song,
+                        generation: generation,
+                        allowRetry: true
+                    )
                 }
                 prefetchNextTrackIfNeeded()
                 await appendAutoplayIfNeeded()
@@ -490,78 +500,67 @@ public final class AudioPlayerEngine: ObservableObject {
     }
 
     private enum PreparedSource {
-        case audioFile(AVAudioFile, String)
-        case remoteFallback(URL, [String: String], String)
+        case audioFile(AVAudioFile, URL, String)
+        case remoteStream(ResolvedStream, String)
     }
 
-    private func prepareLocalAudioFile(for song: Song) async throws -> PreparedSource {
+    private func prepareAudioSource(for song: Song) async throws -> PreparedSource {
         // 1. Local file on disk
         if let localPath = song.localPath, FileManager.default.fileExists(atPath: localPath) {
             let url = URL(fileURLWithPath: localPath)
             let file = try AVAudioFile(forReading: url)
-            return .audioFile(file, "Archivo local")
+            return .audioFile(file, url, "Archivo local")
         }
         if let localUri = song.localUri, let url = URL(string: localUri), url.isFileURL,
            FileManager.default.fileExists(atPath: url.path) {
             let file = try AVAudioFile(forReading: url)
-            return .audioFile(file, "Archivo local")
+            return .audioFile(file, url, "Archivo local")
         }
 
         if let dlURL = DownloadManager.shared.localFileURL(forVideoId: song.videoId),
            let file = try? AVAudioFile(forReading: dlURL) {
-            return .audioFile(file, "Descargado")
+            return .audioFile(file, dlURL, "Descargado")
         }
 
         // 2. Prepared gapless/prefetched file
         if let nextPreparedFile, nextPreparedFile.videoId == song.videoId {
             self.nextPreparedFile = nil
-            return .audioFile(nextPreparedFile.file, "En caché (Gapless)")
+            return .audioFile(nextPreparedFile.file, nextPreparedFile.file.url, "En caché (Gapless)")
         }
 
         // 3. Cached remote M4A
         let cachedURL = audioCacheDirectory.appendingPathComponent("\(song.videoId).m4a")
         if FileManager.default.fileExists(atPath: cachedURL.path),
            let file = try? AVAudioFile(forReading: cachedURL) {
-            return .audioFile(file, "Caché M4A")
+            return .audioFile(file, cachedURL, "Caché M4A")
         }
 
-        // 4. Resolve stream and cache locally for full AVAudioEngine DSP/Crossfade/EQ
+        // 4. Resolve stream and play immediately via AVPlayer (instant HTTP range streaming)
         let stream = try await StreamResolver.shared.resolve(videoId: song.videoId)
         let info = "\(stream.clientName) · \(stream.kbps) kbps"
-
-        var req = URLRequest(url: stream.url)
-        for (k, v) in stream.headers {
-            req.setValue(v, forHTTPHeaderField: k)
-        }
-        let (tempURL, response) = try await URLSession.shared.download(for: req)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            return .remoteFallback(stream.url, stream.headers, info)
-        }
-        try? FileManager.default.removeItem(at: cachedURL)
-        try FileManager.default.moveItem(at: tempURL, to: cachedURL)
-        trimCacheIfNeeded()
-
-        if let file = try? AVAudioFile(forReading: cachedURL) {
-            return .audioFile(file, info)
-        }
-        return .remoteFallback(stream.url, stream.headers, info)
+        return .remoteStream(stream, info)
     }
 
-    private func playAudioFile(_ file: AVAudioFile, generation: Int) {
+    private func playAudioFile(_ file: AVAudioFile, fileURL: URL, generation: Int) {
         activeFile = file
         activeSampleRate = file.processingFormat.sampleRate
         activeTotalFrames = file.length
         duration = activeSampleRate > 0 ? Double(activeTotalFrames) / activeSampleRate : duration
 
-        if !engine.isRunning {
-            try? engine.start()
+        do {
+            if !engine.isRunning {
+                try engine.start()
+            }
+            schedulePlayback(of: file, startingFrame: 0, deck: activeDeck, crossfadeIn: false)
+            activeDeck.volume = 1.0
+            activeDeck.play()
+            playbackState = .playing
+            applyRateToActiveEngine()
+            publishNowPlayingInfo()
+        } catch {
+            // LiveContainer or audio-route mismatch fallback: play local file via AVPlayer directly
+            playWithFallbackAVPlayer(url: fileURL, headers: [:], song: currentSong, generation: generation, allowRetry: false)
         }
-        schedulePlayback(of: file, startingFrame: 0, deck: activeDeck, crossfadeIn: false)
-        activeDeck.volume = 1.0
-        activeDeck.play()
-        playbackState = .playing
-        applyRateToActiveEngine()
-        publishNowPlayingInfo()
     }
 
     private func schedulePlayback(
@@ -626,11 +625,58 @@ public final class AudioPlayerEngine: ObservableObject {
         nextTrack()
     }
 
-    private func playWithFallbackAVPlayer(url: URL, headers: [String: String], generation: Int) {
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    private func playWithFallbackAVPlayer(
+        url: URL,
+        headers: [String: String],
+        song: Song?,
+        generation: Int,
+        allowRetry: Bool
+    ) {
+        let asset = headers.isEmpty
+            ? AVURLAsset(url: url)
+            : AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
         let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
         self.fallbackPlayer = player
+
+        fallbackStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeGeneration == generation else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    let dur = CMTimeGetSeconds(observedItem.duration)
+                    if dur.isFinite && dur > 0 { self.duration = dur }
+                    if self.playbackState == .loading {
+                        self.playbackState = .playing
+                    }
+                    self.publishNowPlayingInfo()
+                case .failed:
+                    let errText = observedItem.error?.localizedDescription ?? "No se pudo cargar el audio."
+                    if allowRetry, let song {
+                        await StreamResolver.shared.forgetResolved()
+                        if let fresh = try? await StreamResolver.shared.resolve(videoId: song.videoId, requireM4a: false),
+                           self.activeGeneration == generation {
+                            self.activeStreamInfo = "\(fresh.clientName) · \(fresh.kbps) kbps"
+                            self.playWithFallbackAVPlayer(
+                                url: fresh.url,
+                                headers: fresh.headers,
+                                song: song,
+                                generation: generation,
+                                allowRetry: false
+                            )
+                            return
+                        }
+                    }
+                    self.playbackState = .error(errText)
+                    self.activeStreamInfo = errText
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
 
         fallbackEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -643,12 +689,16 @@ public final class AudioPlayerEngine: ObservableObject {
             }
         }
         player.play()
-        player.rate = playbackSpeed
+        if playbackSpeed != 1.0 {
+            player.rate = playbackSpeed
+        }
         playbackState = .playing
         publishNowPlayingInfo()
     }
 
     private func stopFallbackPlayer() {
+        fallbackStatusObserver?.invalidate()
+        fallbackStatusObserver = nil
         if let obs = fallbackTimeObserver, let player = fallbackPlayer {
             player.removeTimeObserver(obs)
         }

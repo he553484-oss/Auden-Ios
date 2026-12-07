@@ -43,11 +43,12 @@ public struct HomeRootView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
                 } else {
-                    ForEach(viewModel.shelves) { shelf in
+                    ForEach(Array(viewModel.shelves.enumerated()), id: \.element.id) { idx, shelf in
                         HomeShelfSectionView(
                             shelf: shelf,
                             colors: colors,
                             accent: accent,
+                            isFeatured: idx == 0 && shelf.layout != .list,
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
@@ -69,32 +70,6 @@ public struct HomeRootView: View {
                             Spacer()
                         }
                         .padding(.vertical, 10)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Apariencia y Sistema")
-                        .audenFont(.titleLarge)
-                        .foregroundStyle(colors.onBackground)
-
-                    QuickActionRow(
-                        title: "Apariencia y Tema",
-                        subtitle: "Modo \(theme.mode.displayName) · Acento \(theme.accent.displayName)",
-                        systemImage: "paintbrush.fill",
-                        accent: accent,
-                        colors: colors
-                    ) {
-                        router.push(.settingsSection(.appearance))
-                    }
-
-                    QuickActionRow(
-                        title: "Licencia GPL-3.0 y Créditos",
-                        subtitle: "BitChord · am-lyrics · Yahel0506/Auden",
-                        systemImage: "doc.text.fill",
-                        accent: accent,
-                        colors: colors
-                    ) {
-                        router.push(.settingsSection(.about))
                     }
                 }
             }
@@ -126,10 +101,10 @@ public struct HomeRootView: View {
             } label: {
                 if let avatar = authStore.account?.thumbnailUrl {
                     RemoteArtworkView(urlString: avatar, px: 96, cornerRadius: 18, isCircle: true)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 34)
                 } else {
                     Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 28))
+                        .font(.system(size: 30))
                         .foregroundStyle(accent)
                 }
             }
@@ -144,29 +119,30 @@ public struct HomeRootView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "waveform.and.mic")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 40, height: 40)
-                    .background(accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(accent, in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Auden DJ")
                         .audenFont(.titleMedium)
-                        .foregroundStyle(colors.onSurface)
-                    Text(dj.currentScriptText ?? "Sets temáticos a tu medida y comentarios en voz")
+                        .foregroundStyle(colors.onBackground)
+                    Text(dj.currentScriptText ?? "Mezcla inteligente para ti")
                         .audenFont(.labelSmall)
                         .foregroundStyle(colors.onSurfaceVariant)
                         .lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(colors.onSurfaceVariant)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .audenGlass(
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                in: Capsule(),
                 interactive: true,
-                tint: accent.opacity(0.12),
+                tint: accent.opacity(0.10),
                 solidFill: colors.surface
             )
         }
@@ -319,28 +295,27 @@ public struct LibraryRootView: View {
                     LibraryCategoryRow(title: "Canciones locales", icon: "music.note", accent: accent, colors: colors) {
                         router.push(.localLibrary(.songs))
                     }
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Géneros", icon: "guitars.fill", accent: accent, colors: colors) {
                         router.push(.localLibrary(.genres))
                     }
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Carpetas", icon: "folder.fill", accent: accent, colors: colors) {
                         router.push(.localLibrary(.folders))
                     }
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Playlists locales", icon: "music.note.list", accent: accent, colors: colors) {
                         router.push(.localLibrary(.playlists))
                     }
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Descargas", icon: "arrow.down.circle.fill", accent: accent, colors: colors) {
                         router.push(.downloads)
                     }
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Ecualizador", icon: "slider.vertical.3", accent: accent, colors: colors) {
                         router.push(.equalizer)
                     }
                 }
-                .background(colors.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
                 if !authStore.isSignedIn {
                     VStack(alignment: .leading, spacing: 10) {

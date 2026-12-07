@@ -75,16 +75,16 @@ public actor StreamResolver {
         let signedIn = await client.isSignedIn()
         let attempts: [(profile: PlayerClientProfile, anonymous: Bool)] = signedIn
             ? [
-                (.ios, true),
                 (.androidVR, true),
                 (.androidMusic, false),
                 (.tvHTML5, false),
+                (.ios, true),
                 (.webRemix, false)
             ]
             : [
-                (.ios, true),
                 (.androidVR, true),
                 (.androidMusic, true),
+                (.ios, true),
                 (.tvHTML5, true),
                 (.webRemix, true)
             ]
@@ -164,22 +164,34 @@ public actor StreamResolver {
 
         let m4aCandidates = candidates.filter(\.isM4a)
         let pool = (requireM4a && !m4aCandidates.isEmpty) ? m4aCandidates : candidates
-        guard !pool.isEmpty else { return nil }
+        if let picked = pool.filter({ $0.kbps <= maxKbps }).max(by: { $0.kbps < $1.kbps })
+            ?? pool.min(by: { $0.kbps < $1.kbps }) {
+            return ResolvedStream(
+                videoId: videoId,
+                url: picked.url,
+                kbps: picked.kbps,
+                mimeType: picked.mime,
+                loudnessDb: loudnessDb,
+                clientName: profile.clientName,
+                headers: profile.mediaHeaders(),
+                expiresAt: expiresAt
+            )
+        }
 
-        let withinCeiling = pool.filter { $0.kbps <= maxKbps }
-        let picked = (withinCeiling.max(by: { $0.kbps < $1.kbps }))
-            ?? pool.min(by: { $0.kbps < $1.kbps })
-        guard let picked else { return nil }
+        if let rawHls = streamingData["hlsManifestUrl"] as? String,
+           let hlsUrl = URL(string: rawHls) {
+            return ResolvedStream(
+                videoId: videoId,
+                url: hlsUrl,
+                kbps: 128,
+                mimeType: "application/x-mpegURL",
+                loudnessDb: loudnessDb,
+                clientName: "\(profile.clientName) HLS",
+                headers: profile.mediaHeaders(),
+                expiresAt: expiresAt
+            )
+        }
 
-        return ResolvedStream(
-            videoId: videoId,
-            url: picked.url,
-            kbps: picked.kbps,
-            mimeType: picked.mime,
-            loudnessDb: loudnessDb,
-            clientName: profile.clientName,
-            headers: profile.mediaHeaders(),
-            expiresAt: expiresAt
-        )
+        return nil
     }
 }

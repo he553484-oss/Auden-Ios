@@ -135,6 +135,7 @@ public struct HomeShelfSectionView: View {
     public let shelf: HomeShelf
     public let colors: AppThemeColors
     public let accent: Color
+    public let isFeatured: Bool
     public let onSelectItem: (ShelfItem) -> Void
     public let onShowAll: () -> Void
 
@@ -142,12 +143,14 @@ public struct HomeShelfSectionView: View {
         shelf: HomeShelf,
         colors: AppThemeColors,
         accent: Color,
+        isFeatured: Bool = false,
         onSelectItem: @escaping (ShelfItem) -> Void,
         onShowAll: @escaping () -> Void
     ) {
         self.shelf = shelf
         self.colors = colors
         self.accent = accent
+        self.isFeatured = isFeatured
         self.onSelectItem = onSelectItem
         self.onShowAll = onShowAll
     }
@@ -218,13 +221,60 @@ public struct HomeShelfSectionView: View {
                         }
                     }
                 }
-            } else {
-                let cardWidth: CGFloat = shelf.layout == .video ? 220 : 154
-                let cardHeight: CGFloat = shelf.layout == .video ? 124 : 154
+            } else if isFeatured && shelf.layout != .video {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(shelf.items) { item in
                             Button {
+                                AudenHaptics.light()
+                                onSelectItem(item)
+                            } label: {
+                                ZStack(alignment: .bottomLeading) {
+                                    RemoteArtworkView(
+                                        urlString: item.thumbnailUrl,
+                                        px: Song.playerArtPx,
+                                        cornerRadius: 14,
+                                        isCircle: false
+                                    )
+                                    .frame(width: 214, height: 284)
+
+                                    LinearGradient(
+                                        colors: [.clear, Color.black.opacity(0.28), Color.black.opacity(0.84)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.title)
+                                            .audenFont(.titleMedium)
+                                            .fontWeight(.bold)
+                                            .foregroundStyle(.white)
+                                            .lineLimit(2)
+                                        if !item.subtitle.isEmpty {
+                                            Text(item.subtitle)
+                                                .audenFont(.labelMedium)
+                                                .foregroundStyle(.white.opacity(0.78))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .padding(14)
+                                }
+                                .frame(width: 214, height: 284)
+                                .shadow(color: .black.opacity(0.24), radius: 10, y: 5)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else {
+                let cardWidth: CGFloat = shelf.layout == .video ? 220 : 156
+                let cardHeight: CGFloat = shelf.layout == .video ? 124 : 156
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(shelf.items) { item in
+                            Button {
+                                AudenHaptics.light()
                                 onSelectItem(item)
                             } label: {
                                 VStack(alignment: .leading, spacing: 7) {
@@ -235,6 +285,7 @@ public struct HomeShelfSectionView: View {
                                         isCircle: item.isArtist
                                     )
                                     .frame(width: cardWidth, height: cardHeight)
+                                    .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
 
                                     Text(item.title)
                                         .audenFont(.titleMedium)
@@ -555,86 +606,43 @@ public struct BrowseDetailView: View {
                         }
                     }
 
-                    AudenGlassContainer(spacing: 14) {
-                        HStack(spacing: 14) {
-                            if !songs.isEmpty {
-                                Button {
-                                    AudenHaptics.medium()
-                                    if !AudioPlayerEngine.shared.shuffleEnabled {
-                                        AudioPlayerEngine.shared.toggleShuffle()
-                                    }
-                                    if let pick = songs.randomElement() {
-                                        selectAndProbe(pick)
-                                    }
-                                } label: {
-                                    Image(systemName: "shuffle")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(palette.onBackground)
-                                        .frame(width: 50, height: 50)
-                                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
-                                }
-                                .accessibilityLabel("Aleatorio")
+                    HStack(spacing: 12) {
+                        Button {
+                            AudenHaptics.medium()
+                            if let first = songs.first {
+                                selectAndProbe(first)
                             }
-
-                            Button {
-                                AudenHaptics.medium()
-                                if let first = songs.first {
-                                    selectAndProbe(first)
-                                }
-                            } label: {
-                                Label("Reproducir", systemImage: "play.fill")
-                                    .audenFont(.titleMedium)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 30)
-                            }
-                            .audenGlassButtonStyle(prominent: true)
-                            .disabled(songs.isEmpty)
-
-                            if let lib = libraryState {
-                                Button {
-                                    AudenHaptics.selection()
-                                    toggleSave(lib)
-                                } label: {
-                                    Image(systemName: lib.saved ? "checkmark" : "plus")
-                                        .font(.system(size: 17, weight: .bold))
-                                        .foregroundStyle(palette.onBackground)
-                                        .frame(width: 50, height: 50)
-                                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
-                                }
-                                .accessibilityLabel(lib.saved ? "Quitar de biblioteca" : "Guardar en biblioteca")
-                            }
-
-                            if !songs.isEmpty {
-                                Button {
-                                    AudenHaptics.light()
-                                    LyricsBatchManager.shared.start(songs: songs, title: displayTitle)
-                                } label: {
-                                    Image(systemName: "text.quote")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(palette.onBackground)
-                                        .frame(width: 50, height: 50)
-                                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
-                                }
-                                .accessibilityLabel("Buscar letras en lote")
-
-                                Button {
-                                    AudenHaptics.light()
-                                    DownloadManager.shared.enqueueAll(
-                                        songs,
-                                        collectionTitle: displayTitle,
-                                        albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle
-                                    )
-                                } label: {
-                                    Image(systemName: "arrow.down.circle")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(palette.onBackground)
-                                        .frame(width: 50, height: 50)
-                                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
-                                }
-                                .accessibilityLabel("Descargar todo")
-                            }
+                        } label: {
+                            Label("Reproducir", systemImage: "play.fill")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(palette.onBackground)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: palette.elevated)
                         }
+                        .buttonStyle(.plain)
+                        .disabled(songs.isEmpty)
+
+                        Button {
+                            AudenHaptics.medium()
+                            if !AudioPlayerEngine.shared.shuffleEnabled {
+                                AudioPlayerEngine.shared.toggleShuffle()
+                            }
+                            if let pick = songs.randomElement() {
+                                selectAndProbe(pick)
+                            }
+                        } label: {
+                            Label("Aleatorio", systemImage: "shuffle")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(palette.onBackground)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: palette.elevated)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(songs.isEmpty)
                     }
+                    .frame(maxWidth: 420)
 
                     LyricsBatchProgressBanner()
 
@@ -728,6 +736,43 @@ public struct BrowseDetailView: View {
         .navigationTitle(displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .audenSoftScrollEdge()
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let lib = libraryState {
+                    Button {
+                        AudenHaptics.selection()
+                        toggleSave(lib)
+                    } label: {
+                        Image(systemName: lib.saved ? "checkmark" : "plus")
+                    }
+                    .accessibilityLabel(lib.saved ? "Quitar de biblioteca" : "Guardar en biblioteca")
+                }
+
+                if !songs.isEmpty {
+                    Menu {
+                        Button {
+                            AudenHaptics.light()
+                            DownloadManager.shared.enqueueAll(
+                                songs,
+                                collectionTitle: displayTitle,
+                                albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle
+                            )
+                        } label: {
+                            Label("Descargar todo", systemImage: "arrow.down.circle")
+                        }
+                        Button {
+                            AudenHaptics.light()
+                            LyricsBatchManager.shared.start(songs: songs, title: displayTitle)
+                        } label: {
+                            Label("Buscar letras en lote", systemImage: "text.quote")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Más opciones de colección")
+                }
+            }
+        }
         .task(id: browseId) {
             await loadPage()
         }

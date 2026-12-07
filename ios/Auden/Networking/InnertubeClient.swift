@@ -565,9 +565,15 @@ public actor InnertubeClient {
         let locale = Self.currentLocale(override: languageOverride)
         let account = anonymous ? nil : cookie
         if account != nil { await ensureSessionScope() }
-        let vData = anonymous ? anonymousVisitor() : (await ensureVisitorData())
+        var vData = anonymous ? anonymousVisitor() : (await ensureVisitorData())
+        if vData == nil {
+            vData = await ensureVisitorData()
+        }
 
-        var components = URLComponents(string: "\(Self.musicBase)/player")!
+        let baseOrigin = (profile.clientName == "WEB_REMIX" || profile.clientName == "ANDROID_MUSIC")
+            ? Self.musicBase
+            : "\(Self.youtubeOrigin)/youtubei/v1"
+        var components = URLComponents(string: "\(baseOrigin)/player")!
         components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
         guard let url = components.url else { throw InnertubeError.invalidURL }
 
@@ -614,6 +620,9 @@ public actor InnertubeClient {
             userObj["onBehalfOfUser"] = dsid
         }
 
+        let cpnChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+        let cpn = String((0..<16).compactMap { _ in cpnChars.randomElement() })
+
         let payload: [String: Any] = [
             "context": [
                 "client": clientObj,
@@ -621,6 +630,7 @@ public actor InnertubeClient {
                 "request": ["useSsl": true]
             ],
             "videoId": videoId,
+            "cpn": cpn,
             "contentCheckOk": true,
             "racyCheckOk": true
         ]
