@@ -22,8 +22,22 @@ public final class AudioPlayerEngine: ObservableObject {
     @Published public private(set) var timeline: [Song] = []
     @Published public private(set) var currentIndex: Int = -1
     @Published public private(set) var playbackState: PlaybackState = .idle
-    @Published public private(set) var currentTime: TimeInterval = 0
+    @Published public private(set) var currentTime: TimeInterval = 0 {
+        didSet { lastSyncUptime = ProcessInfo.processInfo.systemUptime }
+    }
     @Published public private(set) var duration: TimeInterval = 0
+    private var lastSyncUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+
+    public func livePositionSeconds() -> TimeInterval {
+        guard isPlaying else { return currentTime }
+        let elapsed = max(0, ProcessInfo.processInfo.systemUptime - lastSyncUptime)
+        let est = currentTime + elapsed * Double(playbackSpeed)
+        return duration > 0 ? min(duration, est) : est
+    }
+
+    public func livePositionMs() -> Int64 {
+        Int64(livePositionSeconds() * 1000.0)
+    }
     @Published public var repeatMode: RepeatMode = .off {
         didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: Keys.repeatMode) }
     }
@@ -361,6 +375,7 @@ public final class AudioPlayerEngine: ObservableObject {
     }
 
     public func pause() {
+        currentTime = livePositionSeconds()
         activeDeck.pause()
         standbyDeck.pause()
         fallbackPlayer?.pause()
@@ -370,6 +385,7 @@ public final class AudioPlayerEngine: ObservableObject {
 
     public func resume() {
         AudioSessionHelper.configurePlaybackSession()
+        lastSyncUptime = ProcessInfo.processInfo.systemUptime
         if fallbackPlayer != nil {
             fallbackPlayer?.play()
             fallbackPlayer?.rate = playbackSpeed

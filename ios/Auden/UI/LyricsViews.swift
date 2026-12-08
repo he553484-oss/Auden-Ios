@@ -110,8 +110,16 @@ public struct SyncedLyricsPanelView: View {
         self.reduceMotion = reduceMotion
     }
 
+    private var displayLines: [LyricLine] {
+        if lyrics.lines.contains(where: { $0.timeMs > 0 }) {
+            return lyrics.lines
+        }
+        let durMs = Int64(max(player.duration, 180) * 1000)
+        return lyrics.lines.withEstimatedLineAndWordTimings(trackDurationMs: durMs)
+    }
+
     private var hasSyncedTiming: Bool {
-        lyrics.lines.contains { $0.timeMs > 0 }
+        displayLines.contains { $0.timeMs > 0 }
     }
 
     public var body: some View {
@@ -140,16 +148,18 @@ public struct SyncedLyricsPanelView: View {
         }
         .onReceive(player.$currentTime) { time in
             guard hasSyncedTiming else { return }
+            let lines = displayLines
             let pos = Int64(time * 1000) + Int64(lyrics.effectiveOffsetMs)
-            let nextActive = activeLyricRows(at: pos)
-            let nextScroll = activeLyricRows(at: pos + 350).first ?? nextActive.first
+            let nextActive = activeLyricRows(in: lines, at: pos)
+            let nextScroll = activeLyricRows(in: lines, at: pos + 350).first ?? nextActive.first
             if nextActive != activeRows { activeRows = nextActive }
             if nextScroll != scrollTarget { scrollTarget = nextScroll }
         }
         .onChange(of: lyrics.lines.count) { _ in
+            let lines = displayLines
             let pos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
-            activeRows = activeLyricRows(at: pos)
-            scrollTarget = activeLyricRows(at: pos + 350).first ?? activeRows.first
+            activeRows = activeLyricRows(in: lines, at: pos)
+            scrollTarget = activeLyricRows(in: lines, at: pos + 350).first ?? activeRows.first
             lastScrolledLineId = nil
         }
         .sheet(isPresented: $showProviders) {
@@ -205,20 +215,21 @@ public struct SyncedLyricsPanelView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasSyncedTiming {
+            let lines = displayLines
             let focusIndex = activeRows.first
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         Color.clear.frame(height: 20)
-                        ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { idx, line in
+                        ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
                             let isActive = activeRows.contains(idx)
                             let isPast = focusIndex.map { idx < $0 } ?? false
                             let distance = focusIndex.map { abs(idx - $0) } ?? 0
 
                             syncedLineRow(
                                 line: line,
-                                staticPositionMs: 0,
+                                allLines: lines,
                                 isActive: isActive,
                                 isPast: isPast,
                                 distance: distance
@@ -251,9 +262,10 @@ public struct SyncedLyricsPanelView: View {
                     }
                 }
                 .onAppear {
-                    let pos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
-                    activeRows = activeLyricRows(at: pos)
-                    let initial = activeLyricRows(at: pos + 350).first ?? activeRows.first
+                    let lines = displayLines
+                    let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
+                    activeRows = activeLyricRows(in: lines, at: pos)
+                    let initial = activeLyricRows(in: lines, at: pos + 350).first ?? activeRows.first
                     scrollTarget = initial
                     if let initial {
                         proxy.scrollTo(initial, anchor: UnitPoint(x: 0.5, y: 0.30))
@@ -292,7 +304,7 @@ public struct SyncedLyricsPanelView: View {
     @ViewBuilder
     private func syncedLineRow(
         line: LyricLine,
-        staticPositionMs: Int64,
+        allLines: [LyricLine],
         isActive: Bool,
         isPast: Bool,
         distance: Int
@@ -305,9 +317,9 @@ public struct SyncedLyricsPanelView: View {
         if line.isGap {
             if isActive {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying)) { _ in
-                    let pos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
-                    let nextIdx = (lyrics.lines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
-                    let endMs = nextIdx < lyrics.lines.count ? lyrics.lines[nextIdx].timeMs : (line.timeMs + 4_000)
+                    let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
+                    let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
+                    let endMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
                     let progress = Float(max(0, pos - line.timeMs)) / Float(max(1, endMs - line.timeMs))
                     InstrumentalDotsView(progress: progress, color: palette.onBackground)
                         .frame(maxWidth: .infinity, alignment: frameAlign)
@@ -328,8 +340,8 @@ public struct SyncedLyricsPanelView: View {
 
             Group {
                 if isActive && (line.isWordSynced || line.background?.isWordSynced == true) {
-                    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !player.isPlaying)) { _ in
-                        let livePos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
+                    TimelineView(.animation(paused: !player.isPlaying)) { _ in
+                        let livePos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
                         rowBody(
                             line: line,
                             positionMs: livePos,
@@ -418,12 +430,12 @@ public struct SyncedLyricsPanelView: View {
     }
 
     /// Ported from `LyricFocus.kt`: keeps every unfinished vocal visible, including overlaps.
-    private func activeLyricRows(at positionMs: Int64) -> [Int] {
-        guard let latest = lyrics.lines.lastIndex(where: { $0.timeMs <= positionMs }) else {
+    private func activeLyricRows(in lines: [LyricLine], at positionMs: Int64) -> [Int] {
+        guard let latest = lines.lastIndex(where: { $0.timeMs <= positionMs }) else {
             return []
         }
         return (0...latest).filter { idx in
-            let line = lyrics.lines[idx]
+            let line = lines[idx]
             return idx == latest || (!line.isGap &&
                 (line.hasKnownEnd || line.background?.hasKnownEnd == true) &&
                 line.timeMs <= positionMs && positionMs < line.endMs)
@@ -560,8 +572,8 @@ private struct WordSyncedLineView: View {
                     baseText
                         .foregroundStyle(textColor)
                         .shadow(
-                            color: isHeld ? accentGlow.opacity(0.62) : .white.opacity(lift > 0.15 ? 0.28 : 0),
-                            radius: isHeld ? 6 : 2.5
+                            color: isHeld ? accentGlow.opacity(0.62) : .clear,
+                            radius: isHeld ? 6 : 0
                         )
                         .mask(
                             LinearGradient(

@@ -214,4 +214,22 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(out[1].words.count, 2)
         XCTAssertEqual(out[2].words, [nativeWord])
     }
+
+    func testEstimateLineAndWordTimingsForUntimedLyrics() {
+        let plain = [
+            LyricLine(timeMs: 0, text: "[Verse 1]"),
+            LyricLine(timeMs: 0, text: "First line of the song"),
+            LyricLine(timeMs: 0, text: "Second line with more syllables"),
+            LyricLine(timeMs: 0, text: "[Chorus]"),
+            LyricLine(timeMs: 0, text: "Catchy chorus here")
+        ]
+        let synced = plain.withEstimatedLineAndWordTimings(trackDurationMs: 180_000)
+        XCTAssertTrue(synced.contains { $0.timeMs > 0 })
+        let singable = synced.filter { !isGeniusSectionHeader($0.text) }
+        XCTAssertEqual(singable.count, 3)
+        XCTAssertGreaterThan(singable[0].timeMs, 3_000)
+        XCTAssertLessThan(singable[0].timeMs, singable[1].timeMs)
+        XCTAssertLessThan(singable[1].timeMs, singable[2].timeMs)
+        XCTAssertTrue(singable.allSatisfy { !$0.words.isEmpty })
+    }
 }

@@ -547,6 +547,96 @@ public extension Array where Element == LyricLine {
         return out
     }
 
+    /// Estimates line + word timings when a lyrics provider returns plain untimed text (e.g., Genius / YT plain).
+    func withEstimatedLineAndWordTimings(trackDurationMs: Int64) -> [LyricLine] {
+        guard !contains(where: { $0.timeMs > 0 }),
+              trackDurationMs >= 15_000,
+              count >= 2 else {
+            return self
+        }
+
+        let singableIndices = indices.filter { idx in
+            let t = self[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !t.isEmpty && !isGeniusSectionHeader(t)
+        }
+        guard !singableIndices.isEmpty else { return self }
+
+        let introMs = Swift.min(Int64(14_000), Swift.max(Int64(3_500), Int64(Double(trackDurationMs) * 0.05)))
+        let outroMs = Swift.min(Int64(15_000), Swift.max(Int64(4_000), Int64(Double(trackDurationMs) * 0.06)))
+        let usableMs = Swift.max(Int64(singableIndices.count * 800), trackDurationMs - introMs - outroMs)
+
+        // Compute weight per singable line (syllables + stanza break pause if preceded by section/empty line)
+        var lineWeights: [Int: Double] = [:]
+        var totalWeight = 0.0
+        for (pos, idx) in singableIndices.enumerated() {
+            let line = self[idx]
+            let tokens = line.text.split(whereSeparator: \.isWhitespace).map(String.init)
+            let syllables = tokens.reduce(0) { $0 + Self.syllableCount(of: $1) }
+            let hadBreakBefore = pos > 0 && (idx - 1 > singableIndices[pos - 1])
+            let breakBonus = hadBreakBefore ? 2.4 : 0.0
+            let w = Double(Swift.max(3, syllables)) + 1.5 + breakBonus
+            lineWeights[idx] = w
+            totalWeight += w
+        }
+        totalWeight = Swift.max(1.0, totalWeight)
+
+        var assignedTimes: [Int: (start: Int64, end: Int64)] = [:]
+        var cursor = Double(introMs)
+        for idx in singableIndices {
+            let w = lineWeights[idx] ?? 4.0
+            let span = (w / totalWeight) * Double(usableMs)
+            let start = Int64(cursor.rounded())
+            let end = Swift.max(start + 600, Int64((cursor + span * 0.88).rounded()))
+            assignedTimes[idx] = (start, end)
+            cursor += span
+        }
+
+        // Map all lines, placing section headers just before their next singable line
+        var mapped: [LyricLine] = []
+        mapped.reserveCapacity(count)
+        for idx in indices {
+            let line = self[idx]
+            if let timing = assignedTimes[idx] {
+                mapped.append(
+                    LyricLine(
+                        id: line.id,
+                        timeMs: timing.start,
+                        text: line.text,
+                        sungUntilMs: timing.end,
+                        alignment: line.alignment
+                    )
+                )
+            } else if isGeniusSectionHeader(line.text),
+                      let nextSingable = singableIndices.first(where: { $0 > idx }),
+                      let nextTiming = assignedTimes[nextSingable] {
+                mapped.append(
+                    LyricLine(
+                        id: line.id,
+                        timeMs: Swift.max(0, nextTiming.start - 50),
+                        text: line.text,
+                        sungUntilMs: nextTiming.start,
+                        alignment: line.alignment
+                    )
+                )
+            }
+        }
+        return mapped.withSynthesizedWordTimings().indexedIds()
+    }
+
+    private static func syllableCount(of word: String) -> Int {
+        let vowelScalars: Set<UnicodeScalar> = Set("aeiouáéíóúüAEIOUÁÉÍÓÚÜyY".unicodeScalars)
+        var count = 0
+        var inVowelGroup = false
+        for scalar in word.unicodeScalars {
+            let isVowel = vowelScalars.contains(scalar)
+            if isVowel && !inVowelGroup {
+                count += 1
+            }
+            inVowelGroup = isVowel
+        }
+        return Swift.max(1, count)
+    }
+
     private static func synthesizeWords(
         text: String,
         startMs: Int64,
@@ -556,32 +646,40 @@ public extension Array where Element == LyricLine {
         let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return [] }
 
-        let naturalMax = Int64(Swift.min(8_500, Swift.max(1_150, tokens.count * 460)))
+        let totalSyllables = tokens.reduce(0) { $0 + syllableCount(of: $1) }
+        let naturalMax = Int64(Swift.min(7_500, Swift.max(1_050, totalSyllables * 300)))
         let rawEnd: Int64
         if let explicitEnd = sungUntilMs, explicitEnd > startMs + 220 {
             rawEnd = explicitEnd
         } else if let nextMs = nextLineTimeMs, nextMs > startMs + 220 {
-            rawEnd = Swift.min(nextMs - 120, startMs + naturalMax)
+            rawEnd = Swift.min(nextMs - 140, startMs + naturalMax)
         } else {
             rawEnd = startMs + naturalMax
         }
-        let totalSpan = Swift.max(Int64(tokens.count * 120), rawEnd - startMs)
+        let attackMs: Int64 = tokens.count > 1 ? 25 : 0
+        let effectiveStart = startMs + attackMs
+        let totalSpan = Swift.max(Int64(tokens.count * 100), rawEnd - effectiveStart)
 
-        let weights: [Double] = tokens.map { token in
-            let vowels = token.unicodeScalars.filter {
-                "aeiouáéíóúüAEIOUÁÉÍÓÚÜ".unicodeScalars.contains($0)
-            }.count
-            let punctBonus: Int
-            if let last = token.last, ",.;:!?…".contains(last) {
-                punctBonus = 2
+        let weights: [Double] = tokens.enumerated().map { idx, token in
+            let syl = Double(syllableCount(of: token))
+            let charFactor = Double(token.count) * 0.35
+            let punctBonus: Double
+            if let last = token.last {
+                switch last {
+                case ",", ";", ":": punctBonus = 0.85
+                case ".", "!", "?", "…": punctBonus = 1.15
+                default: punctBonus = 0
+                }
             } else {
                 punctBonus = 0
             }
-            return Double(Swift.max(2, token.count + vowels / 2 + punctBonus))
+            // Final word of a vocal phrase is naturally held slightly longer
+            let phraseEndFactor = (idx == tokens.count - 1 && tokens.count > 1) ? 1.32 : 1.0
+            return Swift.max(1.2, (syl + charFactor + punctBonus) * phraseEndFactor)
         }
         let totalWeight = Swift.max(1.0, weights.reduce(0, +))
 
-        var cursor = Double(startMs)
+        var cursor = Double(effectiveStart)
         var result: [LyricWord] = []
         result.reserveCapacity(tokens.count)
 
@@ -589,8 +687,8 @@ public extension Array where Element == LyricLine {
             let share = (weights[i] / totalWeight) * Double(totalSpan)
             let wStart = Int64(cursor.rounded())
             let wEnd = (i == tokens.count - 1)
-                ? startMs + totalSpan
-                : Swift.max(wStart + 80, Int64((cursor + share).rounded()))
+                ? effectiveStart + totalSpan
+                : Swift.max(wStart + 70, Int64((cursor + share).rounded()))
             result.append(LyricWord(startMs: wStart, endMs: wEnd, text: token))
             cursor += share
         }

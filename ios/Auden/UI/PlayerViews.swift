@@ -49,6 +49,7 @@ public struct NowPlayingSheetView: View {
     @State private var showAudioOptions = false
     @State private var showEqualizer = false
     @State private var skipDirection: Int = 1
+    @State private var coverDragX: CGFloat = 0
     @State private var activeCanvas: CanvasArtwork?
     @Namespace private var coverNamespace
     @ObservedObject private var lyricsController = ActiveLyricsController.shared
@@ -183,6 +184,12 @@ public struct NowPlayingSheetView: View {
                                     )
                             )
                             .scaleEffect(player.isPlaying ? 1.0 : 0.78)
+                            .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.45)
+                            .rotation3DEffect(
+                                .degrees(effectiveReduceMotion ? 0 : Double(coverDragX) / 22.0),
+                                axis: (x: 0, y: 1, z: 0),
+                                perspective: 0.65
+                            )
                             .animation(effectiveReduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.72), value: player.isPlaying)
                             .animation(effectiveReduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: activeSong?.videoId)
                             .gesture(artworkSkipGesture)
@@ -396,18 +403,27 @@ public struct NowPlayingSheetView: View {
     }
 
     private var artworkSkipGesture: some Gesture {
-        DragGesture(minimumDistance: 28)
+        DragGesture(minimumDistance: 22)
+            .onChanged { value in
+                if abs(value.translation.width) > abs(value.translation.height) * 1.1 {
+                    coverDragX = value.translation.width
+                }
+            }
             .onEnded { value in
-                if abs(value.translation.width) > abs(value.translation.height) * 1.4 {
-                    if value.translation.width < -52 {
-                        AudenHaptics.light()
+                let dx = value.translation.width
+                let predicted = value.predictedEndTranslation.width
+                if abs(dx) > abs(value.translation.height) * 1.1 && (abs(dx) > 58 || abs(predicted) > 140) {
+                    AudenHaptics.light()
+                    if dx < 0 {
                         skipDirection = 1
                         player.nextTrack()
-                    } else if value.translation.width > 52 {
-                        AudenHaptics.light()
+                    } else {
                         skipDirection = -1
                         player.previousTrack()
                     }
+                }
+                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) {
+                    coverDragX = 0
                 }
             }
     }
@@ -525,55 +541,58 @@ public struct NowPlayingSheetView: View {
     }
 
     private var scrubberSection: some View {
-        let total = max(player.duration, 1)
-        let fraction = min(max(displayedTime / total, 0), 1)
-        return VStack(spacing: 8) {
-            GeometryReader { geo in
-                let barHeight: CGFloat = isScrubbing ? 10 : 5.5
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.24))
-                        .frame(height: barHeight)
-                    Capsule()
-                        .fill(Color.white.opacity(isScrubbing ? 1.0 : 0.88))
-                        .frame(width: max(barHeight, geo.size.width * CGFloat(fraction)), height: barHeight)
-                        .shadow(color: .white.opacity(isScrubbing ? 0.35 : 0), radius: 6)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || isScrubbing)) { _ in
+            let total = max(player.duration, 1)
+            let liveTime = isScrubbing ? scrubPosition : player.livePositionSeconds()
+            let fraction = min(max(liveTime / total, 0), 1)
+            VStack(spacing: 8) {
+                GeometryReader { geo in
+                    let barHeight: CGFloat = isScrubbing ? 10 : 5.5
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.24))
+                            .frame(height: barHeight)
+                        Capsule()
+                            .fill(Color.white.opacity(isScrubbing ? 1.0 : 0.88))
+                            .frame(width: max(barHeight, geo.size.width * CGFloat(fraction)), height: barHeight)
+                            .shadow(color: .white.opacity(isScrubbing ? 0.35 : 0), radius: 6)
+                    }
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if !isScrubbing { AudenHaptics.selection() }
+                                isScrubbing = true
+                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                scrubPosition = Double(pct) * total
+                            }
+                            .onEnded { value in
+                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                let target = Double(pct) * total
+                                isScrubbing = false
+                                player.seek(to: target)
+                            }
+                    )
+                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
                 }
                 .frame(height: 22)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            if !isScrubbing { AudenHaptics.selection() }
-                            isScrubbing = true
-                            let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
-                            scrubPosition = Double(pct) * total
-                        }
-                        .onEnded { value in
-                            let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
-                            let target = Double(pct) * total
-                            isScrubbing = false
-                            player.seek(to: target)
-                        }
-                )
-                .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
-            }
-            .frame(height: 22)
 
-            HStack {
-                Text(formatTime(displayedTime))
-                    .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
-                Spacer()
-                if let info = player.activeStreamInfo, player.playbackState != .idle {
-                    Text(info)
-                        .lineLimit(1)
-                        .foregroundStyle(.white.opacity(0.45))
+                HStack {
+                    Text(formatTime(liveTime))
+                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
                     Spacer()
+                    if let info = player.activeStreamInfo, player.playbackState != .idle {
+                        Text(info)
+                            .lineLimit(1)
+                            .foregroundStyle(.white.opacity(0.45))
+                        Spacer()
+                    }
+                    Text("-" + formatTime(max(0, player.duration - liveTime)))
+                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
                 }
-                Text("-" + formatTime(max(0, player.duration - displayedTime)))
-                    .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
             }
-            .font(.system(size: 11, weight: .semibold).monospacedDigit())
         }
     }
 

@@ -215,6 +215,8 @@ private struct MiniPlayerContent: View {
                                 .lineLimit(1)
                         }
                     }
+                    .id(song?.videoId ?? router.activeCoverPreset.rawValue)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -230,6 +232,11 @@ private struct MiniPlayerContent: View {
                     Group {
                         if player.playbackState == .loading {
                             ProgressView().controlSize(.small)
+                        } else if #available(iOS 17, *) {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(colors.onBackground)
+                                .contentTransition(.symbolEffect(.replace))
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 20, weight: .semibold))
@@ -258,6 +265,23 @@ private struct MiniPlayerContent: View {
                 }
             }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: song?.videoId)
+        .gesture(
+            DragGesture(minimumDistance: 18)
+                .onEnded { value in
+                    if value.translation.height < -24 && abs(value.translation.height) > abs(value.translation.width) {
+                        AudenHaptics.light()
+                        open()
+                    } else if abs(value.translation.width) > 42 && abs(value.translation.width) > abs(value.translation.height) * 1.3 {
+                        AudenHaptics.light()
+                        if value.translation.width < 0 {
+                            player.nextTrack()
+                        } else {
+                            player.previousTrack()
+                        }
+                    }
+                }
+        )
     }
 
     @ViewBuilder
