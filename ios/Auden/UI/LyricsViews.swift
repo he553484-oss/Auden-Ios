@@ -189,18 +189,21 @@ public struct SyncedLyricsPanelView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasSyncedTiming {
-            TimelineView(.animation(minimumInterval: 1.0 / 45.0, paused: !player.isPlaying)) { _ in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !player.isPlaying)) { _ in
                 let positionMs = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
-                let activeIndex = activeLineIndex(at: positionMs)
+                let activeRows = activeLyricRows(at: positionMs)
+                let focusIndex = activeRows.first
+                let scrollLeadRows = activeLyricRows(at: positionMs + 350)
+                let scrollTarget = scrollLeadRows.first ?? focusIndex
 
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 20) {
-                            Color.clear.frame(height: 28)
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            Color.clear.frame(height: 20)
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { idx, line in
-                                let isActive = idx == activeIndex
-                                let isPast = activeIndex.map { idx < $0 } ?? false
-                                let distance = activeIndex.map { abs(idx - $0) } ?? 0
+                                let isActive = activeRows.contains(idx)
+                                let isPast = focusIndex.map { idx < $0 } ?? false
+                                let distance = focusIndex.map { abs(idx - $0) } ?? 0
 
                                 syncedLineRow(
                                     line: line,
@@ -212,14 +215,15 @@ public struct SyncedLyricsPanelView: View {
                                 .id(idx)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
+                                    AudenHaptics.light()
                                     userPausedAutoScroll = false
                                     let targetMs = max(Int64(0), line.timeMs - Int64(lyrics.effectiveOffsetMs))
                                     player.seek(to: Double(targetMs) / 1000.0)
                                 }
                             }
-                            Color.clear.frame(height: 110)
+                            Color.clear.frame(height: 140)
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 2)
                     }
                     .simultaneousGesture(
                         DragGesture().onChanged { _ in
@@ -228,16 +232,16 @@ public struct SyncedLyricsPanelView: View {
                             }
                         }
                     )
-                    .onChange(of: activeIndex) { target in
+                    .onChange(of: scrollTarget) { target in
                         guard let target, !userPausedAutoScroll, lastScrolledLineId != target else { return }
                         lastScrolledLineId = target
-                        withAnimation(reduceMotion ? nil : .audenLyric) {
-                            proxy.scrollTo(target, anchor: .center)
+                        withAnimation(reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.42)) {
+                            proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: 0.30))
                         }
                     }
                     .onAppear {
-                        if let activeIndex {
-                            proxy.scrollTo(activeIndex, anchor: .center)
+                        if let scrollTarget {
+                            proxy.scrollTo(scrollTarget, anchor: UnitPoint(x: 0.5, y: 0.30))
                         }
                     }
                 }
@@ -268,6 +272,9 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
+    private static let falloffAlphaPhone: [Double] = [1.0, 0.74, 0.60, 0.48, 0.40, 0.34]
+    private static let falloffBlur: [CGFloat] = [0.0, 3.0, 4.8, 7.0, 9.5]
+
     @ViewBuilder
     private func syncedLineRow(
         line: LyricLine,
@@ -279,6 +286,7 @@ public struct SyncedLyricsPanelView: View {
         let isRight = line.alignment == .end
         let hAlign: HorizontalAlignment = isRight ? .trailing : .leading
         let frameAlign: Alignment = isRight ? .trailing : .leading
+        let lyricAnim: Animation? = reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.40)
 
         if line.isGap {
             if isActive {
@@ -287,81 +295,87 @@ public struct SyncedLyricsPanelView: View {
                 let progress = Float(max(0, positionMs - line.timeMs)) / Float(max(1, endMs - line.timeMs))
                 InstrumentalDotsView(progress: progress, color: palette.onBackground)
                     .frame(maxWidth: .infinity, alignment: frameAlign)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 8)
             } else {
                 Color.clear.frame(height: 6)
             }
-        } else if isActive && line.isWordSynced {
+        } else {
+            let rowAlpha: Double = userPausedAutoScroll
+                ? (isActive ? 1.0 : 0.80)
+                : Self.falloffAlphaPhone[min(distance, Self.falloffAlphaPhone.count - 1)]
+            let rowBlur: CGFloat = (reduceMotion || userPausedAutoScroll || isActive)
+                ? 0
+                : Self.falloffBlur[min(distance, Self.falloffBlur.count - 1)]
+            let rowScale: CGFloat = isActive ? 1.0 : 0.98
+
             VStack(alignment: hAlign, spacing: 6) {
-                WordSyncedLineView(
-                    line: line,
-                    positionMs: positionMs,
-                    textColor: palette.onBackground,
-                    accentGlow: palette.accent,
-                    alignment: hAlign,
-                    fontSize: 34,
-                    reduceMotion: reduceMotion
-                )
+                if line.isWordSynced {
+                    WordSyncedLineView(
+                        line: line,
+                        positionMs: positionMs,
+                        textColor: palette.onBackground,
+                        accentGlow: palette.accent,
+                        alignment: hAlign,
+                        fontSize: 33,
+                        isActive: isActive,
+                        isPast: isPast,
+                        reduceMotion: reduceMotion
+                    )
+                } else {
+                    let litAlpha: Double = (isActive || isPast) ? 1.0 : 0.45
+                    Text(line.text)
+                        .font(.system(size: 33, weight: .bold))
+                        .lineSpacing(4)
+                        .foregroundStyle(palette.onBackground.opacity(litAlpha))
+                        .multilineTextAlignment(isRight ? .trailing : .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                }
 
                 if let bg = line.background {
                     if bg.isWordSynced {
                         WordSyncedLineView(
                             line: bg,
                             positionMs: positionMs,
-                            textColor: palette.onBackground.opacity(0.84),
+                            textColor: palette.onBackground.opacity(0.76),
                             accentGlow: palette.accent,
                             alignment: hAlign,
-                            fontSize: 23,
+                            fontSize: 22,
+                            isActive: isActive,
+                            isPast: isPast,
                             reduceMotion: reduceMotion
                         )
                     } else {
                         Text(bg.text)
-                            .font(.system(size: 23, weight: .medium))
-                            .foregroundStyle(palette.onBackground.opacity(0.76))
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(palette.onBackground.opacity((isActive || isPast) ? 0.72 : 0.42))
                             .multilineTextAlignment(isRight ? .trailing : .leading)
+                            .padding(.horizontal, 8)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: frameAlign)
-            .padding(.vertical, 2)
-        } else {
-            let blurRadius: CGFloat = reduceMotion ? 0 : (isActive ? 0 : min(2.4, CGFloat(max(0, distance - 1)) * 0.6))
-            let opacity: Double = isActive ? 1.0 : 0.45
-            let scale: CGFloat = isActive ? 1.0 : 0.98
-
-            VStack(alignment: hAlign, spacing: 4) {
-                Text(line.text)
-                    .font(.system(size: 34, weight: .bold))
-                    .lineSpacing(3)
-                    .foregroundStyle(palette.onBackground.opacity(opacity))
-                    .multilineTextAlignment(isRight ? .trailing : .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let bg = line.background {
-                    Text(bg.text)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(palette.onBackground.opacity(opacity * 0.85))
-                        .multilineTextAlignment(isRight ? .trailing : .leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: frameAlign)
-            .scaleEffect(scale, anchor: isRight ? .trailing : .leading)
-            .blur(radius: blurRadius)
-            .animation(reduceMotion ? nil : .audenLyric, value: isActive)
+            .opacity(rowAlpha)
+            .scaleEffect(rowScale, anchor: isRight ? .trailing : .leading)
+            .blur(radius: rowBlur)
+            .animation(lyricAnim, value: isActive)
+            .animation(lyricAnim, value: distance)
         }
     }
 
-    private func activeLineIndex(at positionMs: Int64) -> Int? {
-        let leadPos = positionMs + 160
-        var active: Int?
-        for (idx, line) in lyrics.lines.enumerated() {
-            if line.timeMs <= leadPos {
-                active = idx
-            } else {
-                break
-            }
+    /// Ported from `LyricFocus.kt`: keeps every unfinished vocal visible, including overlaps.
+    private func activeLyricRows(at positionMs: Int64) -> [Int] {
+        guard let latest = lyrics.lines.lastIndex(where: { $0.timeMs <= positionMs }) else {
+            return []
         }
-        return active
+        return (0...latest).filter { idx in
+            let line = lyrics.lines[idx]
+            return idx == latest || (!line.isGap &&
+                (line.hasKnownEnd || line.background?.hasKnownEnd == true) &&
+                line.timeMs <= positionMs && positionMs < line.endMs)
+        }
     }
 
     private var controlsBar: some View {
@@ -436,7 +450,7 @@ public struct SyncedLyricsPanelView: View {
     }
 }
 
-// MARK: - Word-by-word Animated Line
+// MARK: - Word-by-word Animated Line (Feathered Sweep + Glow Room)
 
 private struct WordSyncedLineView: View {
     let line: LyricLine
@@ -445,19 +459,32 @@ private struct WordSyncedLineView: View {
     let accentGlow: Color
     let alignment: HorizontalAlignment
     let fontSize: CGFloat
+    let isActive: Bool
+    let isPast: Bool
     let reduceMotion: Bool
 
     var body: some View {
-        FlowLyricLayout(horizontalAlignment: alignment, horizontalSpacing: 6, verticalSpacing: 4) {
+        FlowLyricLayout(
+            horizontalAlignment: alignment,
+            horizontalSpacing: (fontSize * 0.25).rounded(),
+            verticalSpacing: (fontSize * 0.14).rounded()
+        ) {
             ForEach(Array(line.words.enumerated()), id: \.offset) { idx, word in
-                let progress = CGFloat(line.wordProgress(index: idx, positionMs: positionMs))
-                let lift = CGFloat(line.wordLift(index: idx, positionMs: positionMs))
-                let isActiveWord = progress > 0 && progress < 1
+                let progress: CGFloat = isPast && !isActive
+                    ? 1.0
+                    : CGFloat(line.wordProgress(index: idx, positionMs: positionMs))
+                let lift: CGFloat = (!isActive || reduceMotion)
+                    ? 0
+                    : CGFloat(line.wordLift(index: idx, positionMs: positionMs))
+                let isActiveWord = isActive && progress > 0 && progress < 1
                 let isHeld = isActiveWord && (word.endMs - word.startMs) >= 950
 
                 wordView(word: word, progress: progress, lift: lift, isHeld: isHeld)
             }
         }
+        // GLOW_ROOM + lift headroom so shadows and lifted glyphs never clip at row edges
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
@@ -467,22 +494,37 @@ private struct WordSyncedLineView: View {
 
         baseText
             .foregroundStyle(textColor.opacity(0.45))
-            .overlay(alignment: .leading) {
-                baseText
-                    .foregroundStyle(textColor)
-                    .shadow(
-                        color: isHeld ? accentGlow.opacity(0.62) : .white.opacity(lift > 0.15 ? 0.35 : 0),
-                        radius: isHeld ? 6 : 3
-                    )
-                    .mask(alignment: .leading) {
-                        GeometryReader { geo in
-                            Rectangle()
-                                .frame(width: geo.size.width * min(1, max(0, progress)))
-                        }
-                    }
+            .overlay {
+                if progress >= 0.999 {
+                    baseText
+                        .foregroundStyle(textColor)
+                        .shadow(
+                            color: isHeld ? accentGlow.opacity(0.62) : .clear,
+                            radius: isHeld ? 6 : 0
+                        )
+                } else if progress > 0.001 {
+                    let featherRatio: CGFloat = isActive ? 0.28 : 0.0
+                    let head = progress * (1.0 + featherRatio)
+                    baseText
+                        .foregroundStyle(textColor)
+                        .shadow(
+                            color: isHeld ? accentGlow.opacity(0.62) : .white.opacity(lift > 0.15 ? 0.28 : 0),
+                            radius: isHeld ? 6 : 2.5
+                        )
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: max(0, head - featherRatio)),
+                                    .init(color: .clear, location: min(1, head))
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                }
             }
-            .offset(y: reduceMotion ? 0 : -lift * 2.0)
-            .scaleEffect(reduceMotion ? 1.0 : (1.0 + lift * (isHeld ? 0.065 : 0.032)))
+            .offset(y: reduceMotion ? 0 : -lift * 2.2)
+            .scaleEffect(reduceMotion ? 1.0 : (1.0 + lift * (isHeld ? 0.05 : 0.025)))
     }
 }
 

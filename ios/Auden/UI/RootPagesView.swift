@@ -889,6 +889,7 @@ public struct SettingsSectionView: View {
                     }
 
                     Toggle("Color dinámico por portada", isOn: $theme.dynamicArtworkTheme)
+                    Toggle("Portada a pantalla completa", isOn: $theme.fullBleedArtwork)
                     Toggle("Reducir animaciones", isOn: $theme.reduceAnimation)
                 }
                 .listRowBackground(colors.surface)
