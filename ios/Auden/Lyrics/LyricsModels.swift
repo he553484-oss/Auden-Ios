@@ -512,7 +512,7 @@ public extension Array where Element == LyricLine {
 
             var updatedBg = line.background
             if let bg = line.background, bg.words.isEmpty, !bg.text.isEmpty {
-                let bgStart = max(line.timeMs, (words.last?.startMs ?? line.timeMs))
+                let bgStart = Swift.max(line.timeMs, (words.last?.startMs ?? line.timeMs))
                 let bgWords = Self.synthesizeWords(
                     text: bg.text,
                     startMs: bgStart,
@@ -556,16 +556,16 @@ public extension Array where Element == LyricLine {
         let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return [] }
 
-        let naturalMax = Int64(min(8_500, max(1_150, tokens.count * 460)))
+        let naturalMax = Int64(Swift.min(8_500, Swift.max(1_150, tokens.count * 460)))
         let rawEnd: Int64
         if let explicitEnd = sungUntilMs, explicitEnd > startMs + 220 {
             rawEnd = explicitEnd
         } else if let nextMs = nextLineTimeMs, nextMs > startMs + 220 {
-            rawEnd = min(nextMs - 120, startMs + naturalMax)
+            rawEnd = Swift.min(nextMs - 120, startMs + naturalMax)
         } else {
             rawEnd = startMs + naturalMax
         }
-        let totalSpan = max(Int64(tokens.count * 120), rawEnd - startMs)
+        let totalSpan = Swift.max(Int64(tokens.count * 120), rawEnd - startMs)
 
         let weights: [Double] = tokens.map { token in
             let vowels = token.unicodeScalars.filter {
@@ -577,9 +577,9 @@ public extension Array where Element == LyricLine {
             } else {
                 punctBonus = 0
             }
-            return Double(max(2, token.count + vowels / 2 + punctBonus))
+            return Double(Swift.max(2, token.count + vowels / 2 + punctBonus))
         }
-        let totalWeight = max(1.0, weights.reduce(0, +))
+        let totalWeight = Swift.max(1.0, weights.reduce(0, +))
 
         var cursor = Double(startMs)
         var result: [LyricWord] = []
@@ -590,7 +590,7 @@ public extension Array where Element == LyricLine {
             let wStart = Int64(cursor.rounded())
             let wEnd = (i == tokens.count - 1)
                 ? startMs + totalSpan
-                : max(wStart + 80, Int64((cursor + share).rounded()))
+                : Swift.max(wStart + 80, Int64((cursor + share).rounded()))
             result.append(LyricWord(startMs: wStart, endMs: wEnd, text: token))
             cursor += share
         }
