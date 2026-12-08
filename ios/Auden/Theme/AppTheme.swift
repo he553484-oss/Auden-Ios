@@ -243,6 +243,9 @@ public final class ThemeSettings: ObservableObject {
     @Published public var fullBleedArtwork: Bool {
         didSet { defaults.set(fullBleedArtwork, forKey: Keys.fullBleedArtwork) }
     }
+    @Published public var animatedCoverArt: Bool {
+        didSet { defaults.set(animatedCoverArt, forKey: Keys.animatedCoverArt) }
+    }
 
     private let defaults: UserDefaults
 
@@ -258,6 +261,11 @@ public final class ThemeSettings: ObservableObject {
         }
         self.reduceAnimation = defaults.bool(forKey: Keys.reduceAnimation)
         self.fullBleedArtwork = defaults.bool(forKey: Keys.fullBleedArtwork)
+        if defaults.object(forKey: Keys.animatedCoverArt) == nil {
+            self.animatedCoverArt = true
+        } else {
+            self.animatedCoverArt = defaults.bool(forKey: Keys.animatedCoverArt)
+        }
     }
 
     public func isDark(systemScheme: ColorScheme) -> Bool {
@@ -275,5 +283,6 @@ public final class ThemeSettings: ObservableObject {
         static let dynamicArtworkTheme = "auden.theme.dynamicArtwork"
         static let reduceAnimation = "auden.theme.reduceAnimation"
         static let fullBleedArtwork = "auden.theme.fullBleedArtwork"
+        static let animatedCoverArt = "auden.theme.animatedCoverArt"
     }
 }

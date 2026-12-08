@@ -890,6 +890,7 @@ public struct SettingsSectionView: View {
 
                     Toggle("Color dinámico por portada", isOn: $theme.dynamicArtworkTheme)
                     Toggle("Portada a pantalla completa", isOn: $theme.fullBleedArtwork)
+                    Toggle("Portadas animadas (Apple Music)", isOn: $theme.animatedCoverArt)
                     Toggle("Reducir animaciones", isOn: $theme.reduceAnimation)
                 }
                 .listRowBackground(colors.surface)

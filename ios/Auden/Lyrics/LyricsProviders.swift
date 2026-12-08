@@ -1135,7 +1135,10 @@ public enum YouTubeLyricsProvider {
 
         let tabs = objectsNamed("tabRenderer", in: next)
         let lyricsTab = tabs.first { tab in
-            youtubeStrings(in: tab).contains { $0.caseInsensitiveCompare("Lyrics") == .orderedSame }
+            youtubeStrings(in: tab).contains { str in
+                let lower = str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return lower == "lyrics" || lower == "letras" || lower == "letra" || lower == "paroles"
+            }
         } ?? (tabs.count > 1 ? tabs[1] : nil)
 
         guard let tab = lyricsTab,
@@ -1238,14 +1241,17 @@ public enum YouTubeLyricsProvider {
     private static func youtubeStrings(in element: Any) -> [String] {
         var out: [String] = []
         if let dict = element as? [String: Any] {
+            if let direct = dict["text"] as? String {
+                return [direct]
+            }
+            if let simple = dict["simpleText"] as? String {
+                return [simple]
+            }
             if let runs = dict["runs"] as? [[String: Any]] {
                 for r in runs {
                     if let t = r["text"] as? String { out.append(t) }
                 }
                 return out
-            }
-            if let simple = dict["simpleText"] as? String {
-                return [simple]
             }
             for v in dict.values {
                 out.append(contentsOf: youtubeStrings(in: v))

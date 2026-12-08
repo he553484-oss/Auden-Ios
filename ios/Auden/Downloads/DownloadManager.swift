@@ -1,6 +1,7 @@
 // Auden — iOS port of Yahel0506/Auden (fork of BitChord)
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
+import AVFoundation
 import Foundation
 import GRDB
 import Network
@@ -480,20 +481,29 @@ public final class DownloadManager: ObservableObject {
                 prioritizeSyllableSync: prioritizeWord
             )
 
-            // Resolve & download audio in chunks
-            var resolved = try await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: true)
+            // Resolve & download audio (YouTube M4A -> fallback formats -> MultiSource -> HLS export)
+            var resolved = try await resolveDownloadStream(for: song, maxKbps: maxKbps)
             let tempFile = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString).part")
             defer { try? fileManager.removeItem(at: tempFile) }
 
-            let sourceExt = Self.extensionFromMime(resolved.mimeType)
-            try await downloadChunkedStream(
-                videoId: song.videoId,
-                initialStream: &resolved,
-                maxKbps: maxKbps,
-                to: tempFile
-            ) { [weak self] fraction in
-                Task { @MainActor [weak self] in
-                    self?.updateState(videoId: song.videoId, state: .running(fraction: fraction))
+            var sourceExt = Self.extensionFromMime(resolved.mimeType)
+            if resolved.isHls {
+                let hlsM4a = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString)-hls.m4a")
+                try await exportHlsToM4a(url: resolved.url, headers: resolved.headers, to: hlsM4a)
+                try? fileManager.removeItem(at: tempFile)
+                try fileManager.moveItem(at: hlsM4a, to: tempFile)
+                sourceExt = "m4a"
+                updateState(videoId: song.videoId, state: .running(fraction: 0.9))
+            } else {
+                try await downloadChunkedStream(
+                    videoId: song.videoId,
+                    initialStream: &resolved,
+                    maxKbps: maxKbps,
+                    to: tempFile
+                ) { [weak self] fraction in
+                    Task { @MainActor [weak self] in
+                        self?.updateState(videoId: song.videoId, state: .running(fraction: fraction))
+                    }
                 }
             }
 
@@ -659,6 +669,32 @@ public final class DownloadManager: ObservableObject {
         }
     }
 
+    private func resolveDownloadStream(for song: Song, maxKbps: Int) async throws -> ResolvedStream {
+        if let m4a = try? await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: true) {
+            return m4a
+        }
+        if let anyYt = try? await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: false) {
+            return anyYt
+        }
+        let multi = try await MultiSourceStreamResolver.shared.resolve(for: song)
+        return multi.stream
+    }
+
+    private func exportHlsToM4a(url: URL, headers: [String: String], to outputURL: URL) async throws {
+        try? fileManager.removeItem(at: outputURL)
+        let options: [String: Any] = headers.isEmpty ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": headers]
+        let asset = AVURLAsset(url: url, options: options)
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw NSError(domain: "AudenDownload", code: -10, userInfo: [NSLocalizedDescriptionKey: "No se pudo iniciar exportador HLS"])
+        }
+        exporter.outputURL = outputURL
+        exporter.outputFileType = .m4a
+        await exporter.export()
+        if exporter.status != .completed {
+            throw exporter.error ?? NSError(domain: "AudenDownload", code: -11, userInfo: [NSLocalizedDescriptionKey: "Error al exportar audio HLS"])
+        }
+    }
+
     private func downloadChunkedStream(
         videoId: String,
         initialStream stream: inout ResolvedStream,
@@ -666,7 +702,22 @@ public final class DownloadManager: ObservableObject {
         to destinationFile: URL,
         onProgress: @escaping @Sendable (Float) -> Void
     ) async throws {
-        let total = try await fetchContentLength(stream: stream)
+        guard let total = try? await fetchContentLength(stream: stream), total > 0 else {
+            // Direct single-shot download fallback when server doesn't expose Content-Length / Range
+            var req = URLRequest(url: stream.url)
+            for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
+            let (tmpURL, resp) = try await URLSession.shared.download(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            guard (200...299).contains(code) else {
+                try? fileManager.removeItem(at: tmpURL)
+                throw NSError(domain: "AudenDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Error HTTP \(code) al descargar"])
+            }
+            try? fileManager.removeItem(at: destinationFile)
+            try fileManager.moveItem(at: tmpURL, to: destinationFile)
+            onProgress(1.0)
+            return
+        }
+
         fileManager.createFile(atPath: destinationFile.path, contents: nil)
         let handle = try FileHandle(forWritingTo: destinationFile)
         defer { try? handle.close() }
@@ -687,7 +738,7 @@ public final class DownloadManager: ObservableObject {
             if (code == 403 || code == 410), !reresolved {
                 reresolved = true
                 await StreamResolver.shared.forgetResolved()
-                stream = try await StreamResolver.shared.resolve(videoId: videoId, maxKbps: maxKbps, requireM4a: true)
+                stream = try await StreamResolver.shared.resolve(videoId: videoId, maxKbps: maxKbps, requireM4a: false)
                 continue
             }
 
