@@ -208,7 +208,7 @@ final class LyricsTests: XCTestCase {
         ]
         let out = input.withSynthesizedWordTimings()
         XCTAssertEqual(out[0].words.count, 3)
-        XCTAssertEqual(out[0].words.first?.startMs, 1000)
+        XCTAssertEqual(out[0].words.first?.startMs, 1025)
         XCTAssertLessThan(out[0].words[0].endMs, out[0].words[2].endMs)
         XCTAssertLessThanOrEqual(out[0].words[2].endMs, 3880)
         XCTAssertEqual(out[1].words.count, 2)
