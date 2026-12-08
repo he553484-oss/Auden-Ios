@@ -379,53 +379,54 @@ public struct NowPlayingSheetView: View {
     }
 
     private var transportControls: some View {
-        HStack(spacing: 46) {
-            Button {
-                AudenHaptics.light()
-                player.previousTrack()
-            } label: {
-                Image(systemName: "backward.fill")
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .accessibilityLabel("Anterior")
-
-            Button {
-                AudenHaptics.medium()
-                player.togglePlayPause()
-            } label: {
-                Group {
-                    if player.playbackState == .loading {
-                        ProgressView().tint(.white).scaleEffect(1.2)
-                    } else if #available(iOS 17, *) {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 46, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .contentTransition(.symbolEffect(.replace))
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 46, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
+        VStack(spacing: 12) {
+            HStack(spacing: 46) {
+                Button {
+                    AudenHaptics.light()
+                    player.previousTrack()
+                } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
-                .frame(width: 64, height: 64)
-            }
-            .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
+                .accessibilityLabel("Anterior")
 
-            Button {
-                AudenHaptics.light()
-                player.nextTrack()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(.white)
+                Button {
+                    AudenHaptics.medium()
+                    player.togglePlayPause()
+                } label: {
+                    Group {
+                        if player.playbackState == .loading {
+                            ProgressView().tint(.white).scaleEffect(1.2)
+                        } else if #available(iOS 17, *) {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 46, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .contentTransition(.symbolEffect(.replace))
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 46, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                }
+                .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
+
+                Button {
+                    AudenHaptics.light()
+                    player.nextTrack()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("Siguiente")
             }
-            .accessibilityLabel("Siguiente")
+            .padding(.vertical, 4)
+
+            AppleMusicVolumeRow()
         }
-        .padding(.vertical, 4)
-
-        AppleMusicVolumeRow()
-            .padding(.top, 2)
     }
 
     private var secondaryActionBar: some View {
@@ -471,7 +472,7 @@ public struct NowPlayingSheetView: View {
             VStack(spacing: 2) {
                 AirPlayRoutePickerView(tintColor: UIColor.white.withAlphaComponent(0.78))
                     .frame(width: 38, height: 32)
-                if player.outputMonitor.currentRoute.kind != .speaker {
+                if player.outputMonitor.currentRoute.isExternal {
                     Text(player.outputMonitor.currentRoute.name)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.white.opacity(0.62))

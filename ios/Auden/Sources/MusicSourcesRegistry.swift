@@ -165,14 +165,9 @@ public enum MultiSourceStreamResolver {
 
     private static func pickBestSaavnMatch(_ candidates: [SaavnTrack], target: Song) -> SaavnTrack? {
         let targetSongs = candidates.map { $0.toSong(sourceId: "jiosaavn") }
-        let mTarget = TrackMatcher.Target(
-            title: target.title,
-            artist: target.artist,
-            album: target.albumName,
-            durationSeconds: Int(target.durationMillis / 1000)
-        )
-        guard let matched = TrackMatcher.pickBest(target: mTarget, candidates: targetSongs),
-              let idx = targetSongs.firstIndex(where: { $0.videoId == matched.song.videoId }) else {
+        let mTarget = TrackMatcher.target(of: target)
+        guard let matched = TrackMatcher.best(candidates: targetSongs, target: mTarget),
+              let idx = targetSongs.firstIndex(where: { $0.videoId == matched.videoId }) else {
             return nil
         }
         return candidates[idx]
@@ -189,14 +184,9 @@ public enum MultiSourceStreamResolver {
                 albumName: item.album
             )
         }
-        let mTarget = TrackMatcher.Target(
-            title: target.title,
-            artist: target.artist,
-            album: target.albumName,
-            durationSeconds: Int(target.durationMillis / 1000)
-        )
-        guard let matched = TrackMatcher.pickBest(target: mTarget, candidates: songs),
-              let idx = songs.firstIndex(where: { $0.videoId == matched.song.videoId }) else {
+        let mTarget = TrackMatcher.target(of: target)
+        guard let matched = TrackMatcher.best(candidates: songs, target: mTarget),
+              let idx = songs.firstIndex(where: { $0.videoId == matched.videoId }) else {
             return nil
         }
         return candidates[idx]

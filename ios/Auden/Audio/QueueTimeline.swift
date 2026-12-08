@@ -59,6 +59,14 @@ public enum RepeatMode: String, CaseIterable, Codable, Sendable {
         case .one: return "repeat.1"
         }
     }
+
+    public var label: String {
+        switch self {
+        case .off: return "Desactivado"
+        case .all: return "Repetir todo"
+        case .one: return "Repetir una"
+        }
+    }
 }
 
 /// Three-tier Spotify/Apple-style queue timeline rules ported from `QueueTimeline.kt`.

@@ -51,7 +51,7 @@ public enum DeezerImporter {
                         title: title,
                         artist: artist,
                         album: album,
-                        durationMs: durSec.map { $0 * 1000 }
+                        durationMs: durSec.map { $0 * 1000 } ?? 0
                     ))
                 }
             }

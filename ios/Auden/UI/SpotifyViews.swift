@@ -331,9 +331,8 @@ public struct SpotifyTransferView: View {
                 let pl = SpotifyPlaylistItem(
                     id: "deezer:\(deezer.type):\(deezer.id)",
                     name: collection.title,
-                    ownerName: "Deezer",
-                    imageUrl: nil,
-                    trackCount: collection.tracks.count
+                    owner: "Deezer",
+                    imageUrl: nil
                 )
                 let created = try await store.importPlaylist(pl, tracks: collection.tracks)
                 activeTargetPlaylistId = created.id
