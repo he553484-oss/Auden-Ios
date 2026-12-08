@@ -487,7 +487,10 @@ public final class DownloadManager: ObservableObject {
             defer { try? fileManager.removeItem(at: tempFile) }
 
             var sourceExt = Self.extensionFromMime(resolved.mimeType)
-            if resolved.isHls {
+            let isHls = resolved.mimeType.localizedCaseInsensitiveContains("mpegurl")
+                || resolved.url.pathExtension.lowercased() == "m3u8"
+                || resolved.url.absoluteString.localizedCaseInsensitiveContains(".m3u8")
+            if isHls {
                 let hlsM4a = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString)-hls.m4a")
                 try await exportHlsToM4a(url: resolved.url, headers: resolved.headers, to: hlsM4a)
                 try? fileManager.removeItem(at: tempFile)
@@ -676,8 +679,7 @@ public final class DownloadManager: ObservableObject {
         if let anyYt = try? await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: false) {
             return anyYt
         }
-        let multi = try await MultiSourceStreamResolver.shared.resolve(for: song)
-        return multi.stream
+        return try await MultiSourceStreamResolver.resolve(for: song)
     }
 
     private func exportHlsToM4a(url: URL, headers: [String: String], to outputURL: URL) async throws {
