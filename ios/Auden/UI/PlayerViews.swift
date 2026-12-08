@@ -414,7 +414,7 @@ public struct NowPlayingSheetView: View {
 
     @ViewBuilder
     private func fullBleedArtworkLayer(width: CGFloat, totalHeight: CGFloat) -> some View {
-        let heroHeight = min(totalHeight * 0.60, width * 1.25)
+        let heroHeight = min(totalHeight * 0.60, width * 1.28)
         ZStack {
             if let song = activeSong {
                 RemoteArtworkView(
@@ -422,12 +422,15 @@ public struct NowPlayingSheetView: View {
                     px: Song.playerArtPx,
                     cornerRadius: 0
                 )
+                .frame(width: width, height: heroHeight)
+                .clipped()
             } else {
                 LinearGradient(
                     colors: router.activeCoverPreset.gradientColors,
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+                .frame(width: width, height: heroHeight)
                 .overlay(
                     Image(systemName: "music.note")
                         .font(.system(size: 86, weight: .semibold))
@@ -443,19 +446,23 @@ public struct NowPlayingSheetView: View {
                     fallbackURL: (canvas.fallbackUrl ?? canvas.url).flatMap(URL.init(string:)),
                     isPlaying: player.isPlaying && !showLyrics
                 )
+                .frame(width: width, height: heroHeight)
+                .clipped()
+                .transition(.opacity)
                 .allowsHitTesting(false)
             }
         }
-        .frame(width: width, height: heroHeight)
+        .frame(width: width, height: heroHeight, alignment: .top)
         .clipped()
         .scaleEffect(player.isPlaying ? 1.0 : 0.97, anchor: .center)
         .animation(effectiveReduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.78), value: player.isPlaying)
+        .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeCanvas?.url)
         .mask(
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.62),
-                    .init(color: .white.opacity(0.45), location: 0.83),
+                    .init(color: .white, location: 0.60),
+                    .init(color: .white.opacity(0.45), location: 0.82),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,

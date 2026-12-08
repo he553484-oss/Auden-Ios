@@ -481,6 +481,122 @@ public extension Array where Element == LyricLine {
         map { $0.splitTrailingBracket() }
     }
 
+    /// Synthesizes phonetic word-by-word timings for line-synced lyrics (LRCLIB, KuGou, YouTube Music, etc.)
+    /// when no native word timestamps exist, so every synced track animates word-by-word smoothly.
+    func withSynthesizedWordTimings() -> [LyricLine] {
+        guard contains(where: { $0.timeMs > 0 }) else { return self }
+        var out: [LyricLine] = []
+        out.reserveCapacity(count)
+
+        for idx in indices {
+            let line = self[idx]
+            guard line.timeMs > 0,
+                  !line.isGap,
+                  line.words.isEmpty,
+                  !isGeniusSectionHeader(line.text) else {
+                out.append(line)
+                continue
+            }
+
+            let nextTimeMs = ((idx + 1)..<count)
+                .map { self[$0] }
+                .first { $0.timeMs > line.timeMs }?
+                .timeMs
+
+            let words = Self.synthesizeWords(
+                text: line.text,
+                startMs: line.timeMs,
+                sungUntilMs: line.sungUntilMs,
+                nextLineTimeMs: nextTimeMs
+            )
+
+            var updatedBg = line.background
+            if let bg = line.background, bg.words.isEmpty, !bg.text.isEmpty {
+                let bgStart = max(line.timeMs, (words.last?.startMs ?? line.timeMs))
+                let bgWords = Self.synthesizeWords(
+                    text: bg.text,
+                    startMs: bgStart,
+                    sungUntilMs: bg.sungUntilMs,
+                    nextLineTimeMs: nextTimeMs
+                )
+                if !bgWords.isEmpty {
+                    updatedBg = LyricLine(
+                        id: bg.id,
+                        timeMs: bg.timeMs,
+                        text: bg.text,
+                        words: bgWords,
+                        sungUntilMs: bg.sungUntilMs,
+                        background: nil,
+                        alignment: bg.alignment
+                    )
+                }
+            }
+
+            out.append(
+                LyricLine(
+                    id: line.id,
+                    timeMs: line.timeMs,
+                    text: line.text,
+                    words: words,
+                    sungUntilMs: line.sungUntilMs,
+                    background: updatedBg,
+                    alignment: line.alignment
+                )
+            )
+        }
+        return out
+    }
+
+    private static func synthesizeWords(
+        text: String,
+        startMs: Int64,
+        sungUntilMs: Int64?,
+        nextLineTimeMs: Int64?
+    ) -> [LyricWord] {
+        let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return [] }
+
+        let naturalMax = Int64(min(8_500, max(1_150, tokens.count * 460)))
+        let rawEnd: Int64
+        if let explicitEnd = sungUntilMs, explicitEnd > startMs + 220 {
+            rawEnd = explicitEnd
+        } else if let nextMs = nextLineTimeMs, nextMs > startMs + 220 {
+            rawEnd = min(nextMs - 120, startMs + naturalMax)
+        } else {
+            rawEnd = startMs + naturalMax
+        }
+        let totalSpan = max(Int64(tokens.count * 120), rawEnd - startMs)
+
+        let weights: [Double] = tokens.map { token in
+            let vowels = token.unicodeScalars.filter {
+                "aeiouáéíóúüAEIOUÁÉÍÓÚÜ".unicodeScalars.contains($0)
+            }.count
+            let punctBonus: Int
+            if let last = token.last, ",.;:!?…".contains(last) {
+                punctBonus = 2
+            } else {
+                punctBonus = 0
+            }
+            return Double(max(2, token.count + vowels / 2 + punctBonus))
+        }
+        let totalWeight = max(1.0, weights.reduce(0, +))
+
+        var cursor = Double(startMs)
+        var result: [LyricWord] = []
+        result.reserveCapacity(tokens.count)
+
+        for (i, token) in tokens.enumerated() {
+            let share = (weights[i] / totalWeight) * Double(totalSpan)
+            let wStart = Int64(cursor.rounded())
+            let wEnd = (i == tokens.count - 1)
+                ? startMs + totalSpan
+                : max(wStart + 80, Int64((cursor + share).rounded()))
+            result.append(LyricWord(startMs: wStart, endMs: wEnd, text: token))
+            cursor += share
+        }
+        return result
+    }
+
     func indexedIds() -> [LyricLine] {
         enumerated().map { idx, line in line.withId(idx) }
     }

@@ -198,4 +198,20 @@ final class LyricsTests: XCTestCase {
         XCTAssertTrue(try store.variants(songKey: "song-1").isEmpty)
         XCTAssertNil(try store.activeProvider(songKey: "song-1"))
     }
+
+    func testSynthesizeWordTimingsForLineSyncedLyrics() {
+        let nativeWord = LyricWord(startMs: 5000, endMs: 5600, text: "Native")
+        let input = [
+            LyricLine(timeMs: 1000, text: "Hola mundo maravilloso"),
+            LyricLine(timeMs: 4000, text: "Segunda línea"),
+            LyricLine(timeMs: 5000, text: "Native", words: [nativeWord])
+        ]
+        let out = input.withSynthesizedWordTimings()
+        XCTAssertEqual(out[0].words.count, 3)
+        XCTAssertEqual(out[0].words.first?.startMs, 1000)
+        XCTAssertLessThan(out[0].words[0].endMs, out[0].words[2].endMs)
+        XCTAssertLessThanOrEqual(out[0].words[2].endMs, 3880)
+        XCTAssertEqual(out[1].words.count, 2)
+        XCTAssertEqual(out[2].words, [nativeWord])
+    }
 }

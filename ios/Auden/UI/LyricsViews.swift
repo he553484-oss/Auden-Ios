@@ -92,6 +92,8 @@ public struct SyncedLyricsPanelView: View {
     @State private var showFileImporter = false
     @State private var userPausedAutoScroll = false
     @State private var lastScrolledLineId: Int?
+    @State private var activeRows: [Int] = []
+    @State private var scrollTarget: Int?
 
     @MainActor
     public init(
@@ -135,6 +137,20 @@ public struct SyncedLyricsPanelView: View {
             }
 
             controlsBar
+        }
+        .onReceive(player.$currentTime) { time in
+            guard hasSyncedTiming else { return }
+            let pos = Int64(time * 1000) + Int64(lyrics.effectiveOffsetMs)
+            let nextActive = activeLyricRows(at: pos)
+            let nextScroll = activeLyricRows(at: pos + 350).first ?? nextActive.first
+            if nextActive != activeRows { activeRows = nextActive }
+            if nextScroll != scrollTarget { scrollTarget = nextScroll }
+        }
+        .onChange(of: lyrics.lines.count) { _ in
+            let pos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
+            activeRows = activeLyricRows(at: pos)
+            scrollTarget = activeLyricRows(at: pos + 350).first ?? activeRows.first
+            lastScrolledLineId = nil
         }
         .sheet(isPresented: $showProviders) {
             LyricsProviderSheet(lyrics: lyrics, preferences: preferences)
@@ -189,11 +205,7 @@ public struct SyncedLyricsPanelView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasSyncedTiming {
-            let positionMs = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
-            let activeRows = activeLyricRows(at: positionMs)
             let focusIndex = activeRows.first
-            let scrollLeadRows = activeLyricRows(at: positionMs + 350)
-            let scrollTarget = scrollLeadRows.first ?? focusIndex
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
@@ -206,7 +218,7 @@ public struct SyncedLyricsPanelView: View {
 
                             syncedLineRow(
                                 line: line,
-                                staticPositionMs: positionMs,
+                                staticPositionMs: 0,
                                 isActive: isActive,
                                 isPast: isPast,
                                 distance: distance
@@ -239,8 +251,12 @@ public struct SyncedLyricsPanelView: View {
                     }
                 }
                 .onAppear {
-                    if let scrollTarget {
-                        proxy.scrollTo(scrollTarget, anchor: UnitPoint(x: 0.5, y: 0.30))
+                    let pos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
+                    activeRows = activeLyricRows(at: pos)
+                    let initial = activeLyricRows(at: pos + 350).first ?? activeRows.first
+                    scrollTarget = initial
+                    if let initial {
+                        proxy.scrollTo(initial, anchor: UnitPoint(x: 0.5, y: 0.30))
                     }
                 }
             }

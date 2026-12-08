@@ -259,7 +259,10 @@ public actor LyricsRepository {
               !KuGouProvider.isInstrumentalNotice(artifact.lines) else {
             return nil
         }
-        let processed = artifact.lines.withBackgroundVocals().indexedIds()
+        let processed = artifact.lines
+            .withBackgroundVocals()
+            .withSynthesizedWordTimings()
+            .indexedIds()
         let finalArtifact = LyricsArtifact(
             source: source,
             format: artifact.format,

@@ -487,14 +487,16 @@ public final class DownloadManager: ObservableObject {
             defer { try? fileManager.removeItem(at: tempFile) }
 
             var sourceExt = Self.extensionFromMime(resolved.mimeType)
+            var workingURL = tempFile
             let isHls = resolved.mimeType.localizedCaseInsensitiveContains("mpegurl")
                 || resolved.url.pathExtension.lowercased() == "m3u8"
                 || resolved.url.absoluteString.localizedCaseInsensitiveContains(".m3u8")
+            var hlsM4aURL: URL?
             if isHls {
                 let hlsM4a = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString)-hls.m4a")
+                hlsM4aURL = hlsM4a
                 try await exportHlsToM4a(url: resolved.url, headers: resolved.headers, to: hlsM4a)
-                try? fileManager.removeItem(at: tempFile)
-                try fileManager.moveItem(at: hlsM4a, to: tempFile)
+                workingURL = hlsM4a
                 sourceExt = "m4a"
                 updateState(videoId: song.videoId, state: .running(fraction: 0.9))
             } else {
@@ -509,11 +511,13 @@ public final class DownloadManager: ObservableObject {
                     }
                 }
             }
+            defer {
+                if let hlsM4aURL { try? fileManager.removeItem(at: hlsM4aURL) }
+            }
 
             try Task.checkCancellation()
 
             var finalExt = sourceExt
-            var workingURL = tempFile
             if remuxM4a && finalExt != "m4a" && finalExt != "mp4" {
                 let remuxTarget = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString).m4a")
                 if (try? await Mp4MediaTagger.exportToM4a(sourceURL: tempFile, destinationURL: remuxTarget)) != nil {
