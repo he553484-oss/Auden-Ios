@@ -855,8 +855,8 @@ public final class AudioPlayerEngine: ObservableObject {
         if nextPreparedFile?.videoId == nextSong.videoId { return }
         prefetchTask?.cancel()
         prefetchTask = Task {
-            if let prepared = try? await prepareLocalAudioFile(for: nextSong),
-               case .audioFile(let file, _) = prepared {
+            if let prepared = try? await prepareAudioSource(for: nextSong),
+               case .audioFile(let file, _, _) = prepared {
                 self.nextPreparedFile = (nextSong.videoId, file)
             }
         }

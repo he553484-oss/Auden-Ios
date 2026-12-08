@@ -1046,15 +1046,17 @@ public struct ArtistDetailView: View {
                 var page = try await pageTask
                 if let applePhoto = await applePhotoTask {
                     page = ArtistPageData(
-                        browseId: page.browseId,
-                        name: page.name,
+                        songs: page.songs,
+                        moreSongsBrowseId: page.moreSongsBrowseId,
+                        sections: page.sections,
                         thumbnailUrl: applePhoto,
+                        name: page.name,
                         description: page.description,
                         subscriberCountText: page.subscriberCountText,
                         monthlyListenerCount: page.monthlyListenerCount,
                         subscription: page.subscription,
-                        songs: page.songs,
-                        sections: page.sections
+                        radio: page.radio,
+                        shuffle: page.shuffle
                     )
                 }
                 self.artistPage = page
