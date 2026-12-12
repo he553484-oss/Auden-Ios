@@ -102,9 +102,12 @@ public enum ArtworkPresetSample: String, CaseIterable, Identifiable, Hashable, S
 @MainActor
 public final class ArtworkController: ObservableObject {
     @Published public private(set) var image: UIImage?
+    @Published public private(set) var blurredImage: UIImage?
     @Published public private(set) var seed: ArtworkSeed?
 
     private var activeTask: Task<Void, Never>?
+    private var activeSourceToken: String = ""
+    private var blurCache: [String: UIImage] = [:]
 
     public init() {}
 
@@ -112,46 +115,108 @@ public final class ArtworkController: ObservableObject {
         activeTask?.cancel()
         switch source {
         case .none:
+            activeSourceToken = ""
             image = nil
+            blurredImage = nil
             seed = nil
         case .generatedPreset(let preset):
             let cacheKey = "preset:\(preset.rawValue)"
+            activeSourceToken = cacheKey
             let rendered = preset.renderUIImage()
             image = rendered
             if let cached = ArtworkSeedCache.shared.seed(for: cacheKey) {
                 seed = cached
-            } else if let cg = rendered.cgImage, let extracted = ArtworkColorMath.extractSeed(from: cg) {
-                ArtworkSeedCache.shared.store(extracted, for: cacheKey)
-                seed = extracted
+            }
+            if let cachedBlur = blurCache[cacheKey] {
+                blurredImage = cachedBlur
+            }
+            let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
+            let hasBlur = blurCache[cacheKey] != nil
+            if cachedSeed == nil || !hasBlur {
+                activeTask = Task {
+                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage) in
+                        let s = cachedSeed ?? rendered.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
+                        let b = AudenImageCache.makeBlurredBackdrop(from: rendered)
+                        return (s, b)
+                    }.value
+                    guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
+                    if let s = computed.0 {
+                        ArtworkSeedCache.shared.store(s, for: cacheKey)
+                        self.seed = s
+                    }
+                    self.blurCache[cacheKey] = computed.1
+                    self.blurredImage = computed.1
+                }
             }
         case .asset(let name):
+            let cacheKey = "asset:\(name)"
+            activeSourceToken = cacheKey
             let loaded = UIImage(named: name)
             image = loaded
-            let cacheKey = "asset:\(name)"
-            if let cached = ArtworkSeedCache.shared.seed(for: cacheKey) {
-                seed = cached
-            } else if let cg = loaded?.cgImage, let extracted = ArtworkColorMath.extractSeed(from: cg) {
-                ArtworkSeedCache.shared.store(extracted, for: cacheKey)
-                seed = extracted
+            let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
+            if let cachedSeed { seed = cachedSeed }
+            if let cachedBlur = blurCache[cacheKey] { blurredImage = cachedBlur }
+            guard let loaded else {
+                blurredImage = nil
+                seed = nil
+                return
+            }
+            if cachedSeed == nil || blurCache[cacheKey] == nil {
+                activeTask = Task {
+                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage) in
+                        let s = cachedSeed ?? loaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
+                        let b = AudenImageCache.makeBlurredBackdrop(from: loaded)
+                        return (s, b)
+                    }.value
+                    guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
+                    if let s = computed.0 {
+                        ArtworkSeedCache.shared.store(s, for: cacheKey)
+                        self.seed = s
+                    }
+                    self.blurCache[cacheKey] = computed.1
+                    self.blurredImage = computed.1
+                }
             }
         case .remote(let url):
             let cacheKey = url.absoluteString
-            if let cached = ArtworkSeedCache.shared.seed(for: cacheKey) {
-                seed = cached
+            activeSourceToken = cacheKey
+            let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
+            if let cachedSeed { seed = cachedSeed }
+
+            let cachedMemImage = AudenImageCache.shared.cachedImage(for: url, targetPx: Song.cardArtPx)
+            if let cachedMemImage {
+                self.image = cachedMemImage
             }
+            if let cachedBlur = blurCache[cacheKey] {
+                self.blurredImage = cachedBlur
+            }
+            if let cachedMemImage, let cachedBlur = blurCache[cacheKey], cachedSeed != nil {
+                _ = cachedMemImage
+                _ = cachedBlur
+                return
+            }
+
             activeTask = Task {
-                do {
-                    let (data, _) = try await URLSession.shared.data(from: url)
-                    guard !Task.isCancelled, let downloaded = UIImage(data: data) else { return }
-                    self.image = downloaded
-                    if let cg = downloaded.cgImage,
-                       let extracted = ArtworkColorMath.extractSeed(from: cg) {
-                        ArtworkSeedCache.shared.store(extracted, for: cacheKey)
-                        self.seed = extracted
-                    }
-                } catch {
-                    // Network errors leave fallback theme intact.
+                let loaded: UIImage?
+                if let cachedMemImage {
+                    loaded = cachedMemImage
+                } else {
+                    loaded = await AudenImageCache.shared.image(for: url, targetPx: Song.cardArtPx)
                 }
+                guard !Task.isCancelled, self.activeSourceToken == cacheKey, let downloaded = loaded else { return }
+                self.image = downloaded
+                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage) in
+                    let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
+                    let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
+                    return (s, b)
+                }.value
+                guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
+                if let s = computed.0 {
+                    ArtworkSeedCache.shared.store(s, for: cacheKey)
+                    self.seed = s
+                }
+                self.blurCache[cacheKey] = computed.1
+                self.blurredImage = computed.1
             }
         }
     }
@@ -164,6 +229,7 @@ public final class ArtworkController: ObservableObject {
 /// Full-cover blurred backdrop inspired by Apple Music & `BlurredBackdrop.kt` / `ArtworkMeshBackdrop.kt`.
 public struct FullCoverBlurredBackdrop: View {
     public let image: UIImage?
+    public let blurredImage: UIImage?
     public let palette: ArtworkPalette
     public let topBandLuminance: Double?
     public let isDark: Bool
@@ -172,6 +238,7 @@ public struct FullCoverBlurredBackdrop: View {
 
     public init(
         image: UIImage?,
+        blurredImage: UIImage? = nil,
         palette: ArtworkPalette,
         topBandLuminance: Double?,
         isDark: Bool,
@@ -179,6 +246,7 @@ public struct FullCoverBlurredBackdrop: View {
         isPlaying: Bool = true
     ) {
         self.image = image
+        self.blurredImage = blurredImage
         self.palette = palette
         self.topBandLuminance = topBandLuminance
         self.isDark = isDark
@@ -190,22 +258,34 @@ public struct FullCoverBlurredBackdrop: View {
         ZStack {
             palette.background
 
-            if let image {
+            if let blurredImage {
+                GeometryReader { proxy in
+                    Image(uiImage: blurredImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
+                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                        .saturation(isDark ? 1.32 : 1.12)
+                        .opacity(isDark ? 0.68 : 0.45)
+                }
+                .clipped()
+            } else if let image {
                 GeometryReader { proxy in
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width * 1.25, height: proxy.size.height * 1.25)
+                        .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        .blur(radius: 76, opaque: true)
-                        .saturation(isDark ? 1.35 : 1.12)
+                        .blur(radius: 24, opaque: true)
+                        .saturation(isDark ? 1.32 : 1.12)
                         .opacity(isDark ? 0.65 : 0.45)
                 }
                 .clipped()
             }
 
             if #available(iOS 18, *) {
-                TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceAnimation || !isPlaying)) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceAnimation || !isPlaying)) { ctx in
                     let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.35
                     let dx = Float(sin(t) * 0.14)
                     let dy = Float(cos(t * 0.83) * 0.14)
@@ -223,8 +303,7 @@ public struct FullCoverBlurredBackdrop: View {
                             palette.background, palette.background.opacity(0.92), palette.background
                         ]
                     )
-                    .opacity(isDark ? 0.58 : 0.42)
-                    .blendMode(.plusLighter)
+                    .opacity(isDark ? 0.46 : 0.32)
                 }
             }
 

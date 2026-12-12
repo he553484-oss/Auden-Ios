@@ -31,6 +31,12 @@ private final class FavoriteSongsStore: ObservableObject {
     }
 }
 
+private enum PlayerPanelMode: Equatable {
+    case artwork
+    case lyrics
+    case queue
+}
+
 public struct NowPlayingSheetView: View {
     @ObservedObject var player: AudioPlayerEngine
     @EnvironmentObject private var router: AppRouter
@@ -41,10 +47,8 @@ public struct NowPlayingSheetView: View {
     @Environment(\.accessibilityReduceMotion) private var sysReduceMotion
 
     @State private var isScrubbing = false
-    @State private var scrubPosition: TimeInterval = 0
     @State private var dragDismissOffset: CGFloat = 0
-    @State private var showLyrics = false
-    @State private var showQueue = false
+    @State private var panelMode: PlayerPanelMode = .artwork
     @State private var showSleepTimer = false
     @State private var showAudioOptions = false
     @State private var showEqualizer = false
@@ -70,8 +74,7 @@ public struct NowPlayingSheetView: View {
     }
 
     private var activeSong: Song? { player.currentSong ?? router.activeSong }
-    private var displayedTime: TimeInterval { isScrubbing ? scrubPosition : player.currentTime }
-    private var isFullBleed: Bool { theme.fullBleedArtwork && !showLyrics }
+    private var isFullBleed: Bool { theme.fullBleedArtwork && panelMode == .artwork }
 
     public var body: some View {
         GeometryReader { screenGeo in
@@ -82,6 +85,7 @@ public struct NowPlayingSheetView: View {
             ZStack(alignment: .top) {
                 FullCoverBlurredBackdrop(
                     image: artworkController.image,
+                    blurredImage: artworkController.blurredImage,
                     palette: palette,
                     topBandLuminance: artworkController.seed?.topBandLuminance,
                     isDark: isDark,
@@ -99,7 +103,7 @@ public struct NowPlayingSheetView: View {
                         .gesture(artworkSkipGesture)
                 }
 
-                VStack(spacing: showLyrics ? 12 : 16) {
+                VStack(spacing: panelMode == .artwork ? 16 : 12) {
                     Capsule()
                         .fill(Color.white.opacity(isFullBleed ? 0.56 : 0.38))
                         .frame(width: 38, height: 5)
@@ -112,7 +116,7 @@ public struct NowPlayingSheetView: View {
                         .accessibilityLabel("Cerrar reproductor")
                         .accessibilityAddTraits(.isButton)
 
-                    if showLyrics {
+                    if panelMode != .artwork {
                         HStack(spacing: 12) {
                             if let song = activeSong {
                                 RemoteArtworkView(
@@ -140,7 +144,7 @@ public struct NowPlayingSheetView: View {
                             Button {
                                 AudenHaptics.light()
                                 withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
-                                    showLyrics = false
+                                    panelMode = .artwork
                                 }
                             } label: {
                                 Image(systemName: "xmark")
@@ -149,19 +153,28 @@ public struct NowPlayingSheetView: View {
                                     .frame(width: 30, height: 30)
                                     .background(Color.white.opacity(0.14), in: Circle())
                             }
-                            .accessibilityLabel("Volver a carátula")
+                            .accessibilityLabel(panelMode == .lyrics ? "Volver a carátula" : "Cerrar cola")
                         }
                         .padding(.top, 4)
 
-                        SyncedLyricsPanelView(
-                            player: player,
-                            lyrics: lyricsController,
-                            preferences: lyricsPreferences,
-                            palette: palette,
-                            reduceMotion: effectiveReduceMotion
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                        if panelMode == .lyrics {
+                            SyncedLyricsPanelView(
+                                player: player,
+                                lyrics: lyricsController,
+                                preferences: lyricsPreferences,
+                                palette: palette,
+                                reduceMotion: effectiveReduceMotion
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                        } else {
+                            InlineQueuePanelView(
+                                player: player,
+                                palette: palette
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                        }
                     } else if isFullBleed {
                         Spacer(minLength: screenGeo.size.height * 0.38)
                         trackHeaderRow
@@ -223,7 +236,11 @@ public struct NowPlayingSheetView: View {
                         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
                     }
 
-                    scrubberSection
+                    PlayerScrubberView(
+                        player: player,
+                        isScrubbing: $isScrubbing,
+                        reduceMotion: effectiveReduceMotion
+                    )
 
                     transportControls
 
@@ -239,13 +256,13 @@ public struct NowPlayingSheetView: View {
             .gesture(
                 DragGesture(minimumDistance: 20)
                     .onChanged { value in
-                        if !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.2 {
+                        if panelMode == .artwork && !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.2 {
                             dragDismissOffset = value.translation.height * 0.65
                         }
                     }
                     .onEnded { value in
                         let predicted = value.predictedEndTranslation.height
-                        if !isScrubbing && (value.translation.height > 110 || predicted > 220) {
+                        if panelMode == .artwork && !isScrubbing && (value.translation.height > 110 || predicted > 220) {
                             AudenHaptics.light()
                             dismiss()
                         } else {
@@ -270,11 +287,6 @@ public struct NowPlayingSheetView: View {
             if !Task.isCancelled {
                 activeCanvas = found
             }
-        }
-        .sheet(isPresented: $showQueue) {
-            QueueSheetView(player: player)
-                .environmentObject(theme)
-                .environmentObject(artworkController)
         }
         .sheet(isPresented: $showSleepTimer) {
             SleepTimerSheetView(timer: player.sleepTimer)
@@ -430,7 +442,7 @@ public struct NowPlayingSheetView: View {
 
     @ViewBuilder
     private func fullBleedArtworkLayer(width: CGFloat, totalHeight: CGFloat) -> some View {
-        let heroHeight = min(totalHeight * 0.60, width * 1.28)
+        let heroHeight = min(totalHeight * 0.64, max(width * 1.18, totalHeight * 0.56))
         ZStack {
             if let song = activeSong {
                 RemoteArtworkView(
@@ -460,7 +472,7 @@ public struct NowPlayingSheetView: View {
                 CanvasArtworkPlayerView(
                     primaryURL: videoURL,
                     fallbackURL: (canvas.fallbackUrl ?? canvas.url).flatMap(URL.init(string:)),
-                    isPlaying: player.isPlaying && !showLyrics
+                    isPlaying: player.isPlaying && panelMode == .artwork
                 )
                 .frame(width: width, height: heroHeight)
                 .clipped()
@@ -477,8 +489,8 @@ public struct NowPlayingSheetView: View {
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.60),
-                    .init(color: .white.opacity(0.45), location: 0.82),
+                    .init(color: .white, location: 0.56),
+                    .init(color: .white.opacity(0.42), location: 0.80),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -511,7 +523,7 @@ public struct NowPlayingSheetView: View {
                     CanvasArtworkPlayerView(
                         primaryURL: videoURL,
                         fallbackURL: canvas.fallbackUrl.flatMap(URL.init(string:)),
-                        isPlaying: player.isPlaying && !showLyrics
+                        isPlaying: player.isPlaying && panelMode == .artwork
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .allowsHitTesting(false)
@@ -537,62 +549,6 @@ public struct NowPlayingSheetView: View {
                         .foregroundStyle(.white.opacity(0.88))
                 )
                 .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.25), radius: player.isPlaying ? 28 : 14, y: player.isPlaying ? 16 : 8)
-        }
-    }
-
-    private var scrubberSection: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || isScrubbing)) { _ in
-            let total = max(player.duration, 1)
-            let liveTime = isScrubbing ? scrubPosition : player.livePositionSeconds()
-            let fraction = min(max(liveTime / total, 0), 1)
-            VStack(spacing: 8) {
-                GeometryReader { geo in
-                    let barHeight: CGFloat = isScrubbing ? 10 : 5.5
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.24))
-                            .frame(height: barHeight)
-                        Capsule()
-                            .fill(Color.white.opacity(isScrubbing ? 1.0 : 0.88))
-                            .frame(width: max(barHeight, geo.size.width * CGFloat(fraction)), height: barHeight)
-                            .shadow(color: .white.opacity(isScrubbing ? 0.35 : 0), radius: 6)
-                    }
-                    .frame(height: 22)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                if !isScrubbing { AudenHaptics.selection() }
-                                isScrubbing = true
-                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
-                                scrubPosition = Double(pct) * total
-                            }
-                            .onEnded { value in
-                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
-                                let target = Double(pct) * total
-                                isScrubbing = false
-                                player.seek(to: target)
-                            }
-                    )
-                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
-                }
-                .frame(height: 22)
-
-                HStack {
-                    Text(formatTime(liveTime))
-                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
-                    Spacer()
-                    if let info = player.activeStreamInfo, player.playbackState != .idle {
-                        Text(info)
-                            .lineLimit(1)
-                            .foregroundStyle(.white.opacity(0.45))
-                        Spacer()
-                    }
-                    Text("-" + formatTime(max(0, player.duration - liveTime)))
-                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
-                }
-                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-            }
         }
     }
 
@@ -659,19 +615,19 @@ public struct NowPlayingSheetView: View {
             Button {
                 AudenHaptics.selection()
                 withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
-                    showLyrics.toggle()
+                    panelMode = (panelMode == .lyrics) ? .artwork : .lyrics
                 }
             } label: {
-                Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                Image(systemName: panelMode == .lyrics ? "quote.bubble.fill" : "quote.bubble")
                     .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(showLyrics ? .black : .white.opacity(0.75))
+                    .foregroundStyle(panelMode == .lyrics ? .black : .white.opacity(0.75))
                     .frame(width: 38, height: 38)
                     .background(
-                        showLyrics ? Color.white.opacity(0.9) : .clear,
+                        panelMode == .lyrics ? Color.white.opacity(0.9) : .clear,
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
             }
-            .accessibilityLabel(showLyrics ? "Ocultar letras" : "Mostrar letras")
+            .accessibilityLabel(panelMode == .lyrics ? "Ocultar letras" : "Mostrar letras")
 
             Spacer()
 
@@ -708,22 +664,107 @@ public struct NowPlayingSheetView: View {
             Spacer()
 
             Button {
-                AudenHaptics.light()
-                showQueue = true
+                AudenHaptics.selection()
+                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                    panelMode = (panelMode == .queue) ? .artwork : .queue
+                }
             } label: {
                 Image(systemName: "list.bullet")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(panelMode == .queue ? .black : .white.opacity(0.75))
                     .frame(width: 38, height: 38)
+                    .background(
+                        panelMode == .queue ? Color.white.opacity(0.9) : .clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
             }
-            .accessibilityLabel("Cola de reproducción")
+            .accessibilityLabel(panelMode == .queue ? "Ocultar cola" : "Cola de reproducción")
 
             Spacer()
         }
         .padding(.top, 2)
     }
+}
 
-    private func formatTime(_ seconds: TimeInterval) -> String {
+private struct PlayerScrubberView: View {
+    @ObservedObject var player: AudioPlayerEngine
+    @Binding var isScrubbing: Bool
+    let reduceMotion: Bool
+
+    @State private var scrubPosition: TimeInterval = 0
+    @State private var syncedTime: TimeInterval = 0
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || isScrubbing)) { _ in
+            let total = max(player.duration, 1)
+            let liveTime = isScrubbing
+                ? scrubPosition
+                : (player.isPlaying ? player.livePositionSeconds() : syncedTime)
+            let fraction = min(max(liveTime / total, 0), 1)
+            VStack(spacing: 8) {
+                GeometryReader { geo in
+                    let barHeight: CGFloat = isScrubbing ? 10 : 5.5
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.24))
+                            .frame(height: barHeight)
+                        Capsule()
+                            .fill(Color.white.opacity(isScrubbing ? 1.0 : 0.88))
+                            .frame(width: max(barHeight, geo.size.width * CGFloat(fraction)), height: barHeight)
+                            .shadow(color: .white.opacity(isScrubbing ? 0.35 : 0), radius: 6)
+                    }
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if !isScrubbing { AudenHaptics.selection() }
+                                isScrubbing = true
+                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                scrubPosition = Double(pct) * total
+                            }
+                            .onEnded { value in
+                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                let target = Double(pct) * total
+                                isScrubbing = false
+                                syncedTime = target
+                                player.seek(to: target)
+                            }
+                    )
+                    .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
+                }
+                .frame(height: 22)
+
+                HStack {
+                    Text(Self.formatTime(liveTime))
+                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
+                        .scaleEffect(isScrubbing && !reduceMotion ? 1.06 : 1.0, anchor: .leading)
+                    Spacer()
+                    if let info = player.activeStreamInfo, player.playbackState != .idle {
+                        Text(info)
+                            .lineLimit(1)
+                            .foregroundStyle(.white.opacity(0.45))
+                        Spacer()
+                    }
+                    Text("-" + Self.formatTime(max(0, player.duration - liveTime)))
+                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.62))
+                        .scaleEffect(isScrubbing && !reduceMotion ? 1.06 : 1.0, anchor: .trailing)
+                }
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
+            }
+        }
+        .onAppear {
+            syncedTime = player.livePositionSeconds()
+        }
+        .onReceive(player.positionSubject) { pos in
+            if !isScrubbing {
+                syncedTime = pos
+            }
+        }
+    }
+
+    private static func formatTime(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite && seconds >= 0 else { return "0:00" }
         let total = Int(seconds)
         let hrs = total / 3600
@@ -733,6 +774,165 @@ public struct NowPlayingSheetView: View {
             return String(format: "%d:%02d:%02d", hrs, mins, secs)
         }
         return String(format: "%d:%02d", mins, secs)
+    }
+}
+
+private struct InlineQueuePanelView: View {
+    @ObservedObject var player: AudioPlayerEngine
+    let palette: ArtworkPalette
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                modePill(icon: "shuffle", label: "Aleatorio", active: player.shuffleEnabled) {
+                    AudenHaptics.selection()
+                    player.toggleShuffle()
+                }
+                modePill(icon: player.repeatMode.systemImage, label: player.repeatMode.label, active: player.repeatMode != .off) {
+                    AudenHaptics.selection()
+                    player.repeatMode = player.repeatMode.next
+                }
+                modePill(icon: "infinity", label: "Autoplay", active: player.autoplayEnabled) {
+                    AudenHaptics.selection()
+                    player.autoplayEnabled.toggle()
+                }
+            }
+
+            let upcoming = Array(player.timeline.enumerated().dropFirst(max(0, player.currentIndex + 1)))
+            let userQueued = upcoming.filter { $0.element.queueTier == .userQueue }
+            let contextQueued = upcoming.filter { $0.element.queueTier == .context }
+            let autoplayQueued = upcoming.filter { $0.element.queueTier == .autoplay }
+
+            if upcoming.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(palette.onBackgroundVariant.opacity(0.75))
+                    Text("No hay canciones siguientes en la cola")
+                        .audenFont(.titleMedium)
+                        .foregroundStyle(palette.onBackground)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if !userQueued.isEmpty {
+                            queueSection(
+                                title: "Siguiente en la cola",
+                                entries: userQueued,
+                                allowClear: true
+                            )
+                        }
+                        if !contextQueued.isEmpty {
+                            queueSection(
+                                title: "A continuación",
+                                entries: contextQueued,
+                                allowClear: false
+                            )
+                        }
+                        if !autoplayQueued.isEmpty {
+                            queueSection(
+                                title: "Reproducción automática",
+                                entries: autoplayQueued,
+                                allowClear: false
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private func modePill(icon: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(label).lineLimit(1)
+            }
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(active ? .black : .white.opacity(0.88))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                active ? Color.white : Color.white.opacity(0.14),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func queueSection(
+        title: String,
+        entries: [EnumeratedSequence<[Song]>.Element],
+        allowClear: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .audenFont(.titleMedium)
+                    .foregroundStyle(.white.opacity(0.92))
+                Spacer()
+                if allowClear {
+                    Button("Vaciar") {
+                        AudenHaptics.light()
+                        player.clearUserQueue()
+                    }
+                    .audenFont(.labelMedium)
+                    .foregroundStyle(.white.opacity(0.78))
+                }
+            }
+
+            LazyVStack(spacing: 6) {
+                ForEach(entries, id: \.offset) { entry in
+                    HStack(spacing: 12) {
+                        Button {
+                            AudenHaptics.light()
+                            player.jumpToQueueItem(at: entry.offset)
+                        } label: {
+                            HStack(spacing: 12) {
+                                RemoteArtworkView(urlString: entry.element.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 6)
+                                    .frame(width: 44, height: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.element.title)
+                                        .audenFont(.titleMedium)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(entry.element.artist)
+                                        .audenFont(.bodyMedium)
+                                        .foregroundStyle(.white.opacity(0.68))
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if allowClear {
+                            Button {
+                                AudenHaptics.light()
+                                player.removeQueueItem(at: entry.offset)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Quitar de la cola")
+                        } else if let dur = entry.element.durationText {
+                            Text(dur)
+                                .audenFont(.labelSmall)
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
     }
 }
 
@@ -813,6 +1013,7 @@ public struct QueueSheetView: View {
             ZStack {
                 FullCoverBlurredBackdrop(
                     image: artworkController.image,
+                    blurredImage: artworkController.blurredImage,
                     palette: palette,
                     topBandLuminance: artworkController.seed?.topBandLuminance,
                     isDark: true,

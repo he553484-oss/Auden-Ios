@@ -102,7 +102,7 @@ public actor LyricsRepository {
                 if let better = lineFallback ?? plainFallback {
                     await cancelRemaining(tasks, except: nil, onSourceState: onSourceState)
                     await docs.cancelAll()
-                    return better
+                    return Self.enrichForDisplay(better, trackDurationMs: durationMs)
                 }
                 await onSourceState?(.genius, .fetching)
                 let geniusArtifact = await GeniusProvider.fetch(title: searchTitle, artist: searchArtist)
@@ -110,7 +110,7 @@ public actor LyricsRepository {
                 await onSourceState?(.genius, geniusResult != nil ? .found : .notFound)
                 if let geniusResult {
                     await docs.cancelAll()
-                    return geniusResult
+                    return Self.enrichForDisplay(geniusResult, trackDurationMs: durationMs)
                 }
                 continue
             }
@@ -121,13 +121,13 @@ public actor LyricsRepository {
             if found.isWordSynced {
                 await cancelRemaining(tasks, except: source, onSourceState: onSourceState)
                 await docs.cancelAll()
-                return found
+                return Self.enrichForDisplay(found, trackDurationMs: durationMs)
             }
             if found.isSynced {
                 if !prioritizeSyllableSync {
                     await cancelRemaining(tasks, except: source, onSourceState: onSourceState)
                     await docs.cancelAll()
-                    return found
+                    return Self.enrichForDisplay(found, trackDurationMs: durationMs)
                 }
                 if lineFallback == nil { lineFallback = found }
             } else if plainFallback == nil {
@@ -136,7 +136,7 @@ public actor LyricsRepository {
         }
 
         await docs.cancelAll()
-        return lineFallback ?? plainFallback
+        return (lineFallback ?? plainFallback).map { Self.enrichForDisplay($0, trackDurationMs: durationMs) }
     }
 
     public func fetchSingle(
@@ -261,7 +261,6 @@ public actor LyricsRepository {
         }
         let processed = artifact.lines
             .withBackgroundVocals()
-            .withSynthesizedWordTimings()
             .indexedIds()
         let finalArtifact = LyricsArtifact(
             source: source,
@@ -269,6 +268,55 @@ public actor LyricsRepository {
             content: artifact.content,
             lines: processed
         )
-        return LyricsResult(source: source, lines: processed, artifact: finalArtifact)
+        let isNativeWord = processed.contains { $0.isWordSynced }
+        return LyricsResult(
+            source: source,
+            lines: processed,
+            artifact: finalArtifact,
+            isNativeWordSynced: isNativeWord,
+            isAutoEstimated: false
+        )
+    }
+
+    public static func enrichForDisplay(_ result: LyricsResult, trackDurationMs: Int64) -> LyricsResult {
+        if result.isWordSynced {
+            return LyricsResult(
+                source: result.source,
+                lines: result.lines,
+                artifact: result.artifact,
+                isNativeWordSynced: result.isNativeWordSynced,
+                isAutoEstimated: result.isAutoEstimated
+            )
+        }
+        if result.isSynced {
+            let synthesized = result.lines
+                .withSynthesizedWordTimings()
+                .indexedIds()
+            return LyricsResult(
+                source: result.source,
+                lines: synthesized,
+                artifact: result.artifact,
+                isNativeWordSynced: false,
+                isAutoEstimated: false
+            )
+        }
+        if trackDurationMs >= 15_000 {
+            let estimated = result.lines.withEstimatedLineAndWordTimings(trackDurationMs: trackDurationMs)
+            let didEstimate = estimated.contains { $0.timeMs > 0 || $0.isWordSynced }
+            return LyricsResult(
+                source: result.source,
+                lines: estimated,
+                artifact: result.artifact,
+                isNativeWordSynced: false,
+                isAutoEstimated: didEstimate
+            )
+        }
+        return LyricsResult(
+            source: result.source,
+            lines: result.lines,
+            artifact: result.artifact,
+            isNativeWordSynced: false,
+            isAutoEstimated: false
+        )
     }
 }

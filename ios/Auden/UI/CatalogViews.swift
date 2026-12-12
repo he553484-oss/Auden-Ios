@@ -2,6 +2,7 @@
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
 import SwiftUI
+import UIKit
 
 // MARK: - Shared Components
 
@@ -26,20 +27,11 @@ public struct RemoteArtworkView: View {
     public var body: some View {
         Group {
             if let resolvedURL {
-                AsyncImage(url: resolvedURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    case .failure:
-                        placeholder
-                    case .empty:
-                        placeholder.overlay(ProgressView().controlSize(.small))
-                    @unknown default:
-                        placeholder
-                    }
-                }
+                CachedRemoteArtworkImage(
+                    url: resolvedURL,
+                    targetPx: px,
+                    isCircle: isCircle
+                )
             } else {
                 placeholder
             }
@@ -54,6 +46,53 @@ public struct RemoteArtworkView: View {
                 Image(systemName: isCircle ? "person.fill" : "music.note")
                     .foregroundStyle(.secondary)
             )
+    }
+}
+
+private struct CachedRemoteArtworkImage: View {
+    let url: URL
+    let targetPx: Int
+    let isCircle: Bool
+
+    @State private var loadedKey: String?
+    @State private var loadedImage: UIImage?
+
+    private var cacheKey: String {
+        AudenImageCache.shared.cacheKey(for: url, targetPx: targetPx)
+    }
+
+    private var currentImage: UIImage? {
+        if loadedKey == cacheKey, let loadedImage {
+            return loadedImage
+        }
+        return AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx)
+    }
+
+    var body: some View {
+        Group {
+            if let uiImage = currentImage {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.18))
+                    .overlay(
+                        Image(systemName: isCircle ? "person.fill" : "music.note")
+                            .foregroundStyle(.secondary)
+                    )
+            }
+        }
+        .task(id: cacheKey) {
+            let key = cacheKey
+            if AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx) != nil {
+                return
+            }
+            if let img = await AudenImageCache.shared.image(for: url, targetPx: targetPx), !Task.isCancelled {
+                loadedKey = key
+                loadedImage = img
+            }
+        }
     }
 }
 
@@ -191,7 +230,7 @@ public struct HomeShelfSectionView: View {
                     Array(shelf.items[$0..<min($0 + 4, shelf.items.count)])
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 16) {
+                    LazyHStack(alignment: .top, spacing: 16) {
                         ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
                             VStack(spacing: 10) {
                                 ForEach(column) { item in
@@ -233,7 +272,7 @@ public struct HomeShelfSectionView: View {
                 }
             } else if isFeatured && shelf.layout != .video {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(shelf.items) { item in
                             Button {
                                 AudenHaptics.light()
@@ -281,7 +320,7 @@ public struct HomeShelfSectionView: View {
                 let cardWidth: CGFloat = shelf.layout == .video ? 220 : 156
                 let cardHeight: CGFloat = shelf.layout == .video ? 124 : 156
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(shelf.items) { item in
                             Button {
                                 AudenHaptics.light()
@@ -591,6 +630,7 @@ public struct BrowseDetailView: View {
         ZStack {
             FullCoverBlurredBackdrop(
                 image: artworkController.image,
+                blurredImage: artworkController.blurredImage,
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
@@ -876,6 +916,7 @@ public struct ArtistDetailView: View {
         ZStack {
             FullCoverBlurredBackdrop(
                 image: artworkController.image,
+                blurredImage: artworkController.blurredImage,
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,

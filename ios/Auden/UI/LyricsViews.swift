@@ -6,81 +6,23 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - Word Wrapping Layout (iOS 16+)
+// MARK: - Row Press Style
 
-private struct FlowLyricLayout: Layout {
-    var horizontalAlignment: HorizontalAlignment = .leading
-    var horizontalSpacing: CGFloat = 6
-    var verticalSpacing: CGFloat = 4
+private struct LyricRowPressStyle: ButtonStyle {
+    let reduceMotion: Bool
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * verticalSpacing
-        return CGSize(width: proposal.width ?? width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
-        var y = bounds.minY
-        for row in rows {
-            let startX: CGFloat
-            switch horizontalAlignment {
-            case .trailing:
-                startX = bounds.maxX - row.width
-            case .center:
-                startX = bounds.minX + (bounds.width - row.width) / 2
-            default:
-                startX = bounds.minX
-            }
-            var x = startX
-            for item in row.items {
-                let yPos = y + (row.height - item.size.height) / 2
-                item.subview.place(at: CGPoint(x: x, y: yPos), proposal: ProposedViewSize(item.size))
-                x += item.size.width + horizontalSpacing
-            }
-            y += row.height + verticalSpacing
-        }
-    }
-
-    private struct RowItem {
-        let subview: LayoutSubview
-        let size: CGSize
-    }
-
-    private struct Row {
-        var items: [RowItem] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var current = Row()
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            let needed = current.items.isEmpty ? size.width : (current.width + horizontalSpacing + size.width)
-            if !current.items.isEmpty && needed > maxWidth {
-                rows.append(current)
-                current = Row()
-            }
-            current.width = current.items.isEmpty ? size.width : (current.width + horizontalSpacing + size.width)
-            current.height = max(current.height, size.height)
-            current.items.append(RowItem(subview: subview, size: size))
-        }
-        if !current.items.isEmpty {
-            rows.append(current)
-        }
-        return rows
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.968 : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: configuration.isPressed)
     }
 }
 
 // MARK: - Synced Lyrics Panel
 
 public struct SyncedLyricsPanelView: View {
-    @ObservedObject var player: AudioPlayerEngine
+    let player: AudioPlayerEngine
     @ObservedObject var lyrics: ActiveLyricsController
     @ObservedObject var preferences: LyricsPreferences
     let palette: ArtworkPalette
@@ -91,9 +33,12 @@ public struct SyncedLyricsPanelView: View {
     @State private var showSourcesSettings = false
     @State private var showFileImporter = false
     @State private var userPausedAutoScroll = false
+    @State private var autoResumeTask: Task<Void, Never>?
     @State private var lastScrolledLineId: Int?
     @State private var activeRows: [Int] = []
     @State private var scrollTarget: Int?
+    @State private var isPlaying: Bool = false
+    @State private var pausedPositionMs: Int64 = 0
 
     @MainActor
     public init(
@@ -110,16 +55,8 @@ public struct SyncedLyricsPanelView: View {
         self.reduceMotion = reduceMotion
     }
 
-    private var displayLines: [LyricLine] {
-        if lyrics.lines.contains(where: { $0.timeMs > 0 }) {
-            return lyrics.lines
-        }
-        let durMs = Int64(max(player.duration, 180) * 1000)
-        return lyrics.lines.withEstimatedLineAndWordTimings(trackDurationMs: durMs)
-    }
-
     private var hasSyncedTiming: Bool {
-        displayLines.contains { $0.timeMs > 0 }
+        lyrics.lines.contains { $0.timeMs > 0 }
     }
 
     public var body: some View {
@@ -129,6 +66,8 @@ public struct SyncedLyricsPanelView: View {
 
                 if userPausedAutoScroll && hasSyncedTiming {
                     Button {
+                        AudenHaptics.light()
+                        autoResumeTask?.cancel()
                         userPausedAutoScroll = false
                         lastScrolledLineId = nil
                     } label: {
@@ -146,21 +85,37 @@ public struct SyncedLyricsPanelView: View {
 
             controlsBar
         }
-        .onReceive(player.$currentTime) { time in
-            guard hasSyncedTiming else { return }
-            let lines = displayLines
-            let pos = Int64(time * 1000) + Int64(lyrics.effectiveOffsetMs)
-            let nextActive = activeLyricRows(in: lines, at: pos)
-            let nextScroll = activeLyricRows(in: lines, at: pos + 350).first ?? nextActive.first
-            if nextActive != activeRows { activeRows = nextActive }
-            if nextScroll != scrollTarget { scrollTarget = nextScroll }
+        .onAppear {
+            isPlaying = player.isPlaying
+            pausedPositionMs = player.livePositionMs()
+            recomputeActiveRows()
         }
-        .onChange(of: lyrics.lines.count) { _ in
-            let lines = displayLines
-            let pos = Int64(player.currentTime * 1000) + Int64(lyrics.effectiveOffsetMs)
-            activeRows = activeLyricRows(in: lines, at: pos)
-            scrollTarget = activeLyricRows(in: lines, at: pos + 350).first ?? activeRows.first
+        .onDisappear {
+            autoResumeTask?.cancel()
+        }
+        .onReceive(player.$playbackState) { state in
+            let nowPlaying = (state == .playing)
+            if isPlaying != nowPlaying {
+                isPlaying = nowPlaying
+            }
+            if !nowPlaying {
+                pausedPositionMs = player.livePositionMs()
+            }
+        }
+        .onReceive(player.positionSubject) { _ in
+            if !isPlaying {
+                pausedPositionMs = player.livePositionMs()
+            }
+            recomputeActiveRows()
+        }
+        .onReceive(lyrics.$lines) { incomingLines in
+            pausedPositionMs = player.livePositionMs()
             lastScrolledLineId = nil
+            recomputeActiveRows(using: incomingLines)
+        }
+        .onChange(of: lyrics.effectiveOffsetMs) { _ in
+            pausedPositionMs = player.livePositionMs()
+            recomputeActiveRows()
         }
         .sheet(isPresented: $showProviders) {
             LyricsProviderSheet(lyrics: lyrics, preferences: preferences)
@@ -176,6 +131,47 @@ public struct SyncedLyricsPanelView: View {
                 lyrics.importLyricsFile(url: url)
             }
         }
+    }
+
+    private func recomputeActiveRows(using overrideLines: [LyricLine]? = nil) {
+        let lines = overrideLines ?? lyrics.lines
+        guard lines.contains(where: { $0.timeMs > 0 }) else {
+            if !activeRows.isEmpty { activeRows = [] }
+            if scrollTarget != nil { scrollTarget = nil }
+            return
+        }
+        let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
+        let nextActive = activeLyricRows(in: lines, at: pos)
+        let nextScroll = activeLyricRows(in: lines, at: pos + 350).first ?? nextActive.first
+        if nextActive != activeRows { activeRows = nextActive }
+        if nextScroll != scrollTarget { scrollTarget = nextScroll }
+    }
+
+    private func scheduleAutoScrollResume() {
+        autoResumeTask?.cancel()
+        autoResumeTask = Task {
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.42)) {
+                    userPausedAutoScroll = false
+                    lastScrolledLineId = nil
+                }
+            }
+        }
+    }
+
+    private var edgeFadeMask: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .black, location: 0.06),
+                .init(color: .black, location: 0.88),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
     @ViewBuilder
@@ -198,6 +194,7 @@ public struct SyncedLyricsPanelView: View {
                     .audenFont(.titleMedium)
                     .foregroundStyle(palette.onBackground)
                     .multilineTextAlignment(.center)
+
                 HStack(spacing: 10) {
                     Button("Elegir proveedor") {
                         showProviders = true
@@ -215,44 +212,55 @@ public struct SyncedLyricsPanelView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasSyncedTiming {
-            let lines = displayLines
+            let lines = lyrics.lines
             let focusIndex = activeRows.first
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        Color.clear.frame(height: 20)
+                        Color.clear.frame(height: 24)
                         ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
                             let isActive = activeRows.contains(idx)
                             let isPast = focusIndex.map { idx < $0 } ?? false
                             let distance = focusIndex.map { abs(idx - $0) } ?? 0
 
-                            syncedLineRow(
-                                line: line,
-                                allLines: lines,
-                                isActive: isActive,
-                                isPast: isPast,
-                                distance: distance
-                            )
-                            .id(idx)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
+                            Button {
                                 AudenHaptics.light()
+                                autoResumeTask?.cancel()
                                 userPausedAutoScroll = false
+                                lastScrolledLineId = nil
                                 let targetMs = max(Int64(0), line.timeMs - Int64(lyrics.effectiveOffsetMs))
                                 player.seek(to: Double(targetMs) / 1000.0)
+                                pausedPositionMs = targetMs
+                            } label: {
+                                syncedLineRow(
+                                    line: line,
+                                    allLines: lines,
+                                    isActive: isActive,
+                                    isPast: isPast,
+                                    distance: distance
+                                )
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(LyricRowPressStyle(reduceMotion: reduceMotion))
+                            .id(idx)
                         }
-                        Color.clear.frame(height: 140)
+                        Color.clear.frame(height: 150)
                     }
                     .padding(.horizontal, 2)
                 }
+                .mask(edgeFadeMask)
                 .simultaneousGesture(
-                    DragGesture().onChanged { _ in
-                        if !userPausedAutoScroll {
-                            userPausedAutoScroll = true
+                    DragGesture()
+                        .onChanged { _ in
+                            if !userPausedAutoScroll {
+                                userPausedAutoScroll = true
+                            }
+                            scheduleAutoScrollResume()
                         }
-                    }
+                        .onEnded { _ in
+                            scheduleAutoScrollResume()
+                        }
                 )
                 .onChange(of: scrollTarget) { target in
                     guard let target, !userPausedAutoScroll, lastScrolledLineId != target else { return }
@@ -261,8 +269,14 @@ public struct SyncedLyricsPanelView: View {
                         proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: 0.30))
                     }
                 }
+                .onChange(of: userPausedAutoScroll) { paused in
+                    guard !paused, let target = scrollTarget else { return }
+                    lastScrolledLineId = target
+                    withAnimation(reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.42)) {
+                        proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: 0.30))
+                    }
+                }
                 .onAppear {
-                    let lines = displayLines
                     let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
                     activeRows = activeLyricRows(in: lines, at: pos)
                     let initial = activeLyricRows(in: lines, at: pos + 350).first ?? activeRows.first
@@ -292,9 +306,10 @@ public struct SyncedLyricsPanelView: View {
                         }
                     }
                 }
-                .padding(.vertical, 16)
+                .padding(.vertical, 20)
                 .padding(.horizontal, 8)
             }
+            .mask(edgeFadeMask)
         }
     }
 
@@ -316,7 +331,7 @@ public struct SyncedLyricsPanelView: View {
 
         if line.isGap {
             if isActive {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying)) { _ in
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { _ in
                     let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
                     let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
                     let endMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
@@ -338,30 +353,13 @@ public struct SyncedLyricsPanelView: View {
                 : Self.falloffBlur[min(distance, Self.falloffBlur.count - 1)]
             let rowScale: CGFloat = isActive ? 1.0 : 0.98
 
-            Group {
-                if isActive && (line.isWordSynced || line.background?.isWordSynced == true) {
-                    TimelineView(.animation(paused: !player.isPlaying)) { _ in
-                        let livePos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
-                        rowBody(
-                            line: line,
-                            positionMs: livePos,
-                            isActive: true,
-                            isPast: isPast,
-                            hAlign: hAlign,
-                            isRight: isRight
-                        )
-                    }
-                } else {
-                    rowBody(
-                        line: line,
-                        positionMs: isPast ? Int64.max : 0,
-                        isActive: isActive,
-                        isPast: isPast,
-                        hAlign: hAlign,
-                        isRight: isRight
-                    )
-                }
-            }
+            rowBody(
+                line: line,
+                isActive: isActive,
+                isPast: isPast,
+                hAlign: hAlign,
+                isRight: isRight
+            )
             .frame(maxWidth: .infinity, alignment: frameAlign)
             .opacity(rowAlpha)
             .scaleEffect(rowScale, anchor: isRight ? .trailing : .leading)
@@ -374,23 +372,26 @@ public struct SyncedLyricsPanelView: View {
     @ViewBuilder
     private func rowBody(
         line: LyricLine,
-        positionMs: Int64,
         isActive: Bool,
         isPast: Bool,
         hAlign: HorizontalAlignment,
         isRight: Bool
     ) -> some View {
+        let offset = Int64(lyrics.effectiveOffsetMs)
         VStack(alignment: hAlign, spacing: 6) {
             if line.isWordSynced {
-                WordSyncedLineView(
+                SweptLyricCanvasView(
                     line: line,
-                    positionMs: positionMs,
+                    player: player,
                     textColor: palette.onBackground,
                     accentGlow: palette.accent,
                     alignment: hAlign,
                     fontSize: 33,
+                    offsetMs: offset,
                     isActive: isActive,
                     isPast: isPast,
+                    isPlaying: isPlaying,
+                    pausedPositionMs: pausedPositionMs,
                     reduceMotion: reduceMotion
                 )
             } else {
@@ -407,15 +408,18 @@ public struct SyncedLyricsPanelView: View {
 
             if let bg = line.background {
                 if bg.isWordSynced {
-                    WordSyncedLineView(
+                    SweptLyricCanvasView(
                         line: bg,
-                        positionMs: positionMs,
+                        player: player,
                         textColor: palette.onBackground.opacity(0.76),
                         accentGlow: palette.accent,
                         alignment: hAlign,
                         fontSize: 22,
+                        offsetMs: offset,
                         isActive: isActive,
                         isPast: isPast,
+                        isPlaying: isPlaying,
+                        pausedPositionMs: pausedPositionMs,
                         reduceMotion: reduceMotion
                     )
                 } else {
@@ -442,9 +446,20 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
+    private var syncBadgeInfo: (label: String, icon: String, tint: Color)? {
+        guard hasSyncedTiming else { return nil }
+        if lyrics.isNativeWordSynced {
+            return ("Sílaba", "waveform.path.ecg", palette.accent)
+        } else if lyrics.isAutoEstimated {
+            return ("Auto", "sparkles", .orange)
+        } else {
+            return ("Línea", "text.alignleft", palette.onBackgroundVariant)
+        }
+    }
+
     private var controlsBar: some View {
-        AudenGlassContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        AudenGlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 Button {
                     AudenHaptics.light()
                     showProviders = true
@@ -461,6 +476,20 @@ public struct SyncedLyricsPanelView: View {
                     .audenGlass(in: Capsule(), interactive: true, solidFill: palette.elevated)
                 }
                 .buttonStyle(.plain)
+
+                if let badge = syncBadgeInfo {
+                    HStack(spacing: 4) {
+                        Image(systemName: badge.icon)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(badge.label)
+                            .audenFont(.labelSmall)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundStyle(badge.tint)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(badge.tint.opacity(0.16), in: Capsule())
+                }
 
                 Button {
                     AudenHaptics.light()
@@ -482,7 +511,7 @@ public struct SyncedLyricsPanelView: View {
                 }
                 .buttonStyle(.plain)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Button {
                     AudenHaptics.light()
@@ -511,84 +540,6 @@ public struct SyncedLyricsPanelView: View {
                 .accessibilityLabel("Configurar fuentes de letras")
             }
         }
-    }
-}
-
-// MARK: - Word-by-word Animated Line (Feathered Sweep + Glow Room)
-
-private struct WordSyncedLineView: View {
-    let line: LyricLine
-    let positionMs: Int64
-    let textColor: Color
-    let accentGlow: Color
-    let alignment: HorizontalAlignment
-    let fontSize: CGFloat
-    let isActive: Bool
-    let isPast: Bool
-    let reduceMotion: Bool
-
-    var body: some View {
-        FlowLyricLayout(
-            horizontalAlignment: alignment,
-            horizontalSpacing: (fontSize * 0.25).rounded(),
-            verticalSpacing: (fontSize * 0.14).rounded()
-        ) {
-            ForEach(Array(line.words.enumerated()), id: \.offset) { idx, word in
-                let progress: CGFloat = isPast && !isActive
-                    ? 1.0
-                    : CGFloat(line.wordProgress(index: idx, positionMs: positionMs))
-                let lift: CGFloat = (!isActive || reduceMotion)
-                    ? 0
-                    : CGFloat(line.wordLift(index: idx, positionMs: positionMs))
-                let isActiveWord = isActive && progress > 0 && progress < 1
-                let isHeld = isActiveWord && (word.endMs - word.startMs) >= 950
-
-                wordView(word: word, progress: progress, lift: lift, isHeld: isHeld)
-            }
-        }
-        // GLOW_ROOM + lift headroom so shadows and lifted glyphs never clip at row edges
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-    }
-
-    @ViewBuilder
-    private func wordView(word: LyricWord, progress: CGFloat, lift: CGFloat, isHeld: Bool) -> some View {
-        let baseText = Text(word.text)
-            .font(.system(size: fontSize, weight: .bold))
-
-        baseText
-            .foregroundStyle(textColor.opacity(0.45))
-            .overlay {
-                if progress >= 0.999 {
-                    baseText
-                        .foregroundStyle(textColor)
-                        .shadow(
-                            color: isHeld ? accentGlow.opacity(0.62) : .clear,
-                            radius: isHeld ? 6 : 0
-                        )
-                } else if progress > 0.001 {
-                    let featherRatio: CGFloat = isActive ? 0.28 : 0.0
-                    let head = progress * (1.0 + featherRatio)
-                    baseText
-                        .foregroundStyle(textColor)
-                        .shadow(
-                            color: isHeld ? accentGlow.opacity(0.62) : .clear,
-                            radius: isHeld ? 6 : 0
-                        )
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .white, location: max(0, head - featherRatio)),
-                                    .init(color: .clear, location: min(1, head))
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                }
-            }
-            .offset(y: reduceMotion ? 0 : -lift * 2.2)
-            .scaleEffect(reduceMotion ? 1.0 : (1.0 + lift * (isHeld ? 0.05 : 0.025)))
     }
 }
 

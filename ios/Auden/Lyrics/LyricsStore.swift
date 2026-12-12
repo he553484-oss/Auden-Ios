@@ -60,7 +60,11 @@ public final class LyricsPreferences: ObservableObject {
         }
 
         self.globalOffsetMs = defaults.integer(forKey: Keys.globalOffsetMs)
-        self.prioritizeSyllableSync = defaults.bool(forKey: Keys.prioritizeSyllableSync)
+        if defaults.object(forKey: Keys.prioritizeSyllableSync) != nil {
+            self.prioritizeSyllableSync = defaults.bool(forKey: Keys.prioritizeSyllableSync)
+        } else {
+            self.prioritizeSyllableSync = true
+        }
     }
 
     public func toggleSource(_ source: LyricsSource) {
@@ -233,7 +237,11 @@ public final class ActiveLyricsController: ObservableObject {
     @Published public private(set) var songOwnOffsetMs: Int?
     @Published public var perSongOffsetChosen = false
     @Published public private(set) var statusError: String?
+    @Published public private(set) var isNativeWordSynced = false
+    @Published public private(set) var isAutoEstimated = false
 
+    private var rawActiveResult: LyricsResult?
+    private weak var boundPlayer: AudioPlayerEngine?
     private var cachedResults: [LyricsSource: LyricsResult] = [:]
     private var activeTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
@@ -254,6 +262,7 @@ public final class ActiveLyricsController: ObservableObject {
         store: LyricsStore = .shared
     ) {
         let resolvedPlayer = player ?? AudioPlayerEngine.shared
+        self.boundPlayer = resolvedPlayer
         self.preferences = preferences ?? LyricsPreferences.shared
         self.store = store
 
@@ -267,6 +276,15 @@ public final class ActiveLyricsController: ObservableObject {
                 self?.onSongChanged(song)
             }
             .store(in: &cancellables)
+
+        resolvedPlayer.$duration
+            .map { Int64(($0 * 1000.0).rounded()) }
+            .removeDuplicates { abs($0 - $1) < 1000 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] durationMs in
+                self?.onTrackDurationUpdated(durationMs)
+            }
+            .store(in: &cancellables)
     }
 
     public func onSongChanged(_ song: Song?) {
@@ -275,6 +293,9 @@ public final class ActiveLyricsController: ObservableObject {
         providerStates.removeAll()
         downloadingProviders.removeAll()
         statusError = nil
+        rawActiveResult = nil
+        isNativeWordSynced = false
+        isAutoEstimated = false
 
         guard let song else {
             currentKey = nil
@@ -295,8 +316,32 @@ public final class ActiveLyricsController: ObservableObject {
         loadSongLyrics(song: song, key: key)
     }
 
+    private func currentTrackDurationMs(for song: Song? = nil) -> Int64 {
+        let player = boundPlayer ?? AudioPlayerEngine.shared
+        let activeSong = song ?? player.currentSong
+        let songMs = activeSong?.durationMillis ?? 0
+        let playerMs = Int64((player.duration * 1000.0).rounded())
+        return max(songMs, playerMs)
+    }
+
+    private func applyDisplayResult(_ raw: LyricsResult, durationOverrideMs: Int64? = nil) {
+        rawActiveResult = raw
+        let trackDurationMs = max(durationOverrideMs ?? 0, currentTrackDurationMs())
+        let display = LyricsRepository.enrichForDisplay(raw, trackDurationMs: trackDurationMs)
+        lines = display.lines
+        currentSource = display.source
+        isNativeWordSynced = display.isNativeWordSynced
+        isAutoEstimated = display.isAutoEstimated
+    }
+
+    private func onTrackDurationUpdated(_ durationMs: Int64) {
+        guard durationMs >= 15_000, let raw = rawActiveResult, !raw.isSynced else { return }
+        applyDisplayResult(raw, durationOverrideMs: durationMs)
+    }
+
     public func refresh(forceNetwork: Bool = false) {
-        guard let song = AudioPlayerEngine.shared.currentSong else { return }
+        let player = boundPlayer ?? AudioPlayerEngine.shared
+        guard let song = player.currentSong else { return }
         let key = LyricsStore.key(for: song)
         if forceNetwork {
             cachedResults.removeAll()
@@ -315,10 +360,9 @@ public final class ActiveLyricsController: ObservableObject {
 
             if !skipStored, let chosen = try? self.store.active(songKey: key) {
                 guard !Task.isCancelled, self.currentKey == key else { return }
-                self.lines = chosen.result.lines
-                self.currentSource = chosen.provider
                 self.cachedResults[chosen.provider] = chosen.result
                 self.providerStates[chosen.provider] = .found
+                self.applyDisplayResult(chosen.result)
                 self.isLoading = false
                 return
             }
@@ -329,10 +373,9 @@ public final class ActiveLyricsController: ObservableObject {
                let embedded = EmbeddedLyricsReader.read(fileURL: fileUrl),
                let result = LyricsRepository.finalize(source: embedded.source, artifact: embedded) {
                 guard !Task.isCancelled, self.currentKey == key else { return }
-                self.lines = result.lines
-                self.currentSource = result.source
                 self.cachedResults[result.source] = result
                 self.providerStates[result.source] = .found
+                self.applyDisplayResult(result)
                 if EmbeddedLyricsReader.isSynced(result.lines) {
                     self.isLoading = false
                     return
@@ -342,7 +385,7 @@ public final class ActiveLyricsController: ObservableObject {
             let sources = self.preferences.enabledSources
             let order = self.preferences.sourceOrder
             let prioritize = self.preferences.prioritizeSyllableSync
-            let durationMs = song.durationMillis > 0 ? song.durationMillis : 0
+            let durationMs = self.currentTrackDurationMs(for: song)
 
             let networkResult = await LyricsRepository.shared.lookup(
                 videoId: song.videoId,
@@ -365,10 +408,9 @@ public final class ActiveLyricsController: ObservableObject {
             self.isLoading = false
 
             if let networkResult {
-                self.lines = networkResult.lines
-                self.currentSource = networkResult.source
                 self.cachedResults[networkResult.source] = networkResult
                 self.providerStates[networkResult.source] = .found
+                self.applyDisplayResult(networkResult)
                 if let artifact = networkResult.artifact {
                     try? self.store.save(songKey: key, artifact: artifact, makeActive: false)
                     self.reloadStoredMetadata(songKey: key)
@@ -380,12 +422,12 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     public func selectProvider(_ provider: LyricsSource) {
-        guard let song = AudioPlayerEngine.shared.currentSong else { return }
+        let player = boundPlayer ?? AudioPlayerEngine.shared
+        guard let song = player.currentSong else { return }
         let key = LyricsStore.key(for: song)
 
         if let cached = cachedResults[provider] {
-            lines = cached.lines
-            currentSource = provider
+            applyDisplayResult(cached)
             statusError = nil
             try? store.setActive(songKey: key, provider: provider)
             return
@@ -393,8 +435,7 @@ public final class ActiveLyricsController: ObservableObject {
 
         if let stored = try? store.variant(songKey: key, provider: provider) {
             cachedResults[provider] = stored.result
-            lines = stored.result.lines
-            currentSource = provider
+            applyDisplayResult(stored.result)
             providerStates[provider] = .found
             statusError = nil
             try? store.setActive(songKey: key, provider: provider)
@@ -405,7 +446,7 @@ public final class ActiveLyricsController: ObservableObject {
         isLoading = true
 
         Task {
-            let durationMs = song.durationMillis > 0 ? song.durationMillis : 0
+            let durationMs = self.currentTrackDurationMs(for: song)
             let artifact = await LyricsRepository.shared.fetchSingle(
                 source: provider,
                 videoId: song.videoId,
@@ -419,8 +460,7 @@ public final class ActiveLyricsController: ObservableObject {
             if let artifact, let result = LyricsRepository.finalize(source: provider, artifact: artifact) {
                 self.cachedResults[provider] = result
                 self.providerStates[provider] = .found
-                self.lines = result.lines
-                self.currentSource = provider
+                self.applyDisplayResult(result)
                 self.statusError = nil
                 try? self.store.save(songKey: key, artifact: artifact, makeActive: true)
                 self.reloadStoredMetadata(songKey: key)
@@ -431,7 +471,8 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     public func downloadProvider(_ provider: LyricsSource) {
-        guard let song = AudioPlayerEngine.shared.currentSong else { return }
+        let player = boundPlayer ?? AudioPlayerEngine.shared
+        guard let song = player.currentSong else { return }
         let key = LyricsStore.key(for: song)
         if let existing = cachedResults[provider]?.artifact {
             try? store.save(songKey: key, artifact: existing, makeActive: true)
@@ -442,7 +483,7 @@ public final class ActiveLyricsController: ObservableObject {
         downloadingProviders.insert(provider)
         Task {
             defer { self.downloadingProviders.remove(provider) }
-            let durationMs = song.durationMillis > 0 ? song.durationMillis : 0
+            let durationMs = self.currentTrackDurationMs(for: song)
             guard let artifact = await LyricsRepository.shared.fetchSingle(
                 source: provider,
                 videoId: song.videoId,
@@ -473,7 +514,8 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     public func importLyricsFile(url: URL) {
-        guard let song = AudioPlayerEngine.shared.currentSong else { return }
+        let player = boundPlayer ?? AudioPlayerEngine.shared
+        guard let song = player.currentSong else { return }
         let key = LyricsStore.key(for: song)
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -500,8 +542,7 @@ public final class ActiveLyricsController: ObservableObject {
 
         guard let artifact, let result = LyricsRepository.finalize(source: artifact.source, artifact: artifact) else { return }
         cachedResults[result.source] = result
-        lines = result.lines
-        currentSource = result.source
+        applyDisplayResult(result)
         providerStates[result.source] = .found
         statusError = nil
         try? store.save(songKey: key, artifact: result.artifact ?? artifact, makeActive: true)

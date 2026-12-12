@@ -193,7 +193,7 @@ public final class ScrobblingService: ObservableObject {
     }
 
     private func observePlayback() {
-        Publishers.CombineLatest3(player.$timeline, player.$currentIndex, player.$currentTime)
+        Publishers.CombineLatest3(player.$timeline, player.$currentIndex, player.positionSubject)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _, currentTime in
                 self?.evaluatePlayback(currentTime: currentTime)

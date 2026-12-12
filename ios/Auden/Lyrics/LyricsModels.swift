@@ -130,14 +130,24 @@ public struct LyricsResult: Equatable, Sendable {
     public let source: LyricsSource
     public let lines: [LyricLine]
     public let artifact: LyricsArtifact?
+    public let isNativeWordSynced: Bool
+    public let isAutoEstimated: Bool
 
     public var isWordSynced: Bool { lines.contains { $0.isWordSynced } }
     public var isSynced: Bool { lines.contains { $0.timeMs > 0 } }
 
-    public init(source: LyricsSource, lines: [LyricLine], artifact: LyricsArtifact? = nil) {
+    public init(
+        source: LyricsSource,
+        lines: [LyricLine],
+        artifact: LyricsArtifact? = nil,
+        isNativeWordSynced: Bool? = nil,
+        isAutoEstimated: Bool = false
+    ) {
         self.source = source
         self.lines = lines
         self.artifact = artifact
+        self.isNativeWordSynced = isNativeWordSynced ?? lines.contains { $0.isWordSynced }
+        self.isAutoEstimated = isAutoEstimated
     }
 }
 
@@ -371,6 +381,61 @@ public struct LyricLine: Equatable, Identifiable, Sendable {
         let word = words[index]
         if word.text.isEmpty { return 0 }
         return min(max(word.charsSungAt(positionMs) / Float(word.text.count), 0), 1)
+    }
+
+    public func wordUTF16Ranges() -> [NSRange] {
+        guard !words.isEmpty else { return [] }
+        var offset = text.startIndex
+        var ranges: [NSRange] = []
+        ranges.reserveCapacity(words.count)
+        for word in words {
+            let foundRange = text.range(of: word.text, range: offset..<text.endIndex)
+            let wordStartIndex = foundRange?.lowerBound ?? offset
+            let endIndex: String.Index
+            if let foundRange {
+                endIndex = foundRange.upperBound
+            } else {
+                let remaining = text.distance(from: wordStartIndex, to: text.endIndex)
+                endIndex = text.index(wordStartIndex, offsetBy: Swift.min(word.text.count, remaining))
+            }
+            ranges.append(NSRange(wordStartIndex..<endIndex, in: text))
+            offset = endIndex
+        }
+        return ranges
+    }
+
+    public func revealedUTF16Position(at positionMs: Int64, wordRanges: [NSRange]) -> Double {
+        let totalUTF16 = Double(text.utf16.count)
+        if words.isEmpty {
+            return positionMs >= timeMs ? totalUTF16 : 0
+        }
+        let ranges = wordRanges.count == words.count ? wordRanges : wordUTF16Ranges()
+        for (idx, word) in words.enumerated() {
+            let range = ranges[idx]
+            let startU16 = Double(range.location)
+            let lenU16 = Double(range.length)
+            let endU16 = startU16 + lenU16
+
+            if positionMs < word.startMs {
+                return startU16
+            }
+            if positionMs < word.endMs {
+                if word.text.isEmpty { return startU16 }
+                let charRatio = Double(word.charsSungAt(positionMs)) / Double(word.text.count)
+                let clamped = Swift.min(Swift.max(charRatio, 0), 1)
+                return startU16 + clamped * lenU16
+            }
+            if idx + 1 < words.count {
+                let nextWord = words[idx + 1]
+                if positionMs < nextWord.startMs {
+                    let nextStartU16 = Double(ranges[idx + 1].location)
+                    let pause = Swift.max(Int64(1), nextWord.startMs - word.endMs)
+                    let through = Swift.min(Swift.max(Double(positionMs - word.endMs) / Double(pause), 0), 1)
+                    return endU16 + through * Swift.max(0, nextStartU16 - endU16)
+                }
+            }
+        }
+        return totalUTF16
     }
 }
 

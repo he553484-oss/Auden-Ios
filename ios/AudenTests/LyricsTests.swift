@@ -232,4 +232,92 @@ final class LyricsTests: XCTestCase {
         XCTAssertLessThan(singable[1].timeMs, singable[2].timeMs)
         XCTAssertTrue(singable.allSatisfy { !$0.words.isEmpty })
     }
+
+    // MARK: - 120Hz Clock, Native Sync Provenance & UTF-16 Math
+
+    func testMonotonicLyricClockAdvanceSlewAndSeek() {
+        let clock = MonotonicLyricClock()
+        XCTAssertEqual(clock.advance(frameTimestamp: 1.0, reportedMs: 1000, isPlaying: true, playbackRate: 1.0, discontinuity: 0), 1000)
+
+        let next1x = clock.advance(frameTimestamp: 1.016, reportedMs: 1010, isPlaying: true, playbackRate: 1.0, discontinuity: 0)
+        XCTAssertEqual(next1x, 1016)
+
+        let nextSpeed = clock.advance(frameTimestamp: 1.036, reportedMs: 1046, isPlaying: true, playbackRate: 1.5, discontinuity: 0)
+        XCTAssertGreaterThanOrEqual(nextSpeed, 1045)
+
+        let beforeJitter = clock.currentMs
+        let afterJitter = clock.advance(frameTimestamp: 1.052, reportedMs: beforeJitter - 45, isPlaying: true, playbackRate: 1.0, discontinuity: 0)
+        XCTAssertGreaterThanOrEqual(afterJitter, beforeJitter)
+
+        let snapped = clock.advance(frameTimestamp: 1.068, reportedMs: 5000, isPlaying: true, playbackRate: 1.0, discontinuity: 0)
+        XCTAssertEqual(snapped, 5000)
+
+        let sought = clock.advance(frameTimestamp: 1.084, reportedMs: 1200, isPlaying: true, playbackRate: 1.0, discontinuity: 1)
+        XCTAssertEqual(sought, 1200)
+    }
+
+    func testLyricsRepositoryFinalizePreservesNativeWordSyncStatus() throws {
+        let lrcLines = [
+            LyricLine(timeMs: 1000, text: "Uno dos tres"),
+            LyricLine(timeMs: 4000, text: "Cuatro cinco")
+        ]
+        let lrcArtifact = LyricsArtifact(source: .lrclib, format: .lrc, content: "[00:01.00]Uno dos tres", lines: lrcLines)
+        let finalizedLrc = try XCTUnwrap(LyricsRepository.finalize(source: .lrclib, artifact: lrcArtifact))
+        XCTAssertFalse(finalizedLrc.isWordSynced)
+        XCTAssertFalse(finalizedLrc.isNativeWordSynced)
+        XCTAssertFalse(finalizedLrc.isAutoEstimated)
+
+        let displayLrc = LyricsRepository.enrichForDisplay(finalizedLrc, trackDurationMs: 180_000)
+        XCTAssertTrue(displayLrc.isWordSynced)
+        XCTAssertFalse(displayLrc.isNativeWordSynced)
+        XCTAssertFalse(displayLrc.isAutoEstimated)
+
+        let plainArtifact = LyricsArtifact(
+            source: .genius,
+            format: .lrc,
+            content: "Plain line one\nPlain line two",
+            lines: [LyricLine(timeMs: 0, text: "Plain line one"), LyricLine(timeMs: 0, text: "Plain line two")]
+        )
+        let finalizedPlain = try XCTUnwrap(LyricsRepository.finalize(source: .genius, artifact: plainArtifact))
+        let estimatedPlain = LyricsRepository.enrichForDisplay(finalizedPlain, trackDurationMs: 180_000)
+        XCTAssertTrue(estimatedPlain.isSynced)
+        XCTAssertTrue(estimatedPlain.isWordSynced)
+        XCTAssertFalse(estimatedPlain.isNativeWordSynced)
+        XCTAssertTrue(estimatedPlain.isAutoEstimated)
+
+        let nativeWord = LyricWord(startMs: 1000, endMs: 1500, text: "Hello")
+        let ttmlArtifact = LyricsArtifact(
+            source: .betterLyrics,
+            format: .ttml,
+            content: "<tt/>",
+            lines: [LyricLine(timeMs: 1000, text: "Hello", words: [nativeWord])]
+        )
+        let finalizedTtml = try XCTUnwrap(LyricsRepository.finalize(source: .betterLyrics, artifact: ttmlArtifact))
+        XCTAssertTrue(finalizedTtml.isWordSynced)
+        XCTAssertTrue(finalizedTtml.isNativeWordSynced)
+        XCTAssertFalse(finalizedTtml.isAutoEstimated)
+    }
+
+    func testRevealedUTF16PositionMath() {
+        let line = LyricLine(
+            timeMs: 1000,
+            text: "Canción 👋 solo",
+            words: [
+                LyricWord(startMs: 1000, endMs: 2000, text: "Canción"),
+                LyricWord(startMs: 2000, endMs: 2400, text: "👋"),
+                LyricWord(startMs: 2600, endMs: 3200, text: "solo")
+            ]
+        )
+        let ranges = line.wordUTF16Ranges()
+        XCTAssertEqual(ranges.count, 3)
+        XCTAssertEqual(ranges[0], NSRange(location: 0, length: 7))
+        XCTAssertEqual(ranges[1], NSRange(location: 8, length: 2))
+        XCTAssertEqual(ranges[2], NSRange(location: 11, length: 4))
+
+        XCTAssertEqual(line.revealedUTF16Position(at: 800, wordRanges: ranges), 0.0, accuracy: 0.001)
+        XCTAssertEqual(line.revealedUTF16Position(at: 1500, wordRanges: ranges), 3.5, accuracy: 0.001)
+        XCTAssertEqual(line.revealedUTF16Position(at: 2200, wordRanges: ranges), 9.0, accuracy: 0.001)
+        XCTAssertEqual(line.revealedUTF16Position(at: 2500, wordRanges: ranges), 10.5, accuracy: 0.001)
+        XCTAssertEqual(line.revealedUTF16Position(at: 3500, wordRanges: ranges), Double("Canción 👋 solo".utf16.count), accuracy: 0.001)
+    }
 }

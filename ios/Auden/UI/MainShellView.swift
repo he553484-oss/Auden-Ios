@@ -221,7 +221,7 @@ private struct MiniPlayerContent: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MiniPlayerPressStyle())
             .accessibilityLabel("Mini reproductor")
 
             HStack(spacing: AudenMetrics.miniTransportGap) {
@@ -298,6 +298,50 @@ private struct MiniPlayerContent: View {
     }
 }
 
+private struct MiniPlayerPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+private struct MiniProgressHairline: View {
+    let player: AudioPlayerEngine
+    let tint: Color
+    @State private var fraction: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(tint.opacity(0.14))
+                    .frame(height: 2)
+                Capsule()
+                    .fill(tint.opacity(0.68))
+                    .frame(width: max(2, w * CGFloat(fraction)), height: 2)
+            }
+        }
+        .frame(height: 2)
+        .onAppear { updateFraction(position: player.livePositionSeconds(), total: player.duration) }
+        .onReceive(player.positionSubject) { time in
+            updateFraction(position: time, total: player.duration)
+        }
+        .onReceive(player.$duration) { total in
+            updateFraction(position: player.livePositionSeconds(), total: total)
+        }
+    }
+
+    private func updateFraction(position: TimeInterval, total: TimeInterval) {
+        let next = total > 0.5 ? min(max(position / total, 0), 1) : 0
+        if abs(next - fraction) > 0.002 {
+            fraction = next
+        }
+    }
+}
+
 /// Pill mini player for iOS < 26 (Android: `RoundedCornerShape(percent = 50)`, 0.5dp white 10% border).
 private struct MiniPlayerPill: View {
     @ObservedObject var player: AudioPlayerEngine
@@ -308,6 +352,11 @@ private struct MiniPlayerPill: View {
         MiniPlayerContent(player: player, colors: colors, compact: false, open: open)
             .padding(.horizontal, AudenMetrics.miniPadH)
             .padding(.vertical, AudenMetrics.miniPadV)
+            .overlay(alignment: .bottom) {
+                MiniProgressHairline(player: player, tint: colors.onBackground)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 2)
+            }
             .audenGlass(
                 in: Capsule(),
                 solidFill: colors.surface,

@@ -20,7 +20,7 @@ public struct HomeRootView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 headerRow
                 djHomeBanner
 
@@ -165,7 +165,7 @@ public struct ExploreRootView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: 22) {
                 Text("Explorar")
                     .audenFont(.displayLarge)
                     .foregroundStyle(colors.onBackground)
@@ -740,6 +740,7 @@ public struct ReleaseDetailPreviewView: View {
         ZStack {
             FullCoverBlurredBackdrop(
                 image: artworkController.image,
+                blurredImage: artworkController.blurredImage,
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,

@@ -3,6 +3,7 @@
 
 import Accelerate
 import AVFoundation
+import Combine
 import Foundation
 import MediaPlayer
 import UIKit
@@ -22,13 +23,32 @@ public final class AudioPlayerEngine: ObservableObject {
     @Published public private(set) var timeline: [Song] = []
     @Published public private(set) var currentIndex: Int = -1
     @Published public private(set) var playbackState: PlaybackState = .idle
-    @Published public private(set) var currentTime: TimeInterval = 0 {
-        didSet { lastSyncUptime = ProcessInfo.processInfo.systemUptime }
+    public private(set) var currentTime: TimeInterval = 0 {
+        didSet {
+            lastSyncUptime = ProcessInfo.processInfo.systemUptime
+            positionSubject.send(currentTime)
+        }
     }
     @Published public private(set) var duration: TimeInterval = 0
+    public let positionSubject = CurrentValueSubject<TimeInterval, Never>(0)
+    public private(set) var discontinuityCount: Int = 0
     private var lastSyncUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
 
     public func livePositionSeconds() -> TimeInterval {
+        if let fallbackPlayer {
+            let secs = CMTimeGetSeconds(fallbackPlayer.currentTime())
+            if secs.isFinite && secs >= 0 {
+                return duration > 0 ? min(duration, secs) : secs
+            }
+        }
+        if isPlaying,
+           let nodeTime = activeDeck.lastRenderTime,
+           let playerTime = activeDeck.playerTime(forNodeTime: nodeTime),
+           activeSampleRate > 0 {
+            let playedFrames = scheduleBaseFrame + playerTime.sampleTime
+            let secs = max(0, Double(playedFrames) / activeSampleRate)
+            return duration > 0 ? min(duration, secs) : secs
+        }
         guard isPlaying else { return currentTime }
         let elapsed = max(0, ProcessInfo.processInfo.systemUptime - lastSyncUptime)
         let est = currentTime + elapsed * Double(playbackSpeed)
@@ -109,6 +129,7 @@ public final class AudioPlayerEngine: ObservableObject {
     private var tickerTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var prefetchedStreamVideoId: String?
     private var cachedArtworkImage: (url: String, image: UIImage)?
 
     // Skip silence state
@@ -438,6 +459,7 @@ public final class AudioPlayerEngine: ObservableObject {
 
     public func seek(to seconds: TimeInterval) {
         let clamped = min(max(seconds, 0), max(duration, 0))
+        discontinuityCount &+= 1
         currentTime = clamped
         if let fallbackPlayer {
             fallbackPlayer.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
@@ -467,6 +489,7 @@ public final class AudioPlayerEngine: ObservableObject {
         deckB.volume = 1.0
         isCrossfading = false
         isGaplessScheduled = false
+        prefetchedStreamVideoId = nil
         silenceRunSeconds = 0
         isSkippingSilenceNow = false
 
@@ -477,6 +500,7 @@ public final class AudioPlayerEngine: ObservableObject {
 
         AudioSessionHelper.configurePlaybackSession()
         activeGeneration += 1
+        discontinuityCount &+= 1
         let generation = activeGeneration
         playbackState = .loading
         currentTime = 0
@@ -633,6 +657,7 @@ public final class AudioPlayerEngine: ObservableObject {
             duration = Double(activeTotalFrames) / max(1, activeSampleRate)
             isGaplessScheduled = false
             activeGeneration += 1
+            discontinuityCount &+= 1
             publishNowPlayingInfo()
             prefetchNextTrackIfNeeded()
             Task { await appendAutoplayIfNeeded() }
@@ -756,9 +781,18 @@ public final class AudioPlayerEngine: ObservableObject {
         // 2. Update elapsed time
         if let fallbackPlayer {
             let secs = CMTimeGetSeconds(fallbackPlayer.currentTime())
-            if secs.isFinite { currentTime = max(0, secs) }
+            if secs.isFinite && secs >= 0 { currentTime = secs }
             if let itemDur = fallbackPlayer.currentItem?.duration, itemDur.isNumeric {
-                duration = CMTimeGetSeconds(itemDur)
+                let d = CMTimeGetSeconds(itemDur)
+                if d.isFinite && d > 0 && abs(d - duration) > 0.25 {
+                    duration = d
+                }
+            }
+            if duration > 0 && (duration - currentTime) <= 15,
+               let nextSong = nextCandidateSong(),
+               prefetchedStreamVideoId != nextSong.videoId {
+                prefetchedStreamVideoId = nextSong.videoId
+                Task { _ = try? await MultiSourceStreamResolver.resolve(for: nextSong) }
             }
             return
         }
@@ -822,6 +856,7 @@ public final class AudioPlayerEngine: ObservableObject {
         activeDeckIsA.toggle()
         currentIndex += 1
         activeGeneration += 1
+        discontinuityCount &+= 1
 
         let nextFile = prepared.file
         activeFile = nextFile
