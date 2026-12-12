@@ -868,8 +868,11 @@ private struct AutoMixGlyph: View {
     var body: some View {
         ZStack {
             Circle()
-                .strokeBorder(active ? Color.black.opacity(0.45) : Color.white.opacity(0.55), lineWidth: 1.8)
                 .fill(active ? Color.black.opacity(0.18) : Color.white.opacity(0.18))
+                .overlay(
+                    Circle()
+                        .strokeBorder(active ? Color.black.opacity(0.45) : Color.white.opacity(0.55), lineWidth: 1.8)
+                )
                 .frame(width: 12, height: 12)
                 .offset(x: -3.5)
             Circle()
