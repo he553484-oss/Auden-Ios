@@ -488,24 +488,29 @@ public final class DownloadManager: ObservableObject {
                 prioritizeSyllableSync: prioritizeWord
             )
 
-            // Resolve & download audio (YouTube M4A -> fallback formats -> MultiSource -> HLS export)
+            // Resolve & download audio (YouTube M4A + Zemer/PoToken -> HLS audio segments -> MultiSource)
             var resolved = try await resolveDownloadStream(for: song, maxKbps: maxKbps)
             let tempFile = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString).part")
             defer { try? fileManager.removeItem(at: tempFile) }
 
             var sourceExt = Self.extensionFromMime(resolved.mimeType)
             var workingURL = tempFile
-            let isHls = resolved.mimeType.localizedCaseInsensitiveContains("mpegurl")
+            let isHls = resolved.isHLS
+                || resolved.mimeType.localizedCaseInsensitiveContains("mpegurl")
                 || resolved.url.pathExtension.lowercased() == "m3u8"
                 || resolved.url.absoluteString.localizedCaseInsensitiveContains(".m3u8")
             var hlsM4aURL: URL?
             if isHls {
                 let hlsM4a = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString)-hls.m4a")
                 hlsM4aURL = hlsM4a
-                try await exportHlsToM4a(url: resolved.url, headers: resolved.headers, to: hlsM4a)
+                try await downloadHlsAudioStream(stream: resolved, toM4aURL: hlsM4a) { [weak self] fraction in
+                    Task { @MainActor [weak self] in
+                        self?.updateState(videoId: song.videoId, state: .running(fraction: fraction))
+                    }
+                }
                 workingURL = hlsM4a
                 sourceExt = "m4a"
-                updateState(videoId: song.videoId, state: .running(fraction: 0.9))
+                updateState(videoId: song.videoId, state: .running(fraction: 0.95))
             } else {
                 try await downloadChunkedStream(
                     song: song,
@@ -687,13 +692,128 @@ public final class DownloadManager: ObservableObject {
     }
 
     private func resolveDownloadStream(for song: Song, maxKbps: Int) async throws -> ResolvedStream {
+        do {
+            let preferred = try await MultiSourceStreamResolver.resolve(for: song)
+            if preferred.kbps <= maxKbps || maxKbps == Int.max {
+                return preferred
+            }
+        } catch {
+            // Fall through to explicit YouTube ladder attempts
+        }
         if let m4a = try? await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: true) {
             return m4a
         }
-        if let anyYt = try? await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: false) {
-            return anyYt
+        return try await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: maxKbps, requireM4a: false)
+    }
+
+    private func downloadHlsAudioStream(
+        stream: ResolvedStream,
+        toM4aURL outputURL: URL,
+        onProgress: @escaping @Sendable (Float) -> Void
+    ) async throws {
+        var playlistURL = stream.url
+        var playlistText = try await fetchPlaylistText(url: playlistURL, headers: stream.headers)
+
+        // If this is a master playlist, unwrap audio playlist first
+        if playlistText.contains("#EXT-X-STREAM-INF:") || playlistText.contains("#EXT-X-MEDIA:") {
+            if let extracted = StreamResolver.extractAudioPlaylistURL(from: playlistText, baseURL: playlistURL) {
+                playlistURL = extracted
+                playlistText = try await fetchPlaylistText(url: playlistURL, headers: stream.headers)
+            }
         }
-        return try await MultiSourceStreamResolver.resolve(for: song)
+
+        let (initURL, segmentURLs, usesTs) = Self.parseHlsMediaPlaylist(playlistText, baseURL: playlistURL)
+        if segmentURLs.isEmpty {
+            try await exportHlsToM4a(url: playlistURL, headers: stream.headers, to: outputURL)
+            onProgress(0.95)
+            return
+        }
+
+        let ext = usesTs ? "ts" : "mp4"
+        let combinedTemp = Self.tempStagingURL.appendingPathComponent("\(stream.videoId)-\(UUID().uuidString)-hlsraw.\(ext)")
+        defer { try? fileManager.removeItem(at: combinedTemp) }
+
+        fileManager.createFile(atPath: combinedTemp.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: combinedTemp)
+
+        var totalUnits = segmentURLs.count + (initURL != nil ? 1 : 0)
+        var doneUnits = 0
+
+        do {
+            if let initURL {
+                let initData = try await fetchSegmentBytes(url: initURL, headers: stream.headers)
+                try handle.write(contentsOf: initData)
+                doneUnits += 1
+                onProgress(0.90 * Float(doneUnits) / Float(max(1, totalUnits)))
+            }
+
+            for segURL in segmentURLs {
+                try Task.checkCancellation()
+                let segData = try await fetchSegmentBytes(url: segURL, headers: stream.headers)
+                try handle.write(contentsOf: segData)
+                doneUnits += 1
+                onProgress(0.90 * Float(doneUnits) / Float(max(1, totalUnits)))
+            }
+            try handle.close()
+        } catch {
+            try? handle.close()
+            // Direct AVAssetExportSession fallback in case playlist uses AES/encrypted segments
+            try await exportHlsToM4a(url: playlistURL, headers: stream.headers, to: outputURL)
+            onProgress(0.95)
+            return
+        }
+
+        if (try? await Mp4MediaTagger.exportToM4a(sourceURL: combinedTemp, destinationURL: outputURL)) == nil {
+            try await exportHlsToM4a(url: playlistURL, headers: stream.headers, to: outputURL)
+        }
+        onProgress(0.95)
+    }
+
+    private func fetchPlaylistText(url: URL, headers: [String: String]) async throws -> String {
+        var req = URLRequest(url: url)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code), let text = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: "AudenDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Error HTTP \(code) en playlist HLS"])
+        }
+        return text
+    }
+
+    private func fetchSegmentBytes(url: URL, headers: [String: String]) async throws -> Data {
+        var req = URLRequest(url: url)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code), !data.isEmpty else {
+            throw NSError(domain: "AudenDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Error HTTP \(code) en segmento HLS"])
+        }
+        return data
+    }
+
+    private nonisolated static func parseHlsMediaPlaylist(
+        _ playlist: String,
+        baseURL: URL
+    ) -> (initURL: URL?, segmentURLs: [URL], usesTs: Bool) {
+        var initURL: URL?
+        var segments: [URL] = []
+        var usesTs = false
+
+        let lines = playlist.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        for line in lines where !line.isEmpty {
+            if line.hasPrefix("#EXT-X-MAP:"),
+               let r = line.range(of: "URI=\""),
+               let end = line[r.upperBound...].firstIndex(of: "\"") {
+                let raw = String(line[r.upperBound..<end])
+                initURL = URL(string: raw, relativeTo: baseURL)?.absoluteURL
+            } else if !line.hasPrefix("#") {
+                if let url = URL(string: line, relativeTo: baseURL)?.absoluteURL {
+                    if url.pathExtension.lowercased() == "ts" { usesTs = true }
+                    segments.append(url)
+                }
+            }
+        }
+        return (initURL, segments, usesTs)
     }
 
     private func exportHlsToM4a(url: URL, headers: [String: String], to outputURL: URL) async throws {
@@ -718,7 +838,8 @@ public final class DownloadManager: ObservableObject {
         to destinationFile: URL,
         onProgress: @escaping @Sendable (Float) -> Void
     ) async throws {
-        guard let total = try? await fetchContentLength(stream: stream), total > 0 else {
+        var totalOpt = try? await fetchContentLength(stream: stream)
+        guard var total = totalOpt, total > 0 else {
             // Direct single-shot download fallback when server doesn't expose Content-Length / Range
             var req = URLRequest(url: stream.url)
             for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
@@ -735,11 +856,11 @@ public final class DownloadManager: ObservableObject {
         }
 
         fileManager.createFile(atPath: destinationFile.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: destinationFile)
+        var handle = try FileHandle(forWritingTo: destinationFile)
         defer { try? handle.close() }
 
         var position: Int64 = 0
-        var reresolved = false
+        var reresolvedCount = 0
 
         while position < total {
             try Task.checkCancellation()
@@ -752,10 +873,18 @@ public final class DownloadManager: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: req)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
-            if (code == 403 || code == 410), !reresolved {
-                reresolved = true
-                await StreamResolver.shared.forgetResolved()
+            if (code == 403 || code == 410), reresolvedCount < 2 {
+                reresolvedCount += 1
+                await StreamResolver.shared.markRefused(videoId: song.videoId, clientName: stream.clientName)
                 stream = try await resolveDownloadStream(for: song, maxKbps: maxKbps)
+                let newTotal = (try? await fetchContentLength(stream: stream)) ?? total
+                if newTotal != total {
+                    // Truncate partial file and restart when client switches format/bitrate
+                    try? handle.truncate(atOffset: 0)
+                    try? handle.seek(toOffset: 0)
+                    position = 0
+                    total = newTotal
+                }
                 continue
             }
 
@@ -770,27 +899,36 @@ public final class DownloadManager: ObservableObject {
     }
 
     private func fetchContentLength(stream: ResolvedStream) async throws -> Int64 {
-        var req = URLRequest(url: stream.url)
-        req.httpMethod = "HEAD"
-        for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
-        if let (_, resp) = try? await URLSession.shared.data(for: req),
-           let http = resp as? HTTPURLResponse,
-           (200...299).contains(http.statusCode),
-           http.expectedContentLength > 0 {
-            return http.expectedContentLength
+        if let known = stream.contentLength ?? StreamResolver.extractClen(from: stream.url), known > 0 {
+            return known
         }
 
-        // Range 0-0 probe fallback
+        let isGooglevideo = stream.url.host?.lowercased().hasSuffix("googlevideo.com") == true
+        if !isGooglevideo {
+            var req = URLRequest(url: stream.url)
+            req.httpMethod = "HEAD"
+            for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               http.expectedContentLength > 0 {
+                return http.expectedContentLength
+            }
+        }
+
+        // Bounded 32 KB Range probe (googlevideo blocks HEAD and large fake probes)
         var probe = URLRequest(url: stream.url)
         for (k, v) in stream.headers { probe.setValue(v, forHTTPHeaderField: k) }
-        probe.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        probe.setValue("bytes=0-32767", forHTTPHeaderField: "Range")
         let (_, resp) = try await URLSession.shared.data(for: probe)
         guard let http = resp as? HTTPURLResponse else {
             throw NSError(domain: "AudenDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Sin respuesta del servidor"])
         }
+        guard (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "AudenDownload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Error HTTP \(http.statusCode) en sonda de descarga"])
+        }
         if let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
-           let slash = contentRange.lastIndex(of: "/"),
-           let parsed = Int64(contentRange[contentRange.index(after: slash)...]), parsed > 0 {
+           let parsed = StreamResolver.parseTotalFromContentRange(contentRange) {
             return parsed
         }
         if http.expectedContentLength > 0 {

@@ -33,6 +33,45 @@ public struct PlayerClientProfile: Sendable {
     public let androidSdkVersion: Int?
     public let deviceMake: String?
     public let deviceModel: String?
+    public let platform: String?
+    public let useMusicEndpoint: Bool
+    public let includeUserAgentInContext: Bool
+    public let requiresCipher: Bool
+    public let requiresPoToken: Bool
+
+    public init(
+        clientName: String,
+        clientId: String,
+        clientVersion: String,
+        userAgent: String,
+        origin: String?,
+        osName: String?,
+        osVersion: String?,
+        androidSdkVersion: Int?,
+        deviceMake: String?,
+        deviceModel: String?,
+        platform: String? = nil,
+        useMusicEndpoint: Bool = false,
+        includeUserAgentInContext: Bool = false,
+        requiresCipher: Bool = false,
+        requiresPoToken: Bool = false
+    ) {
+        self.clientName = clientName
+        self.clientId = clientId
+        self.clientVersion = clientVersion
+        self.userAgent = userAgent
+        self.origin = origin
+        self.osName = osName
+        self.osVersion = osVersion
+        self.androidSdkVersion = androidSdkVersion
+        self.deviceMake = deviceMake
+        self.deviceModel = deviceModel
+        self.platform = platform
+        self.useMusicEndpoint = useMusicEndpoint
+        self.includeUserAgentInContext = includeUserAgentInContext
+        self.requiresCipher = requiresCipher
+        self.requiresPoToken = requiresPoToken
+    }
 
     public var referer: String? { origin.map { "\($0)/" } }
 
@@ -42,6 +81,36 @@ public struct PlayerClientProfile: Sendable {
         if let referer { headers["Referer"] = referer }
         return headers
     }
+
+    public static let visionOS01 = PlayerClientProfile(
+        clientName: "VISIONOS",
+        clientId: "101",
+        clientVersion: "0.1",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+        origin: "https://music.youtube.com",
+        osName: "VISION_OS",
+        osVersion: "1.3",
+        androidSdkVersion: nil,
+        deviceMake: "Apple",
+        deviceModel: "RealityDevice14,1",
+        platform: "MOBILE",
+        useMusicEndpoint: true
+    )
+
+    public static let visionOS = PlayerClientProfile(
+        clientName: "VISIONOS",
+        clientId: "101",
+        clientVersion: "1.02",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        origin: "https://music.youtube.com",
+        osName: "visionOS",
+        osVersion: "26.5.23O471",
+        androidSdkVersion: nil,
+        deviceMake: "Apple",
+        deviceModel: "RealityDevice17,1",
+        platform: "MOBILE",
+        useMusicEndpoint: true
+    )
 
     public static let ios = PlayerClientProfile(
         clientName: "IOS",
@@ -82,6 +151,21 @@ public struct PlayerClientProfile: Sendable {
         deviceModel: "Pixel 9 Pro"
     )
 
+    public static let androidVR161 = PlayerClientProfile(
+        clientName: "ANDROID_VR",
+        clientId: "28",
+        clientVersion: "1.61.48",
+        userAgent: "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        origin: nil,
+        osName: "Android",
+        osVersion: "12L",
+        androidSdkVersion: 32,
+        deviceMake: "Oculus",
+        deviceModel: "Quest 3",
+        useMusicEndpoint: true,
+        includeUserAgentInContext: true
+    )
+
     public static let androidVR = PlayerClientProfile(
         clientName: "ANDROID_VR",
         clientId: "28",
@@ -92,7 +176,9 @@ public struct PlayerClientProfile: Sendable {
         osVersion: "12L",
         androidSdkVersion: 32,
         deviceMake: "Oculus",
-        deviceModel: "Quest 3"
+        deviceModel: "Quest 3",
+        useMusicEndpoint: true,
+        includeUserAgentInContext: true
     )
 
     public static let androidVRLegacy = PlayerClientProfile(
@@ -105,7 +191,9 @@ public struct PlayerClientProfile: Sendable {
         osVersion: "12",
         androidSdkVersion: 32,
         deviceMake: "Oculus",
-        deviceModel: "Quest 3"
+        deviceModel: "Quest 3",
+        useMusicEndpoint: true,
+        includeUserAgentInContext: true
     )
 
     public static let androidMusic = PlayerClientProfile(
@@ -118,7 +206,8 @@ public struct PlayerClientProfile: Sendable {
         osVersion: "15",
         androidSdkVersion: 35,
         deviceMake: "Google",
-        deviceModel: "Pixel 9 Pro"
+        deviceModel: "Pixel 9 Pro",
+        useMusicEndpoint: true
     )
 
     public static let webRemix = PlayerClientProfile(
@@ -131,20 +220,71 @@ public struct PlayerClientProfile: Sendable {
         osVersion: nil,
         androidSdkVersion: nil,
         deviceMake: nil,
-        deviceModel: nil
+        deviceModel: nil,
+        useMusicEndpoint: true,
+        requiresCipher: true,
+        requiresPoToken: true
+    )
+
+    public static let tvHTML5Simply = PlayerClientProfile(
+        clientName: "TVHTML5_SIMPLY",
+        clientId: "75",
+        clientVersion: "1.0",
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+        origin: "https://music.youtube.com",
+        osName: nil,
+        osVersion: nil,
+        androidSdkVersion: nil,
+        deviceMake: nil,
+        deviceModel: nil,
+        useMusicEndpoint: true,
+        requiresCipher: true,
+        requiresPoToken: true
+    )
+
+    public static let tvHTML5Downgraded = PlayerClientProfile(
+        clientName: "TVHTML5",
+        clientId: "7",
+        clientVersion: "5.20260707",
+        userAgent: "Mozilla/5.0 (Linux; Android 12) Cobalt/Version",
+        origin: "https://www.youtube.com",
+        osName: nil,
+        osVersion: nil,
+        androidSdkVersion: nil,
+        deviceMake: nil,
+        deviceModel: nil,
+        requiresCipher: true,
+        requiresPoToken: true
     )
 
     public static let tvHTML5 = PlayerClientProfile(
         clientName: "TVHTML5",
         clientId: "7",
         clientVersion: "7.20260707.07.00",
-        userAgent: "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+        userAgent: "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebKit/605.1.15 (KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
         origin: "https://www.youtube.com",
         osName: nil,
         osVersion: nil,
         androidSdkVersion: nil,
         deviceMake: nil,
-        deviceModel: nil
+        deviceModel: nil,
+        requiresCipher: true,
+        requiresPoToken: true
+    )
+
+    public static let webCreator = PlayerClientProfile(
+        clientName: "WEB_CREATOR",
+        clientId: "62",
+        clientVersion: "1.20260707.07.00",
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+        origin: "https://studio.youtube.com",
+        osName: nil,
+        osVersion: nil,
+        androidSdkVersion: nil,
+        deviceMake: nil,
+        deviceModel: nil,
+        requiresCipher: true,
+        requiresPoToken: true
     )
 }
 
@@ -276,6 +416,13 @@ public actor InnertubeClient {
 
     // MARK: - Visitor Data & Session Scope
 
+    public func currentVisitorData(anonymous: Bool = false) async -> String? {
+        if anonymous {
+            if let anon = anonymousVisitor() { return anon }
+        }
+        return await ensureVisitorData()
+    }
+
     public func ensureVisitorData(refresh: Bool = false) async -> String? {
         if !refresh, let visitorData { return visitorData }
         if let fetched = try? await fetchVisitorData() {
@@ -283,11 +430,47 @@ public actor InnertubeClient {
                 visitorData = fetched
                 visitorDataIsSessionBound = false
             }
+            if anonymousVisitorData == nil {
+                anonymousVisitorData = fetched
+            }
         }
         return visitorData
     }
 
     private func fetchVisitorData() async throws -> String? {
+        // Primary: official music.youtube.com/youtubei/v1/visitor_id endpoint
+        if let visitorURL = URL(string: "\(Self.musicBase)/visitor_id?prettyPrint=false") {
+            let locale = Self.currentLocale(override: languageOverride)
+            var vReq = URLRequest(url: visitorURL)
+            vReq.httpMethod = "POST"
+            vReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            vReq.setValue(Self.webUserAgent, forHTTPHeaderField: "User-Agent")
+            vReq.setValue(Self.musicOrigin, forHTTPHeaderField: "Origin")
+            vReq.setValue("\(Self.musicOrigin)/", forHTTPHeaderField: "Referer")
+            vReq.setValue(Self.webRemixClientId, forHTTPHeaderField: "X-YouTube-Client-Name")
+            vReq.setValue(Self.defaultWebRemixVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+            let body: [String: Any] = [
+                "context": [
+                    "client": [
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": Self.defaultWebRemixVersion,
+                        "hl": locale.hl,
+                        "gl": locale.gl
+                    ]
+                ]
+            ]
+            vReq.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            if let (data, resp) = try? await session.data(for: vReq),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let vData = (json["responseContext"] as? [String: Any])?["visitorData"] as? String,
+               !vData.isEmpty {
+                return vData
+            }
+        }
+
+        // Fallback: /sw.js_data
         guard let url = URL(string: "\(Self.youtubeOrigin)/sw.js_data") else { return nil }
         var req = URLRequest(url: url)
         req.setValue(Self.webUserAgent, forHTTPHeaderField: "User-Agent")
@@ -616,7 +799,13 @@ public actor InnertubeClient {
         )
     }
 
-    public func player(videoId: String, profile: PlayerClientProfile, anonymous: Bool = true) async throws -> [String: Any] {
+    public func player(
+        videoId: String,
+        profile: PlayerClientProfile,
+        anonymous: Bool = true,
+        signatureTimestamp: Int? = nil,
+        poToken: String? = nil
+    ) async throws -> [String: Any] {
         let locale = Self.currentLocale(override: languageOverride)
         let account = anonymous ? nil : cookie
         if account != nil { await ensureSessionScope() }
@@ -625,9 +814,8 @@ public actor InnertubeClient {
             vData = await ensureVisitorData()
         }
 
-        let baseOrigin = (profile.clientName == "WEB_REMIX" || profile.clientName == "ANDROID_MUSIC")
-            ? Self.musicBase
-            : "\(Self.youtubeOrigin)/youtubei/v1"
+        let useMusic = profile.useMusicEndpoint || profile.clientName == "WEB_REMIX" || profile.clientName == "ANDROID_MUSIC"
+        let baseOrigin = useMusic ? Self.musicBase : "\(Self.youtubeOrigin)/youtubei/v1"
         var components = URLComponents(string: "\(baseOrigin)/player")!
         components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
         guard let url = components.url else { throw InnertubeError.invalidURL }
@@ -664,6 +852,10 @@ public actor InnertubeClient {
             "hl": locale.hl,
             "gl": locale.gl
         ]
+        if profile.includeUserAgentInContext {
+            clientObj["userAgent"] = profile.userAgent
+        }
+        if let platform = profile.platform { clientObj["platform"] = platform }
         if let osName = profile.osName { clientObj["osName"] = osName }
         if let osVersion = profile.osVersion { clientObj["osVersion"] = osVersion }
         if let sdk = profile.androidSdkVersion { clientObj["androidSdkVersion"] = sdk }
@@ -679,7 +871,7 @@ public actor InnertubeClient {
         let cpnChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
         let cpn = String((0..<16).compactMap { _ in cpnChars.randomElement() })
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "context": [
                 "client": clientObj,
                 "user": userObj,
@@ -690,6 +882,18 @@ public actor InnertubeClient {
             "contentCheckOk": true,
             "racyCheckOk": true
         ]
+        if let signatureTimestamp {
+            payload["playbackContext"] = [
+                "contentPlaybackContext": [
+                    "signatureTimestamp": signatureTimestamp
+                ]
+            ]
+        }
+        if let poToken, !poToken.isEmpty {
+            payload["serviceIntegrityDimensions"] = [
+                "poToken": poToken
+            ]
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await performWithRetry(req)

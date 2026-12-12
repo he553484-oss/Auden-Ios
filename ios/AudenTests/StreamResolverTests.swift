@@ -121,4 +121,110 @@ final class StreamResolverTests: XCTestCase {
             2 * 1024 * 1024
         )
     }
+
+    func testZemerCipherParsePlayerConfigsAndHashExtraction() throws {
+        let json = """
+        {
+          "6ec13a02": {
+            "sig": "$h",
+            "n": "new _yt_player.Zh(\\"url\\", true).get(\\"n\\")",
+            "nClass": "Zh",
+            "sts": 20361,
+            "aliases": ["oldhash1", "oldhash2"]
+          }
+        }
+        """
+        let configs = ZemerCipherService.parsePlayerConfigs(Data(json.utf8))
+        let primary = try XCTUnwrap(configs["6ec13a02"])
+        XCTAssertEqual(primary.hash, "6ec13a02")
+        XCTAssertEqual(primary.sigExpression, "$h")
+        XCTAssertEqual(primary.nClass, "Zh")
+        XCTAssertEqual(primary.signatureTimestamp, 20361)
+        XCTAssertEqual(configs["oldhash1"]?.hash, "6ec13a02")
+        XCTAssertEqual(configs["oldhash2"]?.signatureTimestamp, 20361)
+
+        XCTAssertEqual(
+            ZemerCipherService.extractPlayerHash(from: "https://www.youtube.com/s/player/6ec13a02/player_ias.vflset/en_US/base.js"),
+            "6ec13a02"
+        )
+        XCTAssertEqual(
+            ZemerCipherService.extractPlayerHash(from: #"{"jsUrl":"\/s\/player\/ab12CD34\/base.js"}"#),
+            "ab12CD34"
+        )
+        XCTAssertNil(ZemerCipherService.extractPlayerHash(from: "https://example.com/no-player.js"))
+    }
+
+    func testBotGuardPoTokenHelpersAndChallengeParsing() throws {
+        let plain = "[\"msg1\",[\"console.log(1)\"],null,\"hash9\",\"prog\",\"bg\",\"b\", \"blob123\"]"
+        let scrambledRaw = Data(plain.utf8.map { $0 &- 97 })
+        let scrambledB64 = BotGuardPoTokenService.u8ToBase64(scrambledRaw)
+        XCTAssertEqual(BotGuardPoTokenService.descramble(scrambledB64), plain)
+
+        XCTAssertEqual(BotGuardPoTokenService.u8CommaStringToBase64("251, 255, 0"), "-_8A")
+        XCTAssertNil(BotGuardPoTokenService.u8CommaStringToBase64("256, 1"))
+
+        let payload: [Any] = ["ignored", scrambledB64]
+        let payloadData = try JSONSerialization.data(withJSONObject: payload)
+        let challenge = try XCTUnwrap(BotGuardPoTokenService.parseChallengeData(payloadData))
+        XCTAssertEqual(challenge.messageId, "msg1")
+        XCTAssertEqual(challenge.safeScript, "console.log(1)")
+        XCTAssertNil(challenge.trustedResourceURL)
+        XCTAssertEqual(challenge.interpreterHash, "hash9")
+        XCTAssertEqual(challenge.program, "prog")
+        XCTAssertEqual(challenge.globalName, "bg")
+        XCTAssertEqual(challenge.clientExperimentsStateBlob, "blob123")
+
+        let challengeJson = try XCTUnwrap(challenge.toChallengeJSON())
+        let parsedJson = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(challengeJson.utf8)) as? [String: Any]
+        )
+        let jsObj = try XCTUnwrap(parsedJson["interpreterJavascript"] as? [String: Any])
+        XCTAssertTrue(jsObj["privateDoNotAccessOrElseTrustedResourceUrlWrappedValue"] is NSNull)
+        XCTAssertEqual(
+            jsObj["privateDoNotAccessOrElseSafeScriptWrappedValue"] as? String,
+            "console.log(1)"
+        )
+
+        let tokenB64 = BotGuardPoTokenService.u8ToBase64(Data([10, 20, 30, 40]))
+        let integrityData = try JSONSerialization.data(withJSONObject: [tokenB64, 43200])
+        let integrity = try XCTUnwrap(BotGuardPoTokenService.parseIntegrityTokenData(integrityData))
+        XCTAssertEqual(integrity.tokenBytes, [10, 20, 30, 40])
+        XCTAssertEqual(integrity.expiresSeconds, 43200, accuracy: 0.01)
+    }
+
+    func testStreamResolverExtractAudioPlaylistURL() throws {
+        let masterManifest = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio-lo",NAME="English",DEFAULT=NO,AUTOSELECT=YES,URI="playlist/audio_139.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio-hi",NAME="English",DEFAULT=YES,AUTOSELECT=YES,URI="itag/234/playlist.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=128000,AUDIO="audio-hi"
+        video/main.m3u8
+        """
+        let baseURL = try XCTUnwrap(URL(string: "https://manifest.googlevideo.com/api/manifest/hls_variant/id/abc/"))
+        let audioURL = try XCTUnwrap(
+            StreamResolver.extractAudioPlaylistURL(from: masterManifest, baseURL: baseURL)
+        )
+        XCTAssertEqual(
+            audioURL.absoluteString,
+            "https://manifest.googlevideo.com/api/manifest/hls_variant/id/abc/itag/234/playlist.m3u8"
+        )
+    }
+
+    func testStreamResolverRefusalTracking() async {
+        let resolver = StreamResolver()
+        let videoId = "refusal-test-\(UUID().uuidString)"
+        let initiallyRefused = await resolver.isRefused(videoId: videoId, clientName: "ANDROID_VR")
+        XCTAssertFalse(initiallyRefused)
+
+        await resolver.markRefused(videoId: videoId, clientName: "ANDROID_VR")
+        let immediateRefusal = await resolver.isRefused(videoId: videoId, clientName: "ANDROID_VR", now: Date())
+        XCTAssertTrue(immediateRefusal)
+
+        let expiredCheck = await resolver.isRefused(
+            videoId: videoId,
+            clientName: "ANDROID_VR",
+            now: Date().addingTimeInterval(650)
+        )
+        XCTAssertFalse(expiredCheck)
+    }
 }

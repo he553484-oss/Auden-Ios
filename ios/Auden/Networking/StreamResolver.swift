@@ -12,6 +12,8 @@ public struct ResolvedStream: Equatable, Sendable {
     public let clientName: String
     public let headers: [String: String]
     public let expiresAt: Date
+    public let isHLS: Bool
+    public let contentLength: Int64?
 
     public init(
         videoId: String,
@@ -21,7 +23,9 @@ public struct ResolvedStream: Equatable, Sendable {
         loudnessDb: Double?,
         clientName: String,
         headers: [String: String],
-        expiresAt: Date
+        expiresAt: Date,
+        isHLS: Bool = false,
+        contentLength: Int64? = nil
     ) {
         self.videoId = videoId
         self.url = url
@@ -31,6 +35,38 @@ public struct ResolvedStream: Equatable, Sendable {
         self.clientName = clientName
         self.headers = headers
         self.expiresAt = expiresAt
+        self.isHLS = isHLS
+        self.contentLength = contentLength
+    }
+
+    public func withContentLength(_ length: Int64?) -> ResolvedStream {
+        ResolvedStream(
+            videoId: videoId,
+            url: url,
+            kbps: kbps,
+            mimeType: mimeType,
+            loudnessDb: loudnessDb,
+            clientName: clientName,
+            headers: headers,
+            expiresAt: expiresAt,
+            isHLS: isHLS,
+            contentLength: length
+        )
+    }
+
+    public func withURL(_ newURL: URL) -> ResolvedStream {
+        ResolvedStream(
+            videoId: videoId,
+            url: newURL,
+            kbps: kbps,
+            mimeType: mimeType,
+            loudnessDb: loudnessDb,
+            clientName: clientName,
+            headers: headers,
+            expiresAt: expiresAt,
+            isHLS: isHLS,
+            contentLength: contentLength
+        )
     }
 }
 
@@ -46,20 +82,61 @@ public enum StreamResolveError: LocalizedError, Sendable {
     }
 }
 
-/// Resolves YouTube Music audio stream URLs natively via `/youtubei/v1/player`.
-/// Prioritizes M4A/AAC streams natively playable by AVFoundation without external decoders.
+/// Resolves YouTube Music audio stream URLs natively via InnerTubeX client ladder,
+/// ZemerCipher (`sig` + `n` deobfuscation), BotGuard PoToken minting, HLS audio
+/// playlist extraction, and 2-point progressive range verification.
 public actor StreamResolver {
     public static let shared = StreamResolver()
 
-    private let client: InnertubeClient
-    private var cache: [String: ResolvedStream] = [:]
+    private static let refusalTTL: TimeInterval = 10 * 60
 
-    public init(client: InnertubeClient = .shared) {
+    private let client: InnertubeClient
+    private let session: URLSession
+    private let skipProbe: Bool
+    private var cache: [String: ResolvedStream] = [:]
+    private var refusedClients: [String: Date] = [:]
+
+    public init(
+        client: InnertubeClient = .shared,
+        session: URLSession? = nil,
+        skipProbe: Bool = false
+    ) {
         self.client = client
+        self.skipProbe = skipProbe
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.default
+            cfg.timeoutIntervalForRequest = 12
+            cfg.timeoutIntervalForResource = 20
+            self.session = URLSession(configuration: cfg)
+        }
     }
 
     public func forgetResolved() {
         cache.removeAll()
+    }
+
+    public func forgetResolved(videoId: String) {
+        let prefix = "\(videoId):"
+        cache = cache.filter { !$0.key.hasPrefix(prefix) }
+    }
+
+    public func markRefused(videoId: String, clientName: String) {
+        let normalized = Self.normalizeClientKey(clientName)
+        let expiry = Date().addingTimeInterval(Self.refusalTTL)
+        refusedClients["\(videoId):\(normalized)"] = expiry
+        forgetResolved(videoId: videoId)
+    }
+
+    public func isRefused(videoId: String, clientName: String, now: Date = Date()) -> Bool {
+        let normalized = Self.normalizeClientKey(clientName)
+        guard let until = refusedClients["\(videoId):\(normalized)"] else { return false }
+        if until <= now {
+            refusedClients.removeValue(forKey: "\(videoId):\(normalized)")
+            return false
+        }
+        return true
     }
 
     public func resolve(
@@ -67,59 +144,101 @@ public actor StreamResolver {
         maxKbps: Int = Int.max,
         requireM4a: Bool = true
     ) async throws -> ResolvedStream {
+        pruneExpiredRefusals()
         let cacheKey = "\(videoId):\(maxKbps):\(requireM4a)"
-        if let cached = cache[cacheKey], cached.expiresAt > Date().addingTimeInterval(60) {
+        if let cached = cache[cacheKey],
+           cached.expiresAt > Date().addingTimeInterval(60),
+           !isRefused(videoId: videoId, clientName: cached.clientName) {
             return cached
         }
 
         let signedIn = await client.isSignedIn()
-        let attempts: [(profile: PlayerClientProfile, anonymous: Bool)] = signedIn
-            ? [
-                (.androidVR, true),
-                (.androidVRLegacy, true),
-                (.androidMusic, false),
-                (.ios, true),
-                (.iosRecent, true),
-                (.tvHTML5, false),
-                (.android, true),
-                (.webRemix, false)
-            ]
-            : [
-                (.androidVR, true),
-                (.androidVRLegacy, true),
-                (.ios, true),
-                (.iosRecent, true),
-                (.android, true),
-                (.androidMusic, true),
-                (.tvHTML5, true),
-                (.webRemix, true)
-            ]
-
         var lastFailureReason: String?
 
-        for attempt in attempts {
-            guard let response = try? await client.player(
-                videoId: videoId,
-                profile: attempt.profile,
-                anonymous: attempt.anonymous
-            ) else {
+        // Phase A: Fast direct clients (zero JS/WebView overhead)
+        var phaseA: [(profile: PlayerClientProfile, anonymous: Bool)] = [
+            (.visionOS01, true),
+            (.visionOS, true),
+            (.androidVR161, true),
+            (.androidVR, true),
+            (.androidVRLegacy, true),
+            (.ios, true),
+            (.iosRecent, true)
+        ]
+        if signedIn {
+            phaseA.insert((.androidMusic, false), at: 2)
+        } else {
+            phaseA.append((.androidMusic, true))
+        }
+
+        for attempt in phaseA {
+            if isRefused(videoId: videoId, clientName: attempt.profile.clientName) {
                 continue
             }
-
-            if let stream = Self.extractStream(
-                from: response,
+            if let hit = await tryAttempt(
                 videoId: videoId,
                 profile: attempt.profile,
+                anonymous: attempt.anonymous,
+                signatureTimestamp: nil,
+                tokens: nil,
                 maxKbps: maxKbps,
-                requireM4a: requireM4a
+                requireM4a: requireM4a,
+                lastFailureReason: &lastFailureReason
             ) {
-                cache[cacheKey] = stream
-                return stream
+                cache[cacheKey] = hit
+                return hit
             }
+        }
 
-            if let playability = response["playabilityStatus"] as? [String: Any],
-               let status = playability["status"] as? String, status != "OK" {
-                lastFailureReason = playability["reason"] as? String ?? status
+        // Phase B: Cipher + BotGuard PoToken ladder (required for commercial/protected YTM tracks)
+        async let stsTask = ZemerCipherService.shared.signatureTimestamp()
+        async let visitorTask = client.currentVisitorData(anonymous: false)
+        let sts = await stsTask
+        var vData = await visitorTask
+        if vData == nil {
+            vData = await client.ensureVisitorData(refresh: true)
+        }
+        let tokens: BotGuardTokens?
+        if let vData, !vData.isEmpty {
+            tokens = await BotGuardPoTokenService.shared.mintTokens(visitorData: vData, videoId: videoId)
+        } else {
+            tokens = nil
+        }
+
+        var phaseB: [(profile: PlayerClientProfile, anonymous: Bool)] = []
+        if signedIn {
+            phaseB.append(contentsOf: [
+                (.webRemix, false),
+                (.tvHTML5Simply, false),
+                (.tvHTML5Downgraded, false),
+                (.tvHTML5, false),
+                (.webCreator, false)
+            ])
+        }
+        phaseB.append(contentsOf: [
+            (.webRemix, true),
+            (.tvHTML5Simply, true),
+            (.tvHTML5Downgraded, true),
+            (.tvHTML5, true),
+            (.webCreator, true)
+        ])
+
+        for attempt in phaseB {
+            if isRefused(videoId: videoId, clientName: attempt.profile.clientName) {
+                continue
+            }
+            if let hit = await tryAttempt(
+                videoId: videoId,
+                profile: attempt.profile,
+                anonymous: attempt.anonymous,
+                signatureTimestamp: sts,
+                tokens: tokens,
+                maxKbps: maxKbps,
+                requireM4a: requireM4a,
+                lastFailureReason: &lastFailureReason
+            ) {
+                cache[cacheKey] = hit
+                return hit
             }
         }
 
@@ -128,6 +247,215 @@ public actor StreamResolver {
         }
         throw StreamResolveError.noPlayableAudioStream
     }
+
+    private func tryAttempt(
+        videoId: String,
+        profile: PlayerClientProfile,
+        anonymous: Bool,
+        signatureTimestamp: Int?,
+        tokens: BotGuardTokens?,
+        maxKbps: Int,
+        requireM4a: Bool,
+        lastFailureReason: inout String?
+    ) async -> ResolvedStream? {
+        guard let response = try? await client.player(
+            videoId: videoId,
+            profile: profile,
+            anonymous: anonymous,
+            signatureTimestamp: profile.requiresCipher ? signatureTimestamp : nil,
+            poToken: profile.requiresPoToken ? tokens?.playerRequestPoToken : nil
+        ) else {
+            return nil
+        }
+
+        if let playability = response["playabilityStatus"] as? [String: Any],
+           let status = playability["status"] as? String,
+           status != "OK" {
+            lastFailureReason = playability["reason"] as? String ?? status
+            return nil
+        }
+
+        guard let candidate = await extractDeobfuscatedStream(
+            from: response,
+            videoId: videoId,
+            profile: profile,
+            poToken: profile.requiresPoToken ? tokens?.streamingDataPoToken : nil,
+            maxKbps: maxKbps,
+            requireM4a: requireM4a
+        ) else {
+            return nil
+        }
+
+        if skipProbe {
+            return candidate
+        }
+
+        if let verified = await probeStream(candidate) {
+            return verified
+        }
+        markRefused(videoId: videoId, clientName: profile.clientName)
+        return nil
+    }
+
+    // MARK: - Extraction + Cipher / HLS
+
+    private func extractDeobfuscatedStream(
+        from response: [String: Any],
+        videoId: String,
+        profile: PlayerClientProfile,
+        poToken: String?,
+        maxKbps: Int,
+        requireM4a: Bool
+    ) async -> ResolvedStream? {
+        guard let streamingData = response["streamingData"] as? [String: Any] else {
+            return nil
+        }
+        let loudnessDb = ((response["playerConfig"] as? [String: Any])?["audioConfig"] as? [String: Any])?["loudnessDb"] as? Double
+        let expiresInSeconds = Double(streamingData["expiresInSeconds"] as? String ?? "") ?? 3600.0
+        let expiresAt = Date().addingTimeInterval(expiresInSeconds)
+
+        let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] ?? []
+        let muxed = streamingData["formats"] as? [[String: Any]] ?? []
+
+        let candidates: [StreamCandidate] = (adaptive + muxed).compactMap { fmt in
+            guard let mime = fmt["mimeType"] as? String,
+                  Self.isPlayableAudioMime(mime) else {
+                return nil
+            }
+            let rawURL = (fmt["url"] as? String).flatMap(URL.init(string:))
+            let cipher = (fmt["signatureCipher"] as? String) ?? (fmt["cipher"] as? String)
+            guard rawURL != nil || (cipher?.isEmpty == false) else { return nil }
+
+            let lower = mime.lowercased()
+            let bitrate = (fmt["bitrate"] as? NSNumber)?.intValue ?? 0
+            let kbps = max(1, bitrate / 1000)
+            let isM4a = lower.contains("audio/mp4") || lower.contains("mp4a") || lower.contains("m4a") || lower.contains("aac")
+            let len: Int64?
+            if let s = fmt["contentLength"] as? String, let v = Int64(s), v > 0 {
+                len = v
+            } else if let n = fmt["contentLength"] as? NSNumber, n.int64Value > 0 {
+                len = n.int64Value
+            } else {
+                len = rawURL.flatMap(Self.extractClen(from:))
+            }
+            return StreamCandidate(rawURL: rawURL, cipher: cipher, kbps: kbps, mime: mime, isM4a: isM4a, contentLength: len)
+        }
+
+        let m4aPool = candidates.filter(\.isM4a)
+        let pool = requireM4a ? m4aPool : candidates
+        let orderedPool = Self.rankCandidates(pool, maxKbps: maxKbps)
+
+        for picked in orderedPool {
+            guard var finalURL = await ZemerCipherService.shared.deobfuscate(
+                url: picked.rawURL,
+                signatureCipher: picked.cipher
+            ) else {
+                continue
+            }
+            if let poToken, !poToken.isEmpty {
+                finalURL = Self.appendingQueryItemIfMissing(name: "pot", value: poToken, to: finalURL)
+            }
+            let clen = picked.contentLength ?? Self.extractClen(from: finalURL)
+            return ResolvedStream(
+                videoId: videoId,
+                url: finalURL,
+                kbps: picked.kbps,
+                mimeType: picked.mime,
+                loudnessDb: loudnessDb,
+                clientName: profile.clientName,
+                headers: profile.mediaHeaders(),
+                expiresAt: expiresAt,
+                isHLS: false,
+                contentLength: clen
+            )
+        }
+
+        if let rawHls = streamingData["hlsManifestUrl"] as? String,
+           let masterURL = URL(string: rawHls) {
+            let finalHlsURL = await resolveAudioPlaylistURL(masterURL: masterURL, headers: profile.mediaHeaders()) ?? masterURL
+            return ResolvedStream(
+                videoId: videoId,
+                url: finalHlsURL,
+                kbps: 128,
+                mimeType: "application/vnd.apple.mpegurl",
+                loudnessDb: loudnessDb,
+                clientName: "\(profile.clientName) HLS",
+                headers: profile.mediaHeaders(),
+                expiresAt: expiresAt,
+                isHLS: true,
+                contentLength: nil
+            )
+        }
+
+        return nil
+    }
+
+    private func resolveAudioPlaylistURL(masterURL: URL, headers: [String: String]) async -> URL? {
+        var req = URLRequest(url: masterURL)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let manifest = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return Self.extractAudioPlaylistURL(from: manifest, baseURL: masterURL)
+    }
+
+    // MARK: - 2-Point Stream Verification
+
+    private func probeStream(_ stream: ResolvedStream) async -> ResolvedStream? {
+        if stream.isHLS {
+            var req = URLRequest(url: stream.url)
+            for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
+            guard let (data, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let text = String(data: data, encoding: .utf8),
+                  text.contains("#EXTM3U") else {
+                return nil
+            }
+            return stream
+        }
+
+        // Point 1: Bounded initial 32KB chunk (NOT 0-1 and NEVER HEAD on googlevideo)
+        var headReq = URLRequest(url: stream.url)
+        for (k, v) in stream.headers { headReq.setValue(v, forHTTPHeaderField: k) }
+        headReq.setValue("bytes=0-32767", forHTTPHeaderField: "Range")
+
+        guard let (firstData, firstResp) = try? await session.data(for: headReq),
+              let http1 = firstResp as? HTTPURLResponse,
+              (http1.statusCode == 200 || http1.statusCode == 206),
+              !firstData.isEmpty else {
+            return nil
+        }
+
+        var discoveredLength = stream.contentLength ?? Self.extractClen(from: stream.url)
+        if let cr = http1.value(forHTTPHeaderField: "Content-Range"),
+           let parsedTotal = Self.parseTotalFromContentRange(cr) {
+            discoveredLength = parsedTotal
+        }
+
+        // Point 2: Tail 8KB range probe catches clients like ANDROID_VR that fail mid-stream
+        if let total = discoveredLength, total > 65_536,
+           stream.url.host?.lowercased().hasSuffix("googlevideo.com") == true {
+            let tailStart = max(0, total - 8192)
+            let tailEnd = total - 1
+            var tailReq = URLRequest(url: stream.url)
+            for (k, v) in stream.headers { tailReq.setValue(v, forHTTPHeaderField: k) }
+            tailReq.setValue("bytes=\(tailStart)-\(tailEnd)", forHTTPHeaderField: "Range")
+            guard let (tailData, tailResp) = try? await session.data(for: tailReq),
+                  let http2 = tailResp as? HTTPURLResponse,
+                  (http2.statusCode == 206 || http2.statusCode == 200),
+                  !tailData.isEmpty else {
+                return nil
+            }
+        }
+
+        return discoveredLength != nil ? stream.withContentLength(discoveredLength) : stream
+    }
+
+    // MARK: - Pure Helpers (Testable)
 
     /// Largest safe HTTP Range chunk for googlevideo URLs matching Android `PlayerClient.rangeBytesFor`.
     public nonisolated static func recommendedChunkBytes(for url: URL) -> Int64 {
@@ -145,6 +473,99 @@ public actor StreamResolver {
         return 1024 * 1024
     }
 
+    /// Parses `#EXT-X-MEDIA:TYPE=AUDIO,...URI="..."` from an HLS master playlist.
+    public nonisolated static func extractAudioPlaylistURL(from manifest: String, baseURL: URL) -> URL? {
+        let lines = manifest.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var candidates: [(uri: String, score: Int)] = []
+
+        for line in lines where line.hasPrefix("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO") {
+            guard let uri = extractQuotedAttribute(named: "URI", in: line), !uri.isEmpty else { continue }
+            var score = 0
+            if uri.contains("itag/234") || uri.contains("itag=234") { score += 50 }
+            if line.contains("DEFAULT=YES") { score += 20 }
+            if line.contains("AUTOSELECT=YES") { score += 10 }
+            if line.localizedCaseInsensitiveContains("mp4a") { score += 5 }
+            candidates.append((uri, score))
+        }
+
+        if let best = candidates.max(by: { $0.score < $1.score }),
+           let resolved = URL(string: best.uri, relativeTo: baseURL)?.absoluteURL {
+            return resolved
+        }
+
+        // Fallback: if this is already a media playlist or variant playlist with stream-inf
+        var bestBW = -1
+        var bestURI: String?
+        for idx in lines.indices {
+            if lines[idx].hasPrefix("#EXT-X-STREAM-INF:") {
+                let bw = extractIntAttribute(named: "BANDWIDTH", in: lines[idx]) ?? 0
+                let nextIdx = idx + 1
+                if nextIdx < lines.count, !lines[nextIdx].isEmpty, !lines[nextIdx].hasPrefix("#") {
+                    if bw >= bestBW {
+                        bestBW = bw
+                        bestURI = lines[nextIdx]
+                    }
+                }
+            }
+        }
+        if let bestURI, let resolved = URL(string: bestURI, relativeTo: baseURL)?.absoluteURL {
+            return resolved
+        }
+        return nil
+    }
+
+    public nonisolated static func extractClen(from url: URL) -> Int64? {
+        guard let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == "clen" })?
+            .value,
+              let parsed = Int64(raw),
+              parsed > 0 else {
+            return nil
+        }
+        return parsed
+    }
+
+    public nonisolated static func parseTotalFromContentRange(_ header: String) -> Int64? {
+        guard let slash = header.lastIndex(of: "/") else { return nil }
+        let tail = header[header.index(after: slash)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let val = Int64(tail), val > 0 else { return nil }
+        return val
+    }
+
+    private nonisolated static func extractQuotedAttribute(named name: String, in line: String) -> String? {
+        let token = "\(name)=\""
+        guard let startRange = line.range(of: token) else { return nil }
+        let rest = line[startRange.upperBound...]
+        guard let endQuote = rest.firstIndex(of: "\"") else { return nil }
+        return String(rest[..<endQuote])
+    }
+
+    private nonisolated static func extractIntAttribute(named name: String, in line: String) -> Int? {
+        let token = "\(name)="
+        guard let startRange = line.range(of: token) else { return nil }
+        let rest = line[startRange.upperBound...]
+        let digits = rest.prefix(while: { $0.isNumber })
+        return Int(digits)
+    }
+
+    private nonisolated static func appendingQueryItemIfMissing(name: String, value: String, to url: URL) -> URL {
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = comps.queryItems ?? []
+        guard !items.contains(where: { $0.name == name }) else { return url }
+        items.append(URLQueryItem(name: name, value: value))
+        comps.queryItems = items
+        return comps.url ?? url
+    }
+
+    private nonisolated static func normalizeClientKey(_ raw: String) -> String {
+        raw.replacingOccurrences(of: " HLS", with: "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    private func pruneExpiredRefusals(now: Date = Date()) {
+        refusedClients = refusedClients.filter { $0.value > now }
+    }
+
     private nonisolated static func isPlayableAudioMime(_ mime: String) -> Bool {
         let lower = mime.lowercased()
         guard lower.hasPrefix("audio/") else { return false }
@@ -160,6 +581,25 @@ public actor StreamResolver {
             || lower.contains("alac")
     }
 
+    private struct StreamCandidate {
+        let rawURL: URL?
+        let cipher: String?
+        let kbps: Int
+        let mime: String
+        let isM4a: Bool
+        let contentLength: Int64?
+    }
+
+    private nonisolated static func rankCandidates(
+        _ candidates: [StreamCandidate],
+        maxKbps: Int
+    ) -> [StreamCandidate] {
+        let within = candidates.filter { $0.kbps <= maxKbps }.sorted { $0.kbps > $1.kbps }
+        let above = candidates.filter { $0.kbps > maxKbps }.sorted { $0.kbps < $1.kbps }
+        return within + above
+    }
+
+    /// Synchronous helper preserved for unit tests & direct inspection when formats already expose `url`.
     public nonisolated static func extractStream(
         from response: [String: Any],
         videoId: String,
@@ -184,7 +624,7 @@ public actor StreamResolver {
 
         let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] ?? []
         let muxed = streamingData["formats"] as? [[String: Any]] ?? []
-        let candidates = (adaptive + muxed).compactMap { fmt -> (url: URL, kbps: Int, mime: String, isM4a: Bool)? in
+        let candidates = (adaptive + muxed).compactMap { fmt -> (url: URL, kbps: Int, mime: String, isM4a: Bool, clen: Int64?)? in
             guard let rawUrl = fmt["url"] as? String,
                   let url = URL(string: rawUrl),
                   let mime = fmt["mimeType"] as? String,
@@ -195,7 +635,10 @@ public actor StreamResolver {
             let bitrate = (fmt["bitrate"] as? NSNumber)?.intValue ?? 0
             let kbps = max(1, bitrate / 1000)
             let isM4a = lower.contains("audio/mp4") || lower.contains("mp4a") || lower.contains("m4a") || lower.contains("aac")
-            return (url, kbps, mime, isM4a)
+            let clen = (fmt["contentLength"] as? String).flatMap(Int64.init)
+                ?? (fmt["contentLength"] as? NSNumber)?.int64Value
+                ?? Self.extractClen(from: url)
+            return (url, kbps, mime, isM4a, clen)
         }
 
         let m4aCandidates = candidates.filter(\.isM4a)
@@ -210,7 +653,9 @@ public actor StreamResolver {
                 loudnessDb: loudnessDb,
                 clientName: profile.clientName,
                 headers: profile.mediaHeaders(),
-                expiresAt: expiresAt
+                expiresAt: expiresAt,
+                isHLS: false,
+                contentLength: picked.clen
             )
         }
 
@@ -224,7 +669,9 @@ public actor StreamResolver {
                 loudnessDb: loudnessDb,
                 clientName: "\(profile.clientName) HLS",
                 headers: profile.mediaHeaders(),
-                expiresAt: expiresAt
+                expiresAt: expiresAt,
+                isHLS: true,
+                contentLength: nil
             )
         }
 
