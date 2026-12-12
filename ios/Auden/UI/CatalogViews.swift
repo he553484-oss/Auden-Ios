@@ -56,6 +56,7 @@ private struct CachedRemoteArtworkImage: View {
 
     @State private var loadedKey: String?
     @State private var loadedImage: UIImage?
+    @State private var revealed = false
 
     private var cacheKey: String {
         AudenImageCache.shared.cacheKey(for: url, targetPx: targetPx)
@@ -74,6 +75,15 @@ private struct CachedRemoteArtworkImage: View {
                 Image(uiImage: uiImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .opacity(revealed ? 1 : 0.01)
+                    .scaleEffect(revealed ? 1.0 : 0.97)
+                    .onAppear {
+                        if !revealed {
+                            withAnimation(.easeOut(duration: 0.24)) {
+                                revealed = true
+                            }
+                        }
+                    }
             } else {
                 Rectangle()
                     .fill(Color.secondary.opacity(0.18))
@@ -86,11 +96,15 @@ private struct CachedRemoteArtworkImage: View {
         .task(id: cacheKey) {
             let key = cacheKey
             if AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx) != nil {
+                revealed = true
                 return
             }
             if let img = await AudenImageCache.shared.image(for: url, targetPx: targetPx), !Task.isCancelled {
                 loadedKey = key
                 loadedImage = img
+                withAnimation(.easeOut(duration: 0.24)) {
+                    revealed = true
+                }
             }
         }
     }
@@ -199,7 +213,9 @@ public struct SongRowView: View {
                         if isPlaying {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(Color.black.opacity(0.42))
+                                .transition(.opacity)
                             PlayingWaveformBarsView(tint: .white)
+                                .transition(.scale(scale: 0.7).combined(with: .opacity))
                         }
                     }
                     .frame(width: 50, height: 50)
@@ -234,6 +250,7 @@ public struct SongRowView: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .animation(.audenSnappySpring, value: isPlaying)
             }
             .buttonStyle(AudenRowPressStyle())
             .contextMenu {
@@ -339,7 +356,7 @@ public struct HomeShelfSectionView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AudenRowPressStyle())
             .disabled(shelf.items.count <= 4)
             .padding(.horizontal, horizontalInset)
 
@@ -349,9 +366,9 @@ public struct HomeShelfSectionView: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16) {
-                        ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                        ForEach(Array(columns.enumerated()), id: \.offset) { colIdx, column in
                             VStack(spacing: 10) {
-                                ForEach(column) { item in
+                                ForEach(Array(column.enumerated()), id: \.element.id) { rowIdx, item in
                                     Button {
                                         AudenHaptics.light()
                                         onSelectItem(item)
@@ -380,6 +397,7 @@ public struct HomeShelfSectionView: View {
                                                 .foregroundStyle(colors.onSurfaceVariant)
                                         }
                                         .contentShape(Rectangle())
+                                        .audenStaggeredAppear(index: colIdx * 2 + rowIdx, offsetY: 10)
                                     }
                                     .buttonStyle(AudenCardPressStyle())
                                     .contextMenu {
@@ -398,7 +416,7 @@ public struct HomeShelfSectionView: View {
             } else if isFeatured && shelf.layout != .video {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(shelf.items) { item in
+                        ForEach(Array(shelf.items.enumerated()), id: \.element.id) { itemIdx, item in
                             Button {
                                 AudenHaptics.light()
                                 onSelectItem(item)
@@ -479,6 +497,7 @@ public struct HomeShelfSectionView: View {
                                 )
                                 .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                                 .audenEditorialScrollEffect()
+                                .audenStaggeredAppear(index: itemIdx, offsetY: 16)
                             }
                             .buttonStyle(AudenCardPressStyle())
                             .contextMenu {
@@ -496,7 +515,7 @@ public struct HomeShelfSectionView: View {
                 let cardHeight: CGFloat = shelf.layout == .video ? 126 : standardSide
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(shelf.items) { item in
+                        ForEach(Array(shelf.items.enumerated()), id: \.element.id) { itemIdx, item in
                             Button {
                                 AudenHaptics.light()
                                 onSelectItem(item)
@@ -523,6 +542,7 @@ public struct HomeShelfSectionView: View {
                                     }
                                 }
                                 .frame(width: cardWidth, alignment: .leading)
+                                .audenStaggeredAppear(index: itemIdx, offsetY: 14)
                             }
                             .buttonStyle(AudenCardPressStyle())
                             .contextMenu {
@@ -1119,16 +1139,20 @@ public struct BrowseDetailView: View {
                                                 .font(.system(size: 9.5, weight: .bold))
                                                 .foregroundStyle(palette.onBackground.opacity(0.80))
                                                 .opacity(isLiked ? 1 : 0)
+                                                .scaleEffect(isLiked ? 1.0 : 0.6)
+                                                .animation(.audenBouncySpring, value: isLiked)
                                                 .frame(width: 12)
 
                                             if isPlayingSong {
                                                 PlayingWaveformBarsView(tint: palette.accent)
                                                     .frame(width: 24, height: 18, alignment: .center)
+                                                    .transition(.scale(scale: 0.7).combined(with: .opacity))
                                             } else {
                                                 Text("\(song.trackNumber ?? (idx + 1))")
                                                     .font(.system(size: 15, weight: .medium).monospacedDigit())
                                                     .foregroundStyle(palette.onBackgroundVariant)
                                                     .frame(width: 24, alignment: .center)
+                                                    .transition(.opacity)
                                             }
 
                                             HStack(spacing: 6) {
@@ -1153,11 +1177,13 @@ public struct BrowseDetailView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(AudenRowPressStyle())
+                                    .animation(.audenSnappySpring, value: isPlayingSong)
 
                                     if downloadManager.isDownloaded(song.videoId) {
                                         Image(systemName: "arrow.down.circle.fill")
                                             .font(.system(size: 13))
                                             .foregroundStyle(palette.onBackgroundVariant)
+                                            .transition(.scale.combined(with: .opacity))
                                     }
 
                                     Menu {
@@ -1219,6 +1245,7 @@ public struct BrowseDetailView: View {
                                         .padding(.leading, 56)
                                 }
                             }
+                            .audenStaggeredAppear(index: idx, offsetY: 8)
                         }
 
                         if continuation != nil {
@@ -1695,6 +1722,7 @@ public struct ArtistDetailView: View {
                                                     }
                                                 }
                                                 .frame(width: 50, height: 50)
+                                                .animation(.audenSnappySpring, value: isPlayingSong)
 
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     HStack(spacing: 5) {
@@ -1720,17 +1748,20 @@ public struct ArtistDetailView: View {
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(AudenRowPressStyle())
+                                        .animation(.audenSnappySpring, value: isPlayingSong)
 
                                         if isLiked {
                                             Image(systemName: "star.fill")
                                                 .font(.system(size: 10))
                                                 .foregroundStyle(.white.opacity(0.75))
+                                                .transition(.scale.combined(with: .opacity))
                                         }
 
                                         if downloadManager.isDownloaded(song.videoId) {
                                             Image(systemName: "arrow.down.circle.fill")
                                                 .font(.system(size: 13))
                                                 .foregroundStyle(.white.opacity(0.65))
+                                                .transition(.scale.combined(with: .opacity))
                                         }
 
                                         Menu {
@@ -1765,6 +1796,8 @@ public struct ArtistDetailView: View {
                                     }
                                     .padding(.horizontal, 18)
                                     .padding(.vertical, 6)
+                                    .animation(.audenBouncySpring, value: isLiked)
+                                    .audenStaggeredAppear(index: idx, offsetY: 8)
 
                                     if idx < min(5, artistPage.songs.count - 1) {
                                         Divider()
@@ -1789,7 +1822,7 @@ public struct ArtistDetailView: View {
                         accentRed: AppThemeColors.dark.accentRed
                     )
 
-                    ForEach(artistPage.sections) { shelf in
+                    ForEach(Array(artistPage.sections.enumerated()), id: \.element.id) { sIdx, shelf in
                         HomeShelfSectionView(
                             shelf: shelf,
                             colors: sectionColors,
@@ -1798,6 +1831,7 @@ public struct ArtistDetailView: View {
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
+                        .audenStaggeredAppear(index: sIdx + 1, offsetY: 14)
                     }
                 }
             }
@@ -1962,7 +1996,7 @@ public struct MoodDetailView: View {
                     }
                     .padding(.top, 12)
                 } else {
-                    ForEach(shelves) { shelf in
+                    ForEach(Array(shelves.enumerated()), id: \.element.id) { idx, shelf in
                         HomeShelfSectionView(
                             shelf: shelf,
                             colors: colors,
@@ -1971,9 +2005,12 @@ public struct MoodDetailView: View {
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
+                        .audenStaggeredAppear(index: idx, offsetY: 14)
                     }
+                    .transition(.opacity)
                 }
             }
+            .animation(.audenAppleSpring, value: isLoading)
             .padding(.top, 14)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
@@ -2006,7 +2043,7 @@ public struct ShelfShowAllView: View {
     public var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 16) {
-                ForEach(shelf.items) { item in
+                ForEach(Array(shelf.items.enumerated()), id: \.element.id) { idx, item in
                     Button {
                         AudenHaptics.light()
                         router.openShelfItem(item, artworkController: artworkController)
@@ -2032,6 +2069,7 @@ public struct ShelfShowAllView: View {
                         }
                     }
                     .buttonStyle(AudenCardPressStyle())
+                    .audenStaggeredAppear(index: idx, offsetY: 12)
                 }
             }
             .padding(.horizontal, 18)

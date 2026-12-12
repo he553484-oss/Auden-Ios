@@ -530,7 +530,17 @@ public final class DownloadManager: ObservableObject {
             try Task.checkCancellation()
 
             var finalExt = sourceExt
-            if remuxM4a && finalExt != "m4a" && finalExt != "mp4" {
+            if (finalExt == "m4a" || finalExt == "mp4") && Mp4BoxInspector.isFragmented(fileURL: workingURL) {
+                if (try? Mp4FragmentRemuxer.remuxFileInPlace(at: workingURL)) == true {
+                    finalExt = "m4a"
+                } else if remuxM4a {
+                    let remuxTarget = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString).m4a")
+                    if (try? await Mp4MediaTagger.exportToM4a(sourceURL: workingURL, destinationURL: remuxTarget)) != nil {
+                        workingURL = remuxTarget
+                        finalExt = "m4a"
+                    }
+                }
+            } else if remuxM4a && finalExt != "m4a" && finalExt != "mp4" {
                 let remuxTarget = Self.tempStagingURL.appendingPathComponent("\(song.videoId)-\(UUID().uuidString).m4a")
                 if (try? await Mp4MediaTagger.exportToM4a(sourceURL: tempFile, destinationURL: remuxTarget)) != nil {
                     workingURL = remuxTarget

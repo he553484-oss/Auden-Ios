@@ -176,6 +176,39 @@ public final class LibraryIndexer: ObservableObject {
         await sync()
     }
 
+    /// Resolves and starts security-scoped access to the picked folder bookmark containing `fileURL`, if any.
+    /// Caller must call `stopAccessingSecurityScopedResource()` on the returned URL when finished.
+    public static func beginAccessingSecurityScopedFolder(containing fileURL: URL) -> URL? {
+        let targetPath = fileURL.standardizedFileURL.path
+        var bookmarks = loadBookmarks()
+        for (storedPath, data) in bookmarks {
+            var isStale = false
+            guard let folderURL = try? URL(
+                resolvingBookmarkData: data,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) else {
+                continue
+            }
+            let folderPath = folderURL.standardizedFileURL.path
+            if targetPath == folderPath || targetPath.hasPrefix(folderPath + "/") {
+                let ok = folderURL.startAccessingSecurityScopedResource()
+                if isStale, ok,
+                   let refreshed = try? folderURL.bookmarkData(
+                       options: .minimalBookmark,
+                       includingResourceValuesForKeys: nil,
+                       relativeTo: nil
+                   ) {
+                    bookmarks[storedPath] = refreshed
+                    saveBookmarks(bookmarks)
+                }
+                return ok ? folderURL : nil
+            }
+        }
+        return nil
+    }
+
     public func sync() async {
         guard !isSyncing else { return }
         isSyncing = true

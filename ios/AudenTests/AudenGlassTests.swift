@@ -71,4 +71,15 @@ final class AudenGlassTests: XCTestCase {
         XCTAssertLessThanOrEqual(coverSideCompact, 335)
         XCTAssertGreaterThanOrEqual(coverSideCompact, 210)
     }
+
+    @MainActor
+    func testSafeAreaInsetsFallbackAndAnimationStyles() {
+        let iPhone15ProInsets = EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
+        let resolved = AudenDeviceLayout.realSafeAreaInsets(fallback: iPhone15ProInsets)
+        XCTAssertEqual(resolved.top, 59)
+        XCTAssertEqual(resolved.bottom, 34)
+
+        let style = AudenIconBounceButtonStyle(pressedScale: 0.86)
+        XCTAssertEqual(style.pressedScale, 0.86, accuracy: 0.0001)
+    }
 }

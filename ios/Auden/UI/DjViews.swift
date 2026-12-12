@@ -25,9 +25,11 @@ public struct DjHubView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 askBar
+                    .audenStaggeredAppear(index: 0, offsetY: 10)
 
                 if dj.isRunning || dj.currentScriptText != nil {
                     liveDjCard
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)).combined(with: .move(edge: .top)))
                 }
 
                 if let err = dj.speechError {
@@ -44,6 +46,7 @@ public struct DjHubView: View {
                     }
                     .padding(12)
                     .background(colors.surfaceVariant.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 if let prob = dj.problem {
@@ -53,22 +56,28 @@ public struct DjHubView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(colors.surfaceVariant.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                        .transition(.opacity)
                 }
 
                 if dj.home.sections.isEmpty {
                     emptyState
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 } else {
-                    ForEach(dj.home.sections, id: \.0.rawValue) { section, cards in
-                        sectionView(section, cards: cards)
+                    ForEach(Array(dj.home.sections.enumerated()), id: \.element.0.rawValue) { sIdx, pair in
+                        sectionView(pair.0, cards: pair.1)
+                            .audenStaggeredAppear(index: sIdx + 1, offsetY: 14)
                     }
                 }
 
                 if !dj.savedSets.isEmpty {
                     savedSetsSection
+                        .audenStaggeredAppear(index: 4, offsetY: 12)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
+            .animation(.audenAppleSpring, value: dj.isRunning)
+            .animation(.audenAppleSpring, value: dj.currentScriptText)
         }
         .background(colors.background.ignoresSafeArea())
         .tint(accent)
@@ -82,6 +91,7 @@ public struct DjHubView: View {
                 } label: {
                     Image(systemName: "waveform.and.mic")
                 }
+                .buttonStyle(AudenIconBounceButtonStyle())
                 .accessibilityLabel("Voz y clave Fish Audio")
             }
         }
@@ -101,8 +111,10 @@ public struct DjHubView: View {
                     .padding(.vertical, 8)
                     .audenGlass(in: Capsule(), solidFill: colors.surface)
                     .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.audenBouncySpring, value: savedToast)
     }
 
     private var askBar: some View {
@@ -167,9 +179,12 @@ public struct DjHubView: View {
     private var liveDjCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(dj.activeThemeTitle ?? "Sesión DJ", systemImage: "dot.radiowaves.left.and.right")
-                    .audenFont(.titleMedium)
-                    .foregroundStyle(accent)
+                HStack(spacing: 8) {
+                    AudenAnimatedEqualizerBars(isPlaying: dj.isRunning, color: accent, barWidth: 2.5, maxHeight: 14)
+                    Text(dj.activeThemeTitle ?? "Sesión DJ")
+                        .audenFont(.titleMedium)
+                        .foregroundStyle(accent)
+                }
                 Spacer()
                 if dj.isRunning {
                     Button("Detener") {
@@ -178,6 +193,7 @@ public struct DjHubView: View {
                     }
                     .audenFont(.labelMedium)
                     .foregroundStyle(colors.accentRed)
+                    .buttonStyle(AudenIconBounceButtonStyle())
                 }
             }
 
@@ -186,6 +202,8 @@ public struct DjHubView: View {
                     .audenFont(.bodyMedium)
                     .foregroundStyle(colors.onSurface)
                     .fixedSize(horizontal: false, vertical: true)
+                    .id(script)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
             AudenGlassContainer(spacing: 10) {
@@ -234,6 +252,7 @@ public struct DjHubView: View {
             tint: accent.opacity(0.10),
             solidFill: colors.surface
         )
+        .audenPulseGlow(active: dj.isRunning, color: accent, radius: 18)
     }
 
     private func sectionView(_ section: DjSection, cards: [DjSetCard]) -> some View {
@@ -245,18 +264,22 @@ public struct DjHubView: View {
                 Spacer()
                 if section == .explore || section == .comeBack {
                     Button {
-                        dj.regenerateSection(section == .explore ? "theme-artist" : "lost-artist")
+                        AudenHaptics.selection()
+                        withAnimation(.audenBouncySpring) {
+                            dj.regenerateSection(section == .explore ? "theme-artist" : "lost-artist")
+                        }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.caption)
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
+                    .buttonStyle(AudenIconBounceButtonStyle())
                 }
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    ForEach(cards) { card in
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
                         Button {
                             AudenHaptics.light()
                             Task { await dj.start(card: card) }
@@ -294,6 +317,7 @@ public struct DjHubView: View {
                                     .lineLimit(1)
                             }
                             .frame(width: 144, alignment: .leading)
+                            .audenStaggeredAppear(index: idx, offsetY: 12)
                         }
                         .buttonStyle(AudenCardPressStyle())
                     }
@@ -314,9 +338,10 @@ public struct DjHubView: View {
                 .audenFont(.titleMedium)
                 .foregroundStyle(colors.onBackground)
 
-            ForEach(dj.savedSets.prefix(8)) { entry in
+            ForEach(Array(dj.savedSets.prefix(8).enumerated()), id: \.element.id) { idx, entry in
                 HStack(spacing: 12) {
                     Button {
+                        AudenHaptics.light()
                         Task { await dj.start(rawRequest: entry.title) }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -331,15 +356,21 @@ public struct DjHubView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .audenStaggeredAppear(index: idx, offsetY: 8)
                     }
                     .buttonStyle(AudenRowPressStyle())
 
                     Button {
-                        dj.toggleSaveEntry(entry.id)
+                        AudenHaptics.selection()
+                        withAnimation(.audenBouncySpring) {
+                            dj.toggleSaveEntry(entry.id)
+                        }
                     } label: {
                         Image(systemName: entry.saved ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(entry.saved ? accent : colors.onSurfaceVariant)
+                            .audenSymbolReplace()
                     }
+                    .buttonStyle(AudenIconBounceButtonStyle())
                 }
                 .padding(.vertical, 6)
             }
@@ -351,6 +382,7 @@ public struct DjHubView: View {
             Image(systemName: "radio")
                 .font(.system(size: 38))
                 .foregroundStyle(accent)
+                .audenPulseGlow(active: true, color: accent, radius: 14)
             Text("Necesitas al menos unas canciones locales o escuchadas")
                 .audenFont(.titleMedium)
                 .multilineTextAlignment(.center)

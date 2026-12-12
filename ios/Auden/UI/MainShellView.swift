@@ -47,16 +47,27 @@ public struct MainShellView: View {
                     .audenSheetStyle()
             }
             .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
-                NowPlayingSheetView(player: AudioPlayerEngine.shared)
-                    .environmentObject(router)
-                    .environmentObject(theme)
-                    .environmentObject(artworkController)
+                nowPlayingPresentation
             }
             .onAppear {
                 if artworkController.image == nil {
                     artworkController.load(source: .generatedPreset(router.activeCoverPreset))
                 }
             }
+    }
+
+    @ViewBuilder
+    private var nowPlayingPresentation: some View {
+        let base = NowPlayingSheetView(player: AudioPlayerEngine.shared)
+            .environmentObject(router)
+            .environmentObject(theme)
+            .environmentObject(artworkController)
+            .ignoresSafeArea()
+        if #available(iOS 16.4, *) {
+            base.presentationBackground(.black)
+        } else {
+            base.background(Color.black.ignoresSafeArea())
+        }
     }
 
     @ViewBuilder
@@ -200,6 +211,7 @@ private struct MiniPlayerContent: View {
     let open: () -> Void
     @State private var nextBounceCount = 0
     @State private var skipDirection = 1
+    @State private var dragOffsetX: CGFloat = 0
 
     private var song: Song? { player.currentSong ?? router.activeSong }
 
@@ -229,12 +241,25 @@ private struct MiniPlayerContent: View {
                 HStack(spacing: titleGap) {
                     artwork
                         .id("art-\(song?.videoId ?? router.activeCoverPreset.rawValue)")
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .scaleEffect(player.isPlaying ? 1.0 : 0.94)
+                        .animation(.audenSnappySpring, value: player.isPlaying)
                     VStack(alignment: .leading, spacing: isNativeAccessory ? 1 : 2) {
-                        Text(song?.title ?? router.activeCoverPreset.title)
-                            .font(isNativeAccessory ? .system(size: compact ? 13.5 : 14.5, weight: .semibold) : AppTextStyle.titleMedium.font())
-                            .foregroundStyle(colors.onBackground)
-                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(song?.title ?? router.activeCoverPreset.title)
+                                .font(isNativeAccessory ? .system(size: compact ? 13.5 : 14.5, weight: .semibold) : AppTextStyle.titleMedium.font())
+                                .foregroundStyle(colors.onBackground)
+                                .lineLimit(1)
+                            if player.isPlaying && !compact {
+                                AudenAnimatedEqualizerBars(
+                                    isPlaying: true,
+                                    color: colors.onBackground.opacity(0.65),
+                                    barWidth: 2.0,
+                                    maxHeight: 10
+                                )
+                                .transition(.scale(scale: 0.7).combined(with: .opacity))
+                            }
+                        }
                         if !compact {
                             Text(song?.artist ?? router.activeCoverPreset.artist)
                                 .font(isNativeAccessory ? .system(size: 13, weight: .regular) : AppTextStyle.labelMedium.font())
@@ -249,6 +274,7 @@ private struct MiniPlayerContent: View {
                     ))
                     Spacer(minLength: 0)
                 }
+                .offset(x: dragOffsetX * 0.32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(MiniPlayerPressStyle())
@@ -311,7 +337,15 @@ private struct MiniPlayerContent: View {
         .onReceive(player.$currentIndex) { _ in syncArtwork() }
         .gesture(
             DragGesture(minimumDistance: 18)
+                .onChanged { value in
+                    if abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                        dragOffsetX = max(-68, min(68, value.translation.width))
+                    }
+                }
                 .onEnded { value in
+                    withAnimation(.audenBouncySpring) {
+                        dragOffsetX = 0
+                    }
                     if value.translation.height < -24 && abs(value.translation.height) > abs(value.translation.width) {
                         AudenHaptics.light()
                         open()
@@ -356,9 +390,9 @@ private struct MiniPlayerContent: View {
 private struct MiniPlayerPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .opacity(configuration.isPressed ? 0.82 : 1.0)
-            .animation(.audenSnappySpring, value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .opacity(configuration.isPressed ? 0.80 : 1.0)
+            .animation(.audenBouncySpring, value: configuration.isPressed)
     }
 }
 
@@ -377,6 +411,7 @@ private struct MiniProgressHairline: View {
                 Capsule()
                     .fill(tint.opacity(0.68))
                     .frame(width: max(2, w * CGFloat(fraction)), height: 2)
+                    .animation(.linear(duration: 0.22), value: fraction)
             }
         }
         .frame(height: 2)
@@ -456,15 +491,21 @@ private struct FloatingPillTabBar: View {
 
     @Namespace private var indicatorSpace
     @Environment(\.colorScheme) private var colorScheme
+    @State private var tabBounceCounts: [AppTab: Int] = [:]
 
     var body: some View {
         HStack(spacing: AudenMetrics.tabGap) {
             ForEach(tabs) { tab in
                 let isSelected = selected == tab
-                Button { onSelect(tab) } label: {
+                Button {
+                    tabBounceCounts[tab, default: 0] += 1
+                    onSelect(tab)
+                } label: {
                     VStack(spacing: 1) {
                         Image(systemName: isSelected ? tab.selectedSystemImage : tab.systemImage)
                             .font(.system(size: 22, weight: isSelected ? .semibold : .regular))
+                            .audenSymbolBounce(value: tabBounceCounts[tab, default: 0])
+                            .scaleEffect(isSelected ? 1.06 : 1.0)
                             .frame(height: AudenMetrics.tabIconSize)
                         Text(tab.title)
                             .font(.system(size: AudenMetrics.tabLabelSize, weight: .medium))
@@ -482,7 +523,7 @@ private struct FloatingPillTabBar: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AudenIconBounceButtonStyle(pressedScale: 0.90))
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -519,6 +560,7 @@ private struct AccountSheetView: View {
                             )
                             .frame(width: 56, height: 56)
                             .overlay(Circle().strokeBorder(colors.outline.opacity(0.65), lineWidth: 1))
+                            .audenPulseGlow(active: true, color: accent, radius: 10)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(authStore.account?.name ?? "Cuenta conectada")
@@ -558,8 +600,10 @@ private struct AccountSheetView: View {
                                         if authStore.selectedChannel?.key == channel.key {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .foregroundStyle(accent)
+                                                .transition(.scale.combined(with: .opacity))
                                         }
                                     }
+                                    .animation(.audenBouncySpring, value: authStore.selectedChannel?.key)
                                 }
                             }
                         }
@@ -597,13 +641,13 @@ private struct AccountSheetView: View {
                 .listRowBackground(colors.surface)
 
                 Section("Cuenta y Funciones") {
-                    accountNavRow(title: "Ajustes", icon: "gearshape.fill", tileColor: Color(rgb: 0x636366), route: .settings)
-                    accountNavRow(title: "Tema y color de acento", icon: "paintbrush.fill", tileColor: accent, route: .settingsSection(.appearance))
-                    accountNavRow(title: "Auden DJ", icon: "waveform.and.mic", tileColor: Color(rgb: 0x8E44AD), route: .dj)
-                    accountNavRow(title: "Fuentes de música", icon: "server.rack", tileColor: Color(rgb: 0x0A84FF), route: .sources)
-                    accountNavRow(title: "Descargas", icon: "arrow.down.circle.fill", tileColor: Color(rgb: 0x30D158), route: .downloads)
-                    accountNavRow(title: "Last.fm y ListenBrainz", icon: "antenna.radiowaves.left.and.right", tileColor: Color(rgb: 0xFF9F0A), route: .accountScrobbling)
-                    accountNavRow(title: "Transferir desde Spotify", icon: "arrow.triangle.2.circlepath", tileColor: Color(rgb: 0x1DB954), route: .transfer)
+                    accountNavRow(index: 0, title: "Ajustes", icon: "gearshape.fill", tileColor: Color(rgb: 0x636366), route: .settings)
+                    accountNavRow(index: 1, title: "Tema y color de acento", icon: "paintbrush.fill", tileColor: accent, route: .settingsSection(.appearance))
+                    accountNavRow(index: 2, title: "Auden DJ", icon: "waveform.and.mic", tileColor: Color(rgb: 0x8E44AD), route: .dj)
+                    accountNavRow(index: 3, title: "Fuentes de música", icon: "server.rack", tileColor: Color(rgb: 0x0A84FF), route: .sources)
+                    accountNavRow(index: 4, title: "Descargas", icon: "arrow.down.circle.fill", tileColor: Color(rgb: 0x30D158), route: .downloads)
+                    accountNavRow(index: 5, title: "Last.fm y ListenBrainz", icon: "antenna.radiowaves.left.and.right", tileColor: Color(rgb: 0xFF9F0A), route: .accountScrobbling)
+                    accountNavRow(index: 6, title: "Transferir desde Spotify", icon: "arrow.triangle.2.circlepath", tileColor: Color(rgb: 0x1DB954), route: .transfer)
                 }
                 .listRowBackground(colors.surface)
             }
@@ -629,7 +673,7 @@ private struct AccountSheetView: View {
         }
     }
 
-    private func accountNavRow(title: String, icon: String, tileColor: Color, route: AppRoute) -> some View {
+    private func accountNavRow(index: Int, title: String, icon: String, tileColor: Color, route: AppRoute) -> some View {
         Button {
             AudenHaptics.light()
             dismiss()
@@ -648,7 +692,9 @@ private struct AccountSheetView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(colors.onSurfaceVariant.opacity(0.6))
             }
+            .audenStaggeredAppear(index: index, offsetY: 10)
         }
+        .buttonStyle(AudenRowPressStyle())
     }
 }
 

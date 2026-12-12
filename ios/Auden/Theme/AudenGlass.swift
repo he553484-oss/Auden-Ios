@@ -66,11 +66,10 @@ public enum AudenDeviceLayout {
 
     @MainActor public static func realSafeAreaInsets(fallback: EdgeInsets) -> EdgeInsets {
         if fallback.top > 0 || fallback.bottom > 0 { return fallback }
-        let insets = UIApplication.shared.connectedScenes
+        let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .safeAreaInsets ?? .zero
+        let insets = (windows.first(where: \.isKeyWindow) ?? windows.first)?.safeAreaInsets ?? .zero
         return EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
     }
 }
@@ -175,15 +174,23 @@ public extension View {
 
     /// `.buttonStyle(.glass)` / `.glassProminent` on iOS 26+, a material capsule below.
     @ViewBuilder
-    func audenGlassButtonStyle(prominent: Bool = false) -> some View {
+    func audenGlassButtonStyle(prominent: Bool = false, tint: Color? = nil) -> some View {
         if #available(iOS 26, *) {
             if prominent {
-                self.buttonStyle(.glassProminent)
+                if let tint {
+                    self.buttonStyle(.glassProminent).tint(tint)
+                } else {
+                    self.buttonStyle(.glassProminent)
+                }
             } else {
-                self.buttonStyle(.glass)
+                if let tint {
+                    self.buttonStyle(.glass).tint(tint)
+                } else {
+                    self.buttonStyle(.glass)
+                }
             }
         } else {
-            self.buttonStyle(AudenFallbackGlassButtonStyle(prominent: prominent))
+            self.buttonStyle(AudenFallbackGlassButtonStyle(prominent: prominent, tint: tint))
         }
     }
 
@@ -294,6 +301,7 @@ public struct AudenGlassContainer<Content: View>: View {
 
 struct AudenFallbackGlassButtonStyle: ButtonStyle {
     let prominent: Bool
+    var tint: Color? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -305,7 +313,7 @@ struct AudenFallbackGlassButtonStyle: ButtonStyle {
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .background {
                 if prominent {
-                    Capsule().fill(Color.accentColor)
+                    Capsule().fill(tint ?? Color.accentColor)
                 } else if reduceTransparency {
                     Capsule().fill(Color(uiColor: .secondarySystemBackground))
                 } else {
@@ -315,5 +323,247 @@ struct AudenFallbackGlassButtonStyle: ButtonStyle {
             .overlay(Capsule().strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.0), lineWidth: AudenMetrics.miniEdgeWidth))
             .scaleEffect(configuration.isPressed && !reduceMotion ? AudenMetrics.glassPressGrow : 1)
             .animation(reduceMotion ? nil : .audenGlassSpring, value: configuration.isPressed)
+    }
+}
+
+// MARK: - Apple Music Animation Primitives (iOS 16+ safe, Reduce-Motion aware)
+
+public extension Animation {
+    static var audenGentleSpring: Animation {
+        .spring(response: 0.50, dampingFraction: 0.86)
+    }
+
+    static func audenCardReveal(index: Int) -> Animation {
+        let clampedDelay = Double(min(max(index, 0), 10)) * 0.032
+        return .spring(response: 0.46, dampingFraction: 0.84).delay(clampedDelay)
+    }
+}
+
+/// Tactile bouncy button press for toolbar icons, play/skip controls, and pills.
+public struct AudenIconBounceButtonStyle: ButtonStyle {
+    public let pressedScale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(pressedScale: CGFloat = 0.86) {
+        self.pressedScale = pressedScale
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .animation(reduceMotion ? nil : .audenBouncySpring, value: configuration.isPressed)
+    }
+}
+
+/// Staggered fade + lift + micro-scale entrance on first appearance.
+private struct AudenStaggeredAppearModifier: ViewModifier {
+    let index: Int
+    let offsetY: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reduceMotion || appeared ? 1 : 0)
+            .offset(y: reduceMotion || appeared ? 0 : offsetY)
+            .scaleEffect(reduceMotion || appeared ? 1.0 : 0.965)
+            .onAppear {
+                guard !appeared else { return }
+                if reduceMotion {
+                    appeared = true
+                } else {
+                    withAnimation(.audenCardReveal(index: index)) {
+                        appeared = true
+                    }
+                }
+            }
+    }
+}
+
+/// Subtle breathing halo pulse behind active cards, DJ orb, or artwork.
+private struct AudenPulseGlowModifier: ViewModifier {
+    let active: Bool
+    let color: Color
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathe = false
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(
+                color: active ? color.opacity(breathe && !reduceMotion ? 0.52 : 0.24) : .clear,
+                radius: breathe && !reduceMotion ? radius : radius * 0.55,
+                y: 4
+            )
+            .onAppear { syncPulse() }
+            .onChange(of: active) { _ in syncPulse() }
+    }
+
+    private func syncPulse() {
+        guard active, !reduceMotion else {
+            breathe = false
+            return
+        }
+        breathe = false
+        withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
+            breathe = true
+        }
+    }
+}
+
+/// Crisp 3-bar Apple Music live audio equalizer indicator.
+public struct AudenAnimatedEqualizerBars: View {
+    public let isPlaying: Bool
+    public let color: Color
+    public let barWidth: CGFloat
+    public let maxHeight: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(isPlaying: Bool, color: Color = .accentColor, barWidth: CGFloat = 2.6, maxHeight: CGFloat = 14) {
+        self.isPlaying = isPlaying
+        self.color = color
+        self.barWidth = barWidth
+        self.maxHeight = maxHeight
+    }
+
+    public var body: some View {
+        if isPlaying && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: false)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                barsRow(
+                    h0: 0.30 + 0.70 * abs(sin(t * 5.2)),
+                    h1: 0.30 + 0.70 * abs(sin(t * 6.8 + 1.1)),
+                    h2: 0.30 + 0.70 * abs(sin(t * 4.4 + 2.3))
+                )
+            }
+            .frame(height: maxHeight, alignment: .bottom)
+        } else {
+            barsRow(
+                h0: isPlaying ? 0.75 : 0.28,
+                h1: isPlaying ? 0.95 : 0.36,
+                h2: isPlaying ? 0.58 : 0.24
+            )
+            .frame(height: maxHeight, alignment: .bottom)
+        }
+    }
+
+    private func barsRow(h0: Double, h1: Double, h2: Double) -> some View {
+        HStack(alignment: .bottom, spacing: max(1.5, barWidth * 0.7)) {
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(width: barWidth, height: max(3, maxHeight * h0))
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(width: barWidth, height: max(3, maxHeight * h1))
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(width: barWidth, height: max(3, maxHeight * h2))
+        }
+    }
+}
+
+/// Reusable animated sliding-pill selector backed by `matchedGeometryEffect`.
+public struct AudenSlidingPillSelector<Option: Hashable>: View {
+    public let options: [Option]
+    @Binding public var selection: Option
+    public let label: (Option) -> String
+    public let activeTint: Color
+    public let inactiveText: Color
+    @Namespace private var pillNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        options: [Option],
+        selection: Binding<Option>,
+        activeTint: Color = .accentColor,
+        inactiveText: Color = .primary,
+        label: @escaping (Option) -> String
+    ) {
+        self.options = options
+        self._selection = selection
+        self.activeTint = activeTint
+        self.inactiveText = inactiveText
+        self.label = label
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.self) { opt in
+                let isSelected = (opt == selection)
+                Button {
+                    guard opt != selection else { return }
+                    AudenHaptics.selection()
+                    withAnimation(reduceMotion ? nil : .audenGlassSpring) {
+                        selection = opt
+                    }
+                } label: {
+                    Text(label(opt))
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : inactiveText.opacity(0.78))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(activeTint)
+                                    .matchedGeometryEffect(id: "audenSlidingPill", in: pillNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(AudenIconBounceButtonStyle(pressedScale: 0.94))
+            }
+        }
+        .padding(4)
+        .background(
+            Capsule().fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+        )
+    }
+}
+
+public extension View {
+    /// Staggered fade + lift entrance animation for cards, shelves, and rows.
+    func audenStaggeredAppear(index: Int, offsetY: CGFloat = 14) -> some View {
+        modifier(AudenStaggeredAppearModifier(index: index, offsetY: offsetY))
+    }
+
+    /// Subtle breathing glow pulse when an item, orb, or player element is active.
+    func audenPulseGlow(active: Bool, color: Color = .accentColor, radius: CGFloat = 16) -> some View {
+        modifier(AudenPulseGlowModifier(active: active, color: color, radius: radius))
+    }
+
+    /// Numeric countdown/counter animation on iOS 17+, smooth crossfade on iOS 16.
+    @ViewBuilder
+    func audenNumericTransition<V: Equatable>(value: V) -> some View {
+        if #available(iOS 17, *) {
+            self
+                .contentTransition(.numericText())
+                .animation(.audenSnappySpring, value: value)
+        } else {
+            self.animation(.easeInOut(duration: 0.2), value: value)
+        }
+    }
+
+    /// Smooth SF Symbol replace transition on iOS 17+, spring scale on iOS 16.
+    @ViewBuilder
+    func audenSymbolReplace() -> some View {
+        if #available(iOS 17, *) {
+            self.contentTransition(.symbolEffect(.replace))
+        } else {
+            self
+        }
+    }
+
+    /// Tactile SF Symbol bounce on iOS 17+ triggered by an equatable value.
+    @ViewBuilder
+    func audenSymbolBounce<V: Equatable>(value: V) -> some View {
+        if #available(iOS 17, *) {
+            self.symbolEffect(.bounce, value: value)
+        } else {
+            self
+        }
     }
 }

@@ -43,12 +43,13 @@ public struct LocalLibraryView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            Picker("Vista", selection: $selectedTab) {
-                ForEach(LocalLibraryTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
+            AudenSlidingPillSelector(
+                options: LocalLibraryTab.allCases,
+                selection: $selectedTab,
+                activeTint: accent,
+                inactiveText: colors.onBackground,
+                label: \.rawValue
+            )
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
 
@@ -58,17 +59,22 @@ public struct LocalLibraryView: View {
                 switch selectedTab {
                 case .songs:
                     songsListView
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
                 case .genres:
                     genresListView
+                        .transition(.opacity)
                 case .folders:
                     foldersListView
+                        .transition(.opacity)
                 case .playlists:
                     playlistsListView
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
 
                 LyricsBatchProgressBanner()
                     .padding(.vertical, 4)
             }
+            .animation(.audenAppleSpring, value: selectedTab)
         }
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Música local")
@@ -178,16 +184,19 @@ public struct LocalLibraryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
+            .transition(.opacity.combined(with: .move(edge: .top)))
         } else if identifier.progress.running {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Identificando \(identifier.progress.done)/\(identifier.progress.total)...")
                     .audenFont(.labelMedium)
                     .foregroundStyle(accent)
+                    .audenNumericTransition(value: identifier.progress.done)
                 Spacer()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
+            .transition(.opacity.combined(with: .move(edge: .top)))
         } else if !identifier.pendingReview.isEmpty {
             Button {
                 showReviewSheet = true
@@ -210,6 +219,7 @@ public struct LocalLibraryView: View {
                 .padding(.bottom, 6)
             }
             .buttonStyle(AudenRowPressStyle())
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -258,6 +268,7 @@ public struct LocalLibraryView: View {
                                     .accessibilityLabel("Vinculada con YouTube Music")
                             }
                         }
+                        .audenStaggeredAppear(index: index, offsetY: 8)
                         .contextMenu {
                             Button {
                                 player.enqueue(song, playNext: true)
@@ -292,6 +303,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
+                .animation(.audenAppleSpring, value: filteredSongs.count)
                 .safeAreaInset(edge: .bottom) { Color.clear.frame(height: AudenLayout.bottomScrollPadding) }
             }
         }
@@ -305,7 +317,7 @@ public struct LocalLibraryView: View {
             if groups.isEmpty {
                 emptyStateView(icon: "guitars.fill", title: "Sin géneros", subtitle: "Escanea tu música para agrupar por género.")
             } else {
-                List(groups) { group in
+                List(Array(groups.enumerated()), id: \.element.id) { idx, group in
                     NavigationLink {
                         LocalTrackGroupView(title: group.name, records: group.tracks)
                     } label: {
@@ -319,6 +331,7 @@ public struct LocalLibraryView: View {
                                 .audenFont(.labelMedium)
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
+                        .audenStaggeredAppear(index: idx, offsetY: 8)
                     }
                     .listRowBackground(colors.surface)
                 }
@@ -336,7 +349,7 @@ public struct LocalLibraryView: View {
             if groups.isEmpty {
                 emptyStateView(icon: "folder.fill", title: "Sin carpetas", subtitle: "Añade carpetas desde el menú ⋯ arriba a la derecha.")
             } else {
-                List(groups) { group in
+                List(Array(groups.enumerated()), id: \.element.id) { idx, group in
                     NavigationLink {
                         LocalTrackGroupView(title: group.displayName, records: group.tracks)
                     } label: {
@@ -356,6 +369,7 @@ public struct LocalLibraryView: View {
                                 .audenFont(.labelMedium)
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
+                        .audenStaggeredAppear(index: idx, offsetY: 8)
                     }
                     .listRowBackground(colors.surface)
                 }
@@ -377,6 +391,7 @@ public struct LocalLibraryView: View {
                     Label("Crear playlist local", systemImage: "plus.circle.fill")
                         .foregroundStyle(accent)
                 }
+                .buttonStyle(AudenRowPressStyle())
             }
             .listRowBackground(colors.surface)
 
@@ -386,7 +401,7 @@ public struct LocalLibraryView: View {
                         .audenFont(.bodyMedium)
                         .foregroundStyle(colors.onSurfaceVariant)
                 } else {
-                    ForEach(lists) { pl in
+                    ForEach(Array(lists.enumerated()), id: \.element.id) { idx, pl in
                         NavigationLink {
                             LocalPlaylistDetailView(playlistId: pl.id)
                         } label: {
@@ -413,13 +428,18 @@ public struct LocalLibraryView: View {
                                         .foregroundStyle(colors.onSurfaceVariant)
                                 }
                             }
+                            .audenStaggeredAppear(index: idx, offsetY: 8)
                         }
                         .swipeActions(edge: .trailing) {
                             Button("Eliminar", role: .destructive) {
-                                try? playlistStore.delete(playlistId: pl.id)
+                                withAnimation(.audenAppleSpring) {
+                                    try? playlistStore.delete(playlistId: pl.id)
+                                }
                             }
                             Button(pl.pinned ? "Desfijar" : "Fijar") {
-                                try? playlistStore.togglePin(playlistId: pl.id)
+                                withAnimation(.audenAppleSpring) {
+                                    try? playlistStore.togglePin(playlistId: pl.id)
+                                }
                             }
                             .tint(accent)
                         }
@@ -437,6 +457,7 @@ public struct LocalLibraryView: View {
             Image(systemName: icon)
                 .font(.system(size: 38, weight: .semibold))
                 .foregroundStyle(colors.onSurfaceVariant)
+                .audenPulseGlow(active: true, color: accent.opacity(0.45), radius: 14)
             Text(title)
                 .audenFont(.titleLarge)
                 .foregroundStyle(colors.onBackground)
@@ -447,17 +468,20 @@ public struct LocalLibraryView: View {
                 .padding(.horizontal, 32)
             HStack(spacing: 10) {
                 Button("Escanear") {
+                    AudenHaptics.light()
                     Task { await indexer.requestMediaPermissionAndSync() }
                 }
-                .buttonStyle(.borderedProminent)
+                .audenGlassButtonStyle(prominent: true)
                 Button("Importar archivos") {
+                    AudenHaptics.light()
                     showFilePicker = true
                 }
-                .buttonStyle(.bordered)
+                .audenGlassButtonStyle()
             }
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 }
 
@@ -492,6 +516,7 @@ public struct LocalTrackGroupView: View {
                         source: QueueSource(title: title, type: .browse)
                     )
                 }
+                .audenStaggeredAppear(index: index, offsetY: 8)
                 .listRowBackground(colors.surface)
             }
         }
@@ -538,12 +563,14 @@ public struct LocalPlaylistDetailView: View {
                             )
                             .frame(width: 190, height: 190)
                             .shadow(radius: 14)
+                            .audenStaggeredAppear(index: 0, offsetY: 10)
 
                             Text(playlist.title)
                                 .audenFont(.headlineMedium)
                                 .foregroundStyle(colors.onBackground)
 
                             Button {
+                                AudenHaptics.medium()
                                 if !playlist.songs.isEmpty {
                                     router.playContext(
                                         songs: playlist.songs,
@@ -560,7 +587,7 @@ public struct LocalPlaylistDetailView: View {
                                     .padding(.vertical, 10)
                                     .background(accent, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(AudenCardPressStyle())
                             .disabled(playlist.songs.isEmpty)
                         }
                         .frame(maxWidth: .infinity)
@@ -583,6 +610,7 @@ public struct LocalPlaylistDetailView: View {
                                     source: QueueSource(title: playlist.title, type: .browse, id: playlist.id)
                                 )
                             }
+                            .audenStaggeredAppear(index: index, offsetY: 8)
                         }
                         .onMove { source, destination in
                             try? playlistStore.moveSongs(in: playlist.id, from: source, to: destination)

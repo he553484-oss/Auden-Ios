@@ -35,6 +35,7 @@ public struct TrackDownloadButton: View {
 
     public var body: some View {
         Button {
+            AudenHaptics.selection()
             if isDownloaded {
                 // Already downloaded
             } else if case .failed = downloadState {
@@ -60,6 +61,7 @@ public struct TrackDownloadButton: View {
                 if isDownloaded {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else {
                     switch downloadState {
                     case .running(let fraction):
@@ -70,17 +72,22 @@ public struct TrackDownloadButton: View {
                                 .trim(from: 0, to: CGFloat(min(max(fraction, 0.05), 1)))
                                 .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
+                                .animation(.linear(duration: 0.2), value: fraction)
                         }
                         .frame(width: 20, height: 20)
+                        .transition(.scale(scale: 0.75).combined(with: .opacity))
                     case .queued, .retrying:
                         Image(systemName: "clock.arrow.circlepath")
                             .foregroundStyle(tint)
+                            .transition(.scale.combined(with: .opacity))
                     case .failed:
                         Image(systemName: "exclamationmark.arrow.circlepath")
                             .foregroundStyle(.red)
+                            .transition(.scale.combined(with: .opacity))
                     case .done:
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
                     case .none:
                         Image(systemName: "arrow.down.circle")
                             .foregroundStyle(.secondary)
@@ -90,9 +97,10 @@ public struct TrackDownloadButton: View {
             .font(.system(size: 19))
             .frame(width: 30, height: 30)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenIconBounceButtonStyle())
         .accessibilityLabel(isDownloaded ? "Descargado" : "Descargar canción")
-        .animation(.easeOut(duration: 0.22), value: downloadState)
+        .animation(.audenBouncySpring, value: downloadState)
+        .animation(.audenBouncySpring, value: isDownloaded)
         .onAppear { syncState() }
         .onChange(of: song.videoId) { _ in syncState() }
         .onReceive(manager.stateChangeSubject) { changedId in
@@ -169,8 +177,10 @@ public struct DownloadManagerSheet: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(manager.isPaused ? "Cola en pausa" : "Descargando (\(manager.busyCount) pendientes)")
                                     .audenFont(.titleMedium)
+                                    .audenNumericTransition(value: manager.busyCount)
                                 ProgressView(value: manager.overallFraction)
                                     .tint(accent)
+                                    .animation(.linear(duration: 0.2), value: manager.overallFraction)
                             }
                             Spacer()
                             Button {
@@ -180,17 +190,21 @@ public struct DownloadManagerSheet: View {
                                 Image(systemName: manager.isPaused ? "play.circle.fill" : "pause.circle.fill")
                                     .font(.title2)
                                     .foregroundStyle(accent)
+                                    .audenSymbolReplace()
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AudenIconBounceButtonStyle())
                         }
 
-                        ForEach(manager.queueItems) { item in
+                        ForEach(Array(manager.queueItems.enumerated()), id: \.element.id) { idx, item in
                             queueRow(item)
+                                .audenStaggeredAppear(index: idx, offsetY: 8)
                         }
 
                         if manager.queueItems.contains(where: { $0.state.isSettled }) {
                             Button("Limpiar completados/fallidos") {
-                                manager.clearSettledFromSession()
+                                withAnimation(.audenAppleSpring) {
+                                    manager.clearSettledFromSession()
+                                }
                             }
                             .audenFont(.labelMedium)
                         }
@@ -209,6 +223,7 @@ public struct DownloadManagerSheet: View {
                     LabeledContent("Total almacenado") {
                         Text("\(manager.downloadedTracks.count) pistas · \(Self.formatBytes(manager.totalDownloadedBytes))")
                             .audenFont(.labelMedium).monospacedDigit()
+                            .audenNumericTransition(value: manager.downloadedTracks.count)
                     }
                 } header: {
                     Text("Almacenamiento")
@@ -220,11 +235,14 @@ public struct DownloadManagerSheet: View {
                         Text("No hay descargas guardadas todavía.")
                             .foregroundStyle(colors.onSurfaceVariant)
                     } else {
-                        ForEach(filteredDownloads) { rec in
+                        ForEach(Array(filteredDownloads.enumerated()), id: \.element.id) { idx, rec in
                             downloadedRow(rec)
+                                .audenStaggeredAppear(index: idx, offsetY: 8)
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) {
-                                        manager.deleteDownload(videoId: rec.videoId)
+                                        withAnimation(.audenAppleSpring) {
+                                            manager.deleteDownload(videoId: rec.videoId)
+                                        }
                                     } label: {
                                         Label("Eliminar", systemImage: "trash")
                                     }
@@ -234,6 +252,7 @@ public struct DownloadManagerSheet: View {
                 }
                 .listRowBackground(colors.surface)
             }
+            .animation(.audenAppleSpring, value: manager.queueItems.count + manager.downloadedTracks.count)
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
             .tint(accent)
@@ -263,6 +282,7 @@ public struct DownloadManagerSheet: View {
                 if case .running(let fraction) = item.state {
                     ProgressView(value: fraction)
                         .tint(accent)
+                        .animation(.linear(duration: 0.2), value: fraction)
                 }
             }
 
@@ -270,24 +290,26 @@ public struct DownloadManagerSheet: View {
 
             if case .failed = item.state {
                 Button {
+                    AudenHaptics.light()
                     manager.retry(videoId: item.videoId)
                 } label: {
                     Image(systemName: "arrow.clockwise.circle")
                         .font(.title3)
                         .foregroundStyle(accent)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(AudenIconBounceButtonStyle())
             }
 
             if !item.state.isSettled {
                 Button {
+                    AudenHaptics.light()
                     manager.cancel(videoId: item.videoId)
                 } label: {
                     Image(systemName: "xmark.circle")
                         .font(.title3)
                         .foregroundStyle(colors.onSurfaceVariant)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(AudenIconBounceButtonStyle())
             }
         }
         .padding(.vertical, 2)
@@ -346,7 +368,7 @@ public struct DownloadManagerSheet: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenRowPressStyle())
     }
 
     private func statusDescription(_ state: DownloadProgressState) -> String {
@@ -393,6 +415,7 @@ public struct DownloadSettingsFormView: View {
         List {
             Section {
                 Button {
+                    AudenHaptics.light()
                     showManagerSheet = true
                 } label: {
                     HStack {
@@ -400,8 +423,10 @@ public struct DownloadSettingsFormView: View {
                         Spacer()
                         Text("\(manager.downloadedTracks.count)")
                             .foregroundStyle(colors.onSurfaceVariant)
+                            .audenNumericTransition(value: manager.downloadedTracks.count)
                     }
                 }
+                .buttonStyle(AudenRowPressStyle())
             } header: {
                 Text("Estado")
             }
@@ -409,6 +434,7 @@ public struct DownloadSettingsFormView: View {
 
             Section {
                 Stepper("Descargas simultáneas: \(settings.maxConcurrency)", value: $settings.maxConcurrency, in: 1...6)
+                    .audenNumericTransition(value: settings.maxConcurrency)
                 Toggle("Descargar solo con Wi-Fi", isOn: $settings.wifiOnly)
                 Picker("Calidad máxima de audio", selection: $settings.maxKbps) {
                     Text("Máxima disponible (M4A)").tag(0)
@@ -440,13 +466,18 @@ public struct DownloadSettingsFormView: View {
                 }
 
                 Button("Reorganizar descargas existentes") {
-                    manager.relocateExistingToTemplate()
-                    relocatedMessage = "Carpetas actualizadas"
+                    AudenHaptics.medium()
+                    withAnimation(.audenAppleSpring) {
+                        manager.relocateExistingToTemplate()
+                        relocatedMessage = "Carpetas actualizadas"
+                    }
                 }
+                .buttonStyle(AudenRowPressStyle())
                 if let relocatedMessage {
                     Text(relocatedMessage)
                         .font(.caption)
                         .foregroundStyle(.green)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             } header: {
                 Text("Organización en app Archivos")
@@ -454,6 +485,8 @@ public struct DownloadSettingsFormView: View {
                 Text("Tokens válidos: {albumArtist}, {artist}, {album}, {title}, {year}, {track}, {disc}, {videoId}.")
             }
             .listRowBackground(colors.surface)
+            .animation(.audenAppleSpring, value: settings.folderTemplate)
+            .animation(.audenAppleSpring, value: relocatedMessage != nil)
 
             Section {
                 Toggle("Guardar cover.jpg en carpeta", isOn: $settings.saveCoverJpg)

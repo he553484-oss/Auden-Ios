@@ -82,21 +82,6 @@ public struct PlayerClientProfile: Sendable {
         return headers
     }
 
-    public static let visionOS01 = PlayerClientProfile(
-        clientName: "VISIONOS",
-        clientId: "101",
-        clientVersion: "0.1",
-        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-        origin: "https://music.youtube.com",
-        osName: "VISION_OS",
-        osVersion: "1.3",
-        androidSdkVersion: nil,
-        deviceMake: "Apple",
-        deviceModel: "RealityDevice14,1",
-        platform: "MOBILE",
-        useMusicEndpoint: true
-    )
-
     public static let visionOS = PlayerClientProfile(
         clientName: "VISIONOS",
         clientId: "101",
@@ -111,6 +96,38 @@ public struct PlayerClientProfile: Sendable {
         platform: "MOBILE",
         useMusicEndpoint: true
     )
+
+    public static let visionOS103 = PlayerClientProfile(
+        clientName: "VISIONOS",
+        clientId: "101",
+        clientVersion: "1.03",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        origin: "https://music.youtube.com",
+        osName: "visionOS",
+        osVersion: "26.5.23O471",
+        androidSdkVersion: nil,
+        deviceMake: "Apple",
+        deviceModel: "RealityDevice17,1",
+        platform: "MOBILE",
+        useMusicEndpoint: true
+    )
+
+    public static let visionOS101 = PlayerClientProfile(
+        clientName: "VISIONOS",
+        clientId: "101",
+        clientVersion: "1.01",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        origin: "https://music.youtube.com",
+        osName: "visionOS",
+        osVersion: "26.4.23O400",
+        androidSdkVersion: nil,
+        deviceMake: "Apple",
+        deviceModel: "RealityDevice17,1",
+        platform: "MOBILE",
+        useMusicEndpoint: true
+    )
+
+    public static let visionOS01 = visionOS101
 
     public static let ios = PlayerClientProfile(
         clientName: "IOS",

@@ -95,10 +95,11 @@ public struct LyricsShareSheetView: View {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 10) {
-                            ForEach(singableIndices, id: \.self) { idx in
+                            ForEach(Array(singableIndices.enumerated()), id: \.element) { order, idx in
                                 let line = lines[idx]
                                 let selected = selectedIndices.contains(idx)
                                 lyricSelectableRow(index: idx, line: line, isSelected: selected)
+                                    .audenStaggeredAppear(index: order, offsetY: 10)
                                     .id(idx)
                             }
                         }
@@ -159,7 +160,7 @@ public struct LyricsShareSheetView: View {
                     .frame(width: 38, height: 38)
                     .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.18))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AudenIconBounceButtonStyle())
             .accessibilityLabel("Cerrar")
         }
     }
@@ -188,9 +189,10 @@ public struct LyricsShareSheetView: View {
                         .strokeBorder(isSelected ? Color.white.opacity(0.38) : Color.white.opacity(0.08), lineWidth: 1)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenCardPressStyle())
+        .scaleEffect(isSelected ? 1.015 : 1.0)
         .disabled(!canAdd && !isSelected)
-        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isSelected)
+        .animation(.audenBouncySpring, value: isSelected)
     }
 
     private var bottomActionBar: some View {

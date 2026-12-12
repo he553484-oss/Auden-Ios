@@ -13,6 +13,10 @@ public struct AutomixEngineAlertView: View {
 
     public var body: some View {
         let totalBytes = engine.bytesToFetch()
+        let isDownloading: Bool = {
+            if case .downloading = engine.state { return true }
+            return false
+        }()
 
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
@@ -21,6 +25,9 @@ public struct AutomixEngineAlertView: View {
                     .foregroundStyle(.white)
                     .frame(width: 54, height: 54)
                     .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .audenPulseGlow(active: true, color: .accentColor, radius: 14)
+                    .scaleEffect(isDownloading ? 1.06 : 1.0)
+                    .animation(.audenBouncySpring, value: isDownloading)
                     .padding(.top, 8)
 
                 Text("Descargar el motor de Automix")
@@ -41,26 +48,31 @@ public struct AutomixEngineAlertView: View {
                     VStack(spacing: 8) {
                         ProgressView(value: Double(done), total: Double(max(1, total)))
                             .tint(.accentColor)
+                            .animation(.linear(duration: 0.2), value: done)
                         Text("\(Self.formatBytes(done)) de \(Self.formatBytes(total))")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .audenNumericTransition(value: done)
                         Text("Puedes cerrar esto: la descarga sigue y la barra estará aquí cuando vuelvas.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
                     .padding(.top, 4)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
 
                 case .failed(let reason):
                     Text("La descarga falló: \(reason)")
                         .font(.caption)
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.center)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
 
                 case .ready:
                     Label("Motor listo en el dispositivo", systemImage: "checkmark.circle.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.green)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
 
                 case .missing:
                     EmptyView()
@@ -70,6 +82,7 @@ public struct AutomixEngineAlertView: View {
                     switch engine.state {
                     case .downloading:
                         Button {
+                            AudenHaptics.light()
                             engine.dismissPrompt()
                             dismiss()
                         } label: {
@@ -78,10 +91,11 @@ public struct AutomixEngineAlertView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .audenGlassButtonStyle(prominent: true, tint: .accentColor)
                         .clipShape(Capsule())
 
                         Button(role: .destructive) {
+                            AudenHaptics.medium()
                             engine.cancel()
                             engine.dismissPrompt()
                             dismiss()
@@ -91,11 +105,12 @@ public struct AutomixEngineAlertView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
                         }
-                        .buttonStyle(.bordered)
+                        .audenGlassButtonStyle(prominent: false)
                         .clipShape(Capsule())
 
                     case .ready:
                         Button {
+                            AudenHaptics.selection()
                             engine.dismissPrompt()
                             dismiss()
                         } label: {
@@ -104,7 +119,7 @@ public struct AutomixEngineAlertView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .audenGlassButtonStyle(prominent: true, tint: .accentColor)
                         .clipShape(Capsule())
 
                     case .failed, .missing:
@@ -113,6 +128,7 @@ public struct AutomixEngineAlertView: View {
                             return "Descargar"
                         }()
                         Button {
+                            AudenHaptics.medium()
                             engine.start()
                         } label: {
                             Text(label)
@@ -120,10 +136,11 @@ public struct AutomixEngineAlertView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .audenGlassButtonStyle(prominent: true, tint: .accentColor)
                         .clipShape(Capsule())
 
                         Button(role: .cancel) {
+                            AudenHaptics.light()
                             engine.enableWhenReady = false
                             engine.dismissPrompt()
                             dismiss()
@@ -133,13 +150,14 @@ public struct AutomixEngineAlertView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
                         }
-                        .buttonStyle(.bordered)
+                        .audenGlassButtonStyle(prominent: false)
                         .clipShape(Capsule())
                     }
                 }
                 .padding(.top, 4)
             }
             .padding(22)
+            .animation(.audenAppleSpring, value: isDownloading)
         }
         .onChange(of: engine.state) { newState in
             if case .ready = newState {

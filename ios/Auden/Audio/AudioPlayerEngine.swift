@@ -135,9 +135,11 @@ public final class AudioPlayerEngine: ObservableObject {
         let asset: AVURLAsset
         let item: AVPlayerItem
         let loader: ChunkedStreamResourceLoader?
+        let stream: ResolvedStream
         let song: Song?
         let clientName: String
         let generation: Int
+        let isLoopbackProxy: Bool
         var statusObserver: NSKeyValueObservation?
         var timeControlObserver: NSKeyValueObservation?
         var endObserver: NSObjectProtocol?
@@ -147,17 +149,21 @@ public final class AudioPlayerEngine: ObservableObject {
             asset: AVURLAsset,
             item: AVPlayerItem,
             loader: ChunkedStreamResourceLoader?,
+            stream: ResolvedStream,
             song: Song?,
             clientName: String,
-            generation: Int
+            generation: Int,
+            isLoopbackProxy: Bool = false
         ) {
             self.player = player
             self.asset = asset
             self.item = item
             self.loader = loader
+            self.stream = stream
             self.song = song
             self.clientName = clientName
             self.generation = generation
+            self.isLoopbackProxy = isLoopbackProxy
         }
 
         func invalidate() {
@@ -177,10 +183,17 @@ public final class AudioPlayerEngine: ObservableObject {
     private let engine = AVAudioEngine()
     private let deckA = AVAudioPlayerNode()
     private let deckB = AVAudioPlayerNode()
+    private let deckMixer = AVAudioMixerNode()
     private let timePitch = AVAudioUnitTimePitch()
     private let eqUnit = AVAudioUnitEQ(numberOfBands: EqLayout.slotsCount)
     private var activeDeckIsA = true
     private var engineConfigured = false
+    private var engineNeedsReconnect = false
+    private var wasPlayingBeforeInterruption = false
+    private var activeSecurityScopedURL: URL?
+    private var configObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var fallbackTriggeredGenerations: Set<Int> = []
 
     private var activeFile: AVAudioFile?
     private var activeSampleRate: Double = 44_100
@@ -253,6 +266,7 @@ public final class AudioPlayerEngine: ObservableObject {
         }
 
         setupAudioGraph()
+        setupAudioLifecycleObservers()
         setupRemoteCommands()
         applyEqualizerCurve()
         startTicker()
@@ -288,8 +302,11 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func setupAudioGraph() {
         guard !engineConfigured else { return }
+        AudioSessionHelper.configurePlaybackSession()
+
         engine.attach(deckA)
         engine.attach(deckB)
+        engine.attach(deckMixer)
         engine.attach(timePitch)
         engine.attach(eqUnit)
 
@@ -299,8 +316,9 @@ public final class AudioPlayerEngine: ObservableObject {
             channels: 2
         )
 
-        engine.connect(deckA, to: timePitch, format: stereoFormat)
-        engine.connect(deckB, to: timePitch, format: stereoFormat)
+        engine.connect(deckA, to: deckMixer, fromBus: 0, toBus: 0, format: stereoFormat)
+        engine.connect(deckB, to: deckMixer, fromBus: 0, toBus: 1, format: stereoFormat)
+        engine.connect(deckMixer, to: timePitch, format: stereoFormat)
         engine.connect(timePitch, to: eqUnit, format: stereoFormat)
         engine.connect(eqUnit, to: engine.mainMixerNode, format: stereoFormat)
 
@@ -320,6 +338,87 @@ public final class AudioPlayerEngine: ObservableObject {
         limiter.configure(sampleRate: Int(stereoFormat?.sampleRate ?? 44_100))
         engine.prepare()
         engineConfigured = true
+    }
+
+    private func setupAudioLifecycleObservers() {
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.engineNeedsReconnect = true
+            }
+        }
+
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            let typeRaw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor [weak self] in
+                guard let self, let typeRaw,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+                switch type {
+                case .began:
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                    if self.isPlaying { self.pause() }
+                case .ended:
+                    let opts = optionsRaw.map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
+                    if self.wasPlayingBeforeInterruption && opts.contains(.shouldResume) {
+                        self.wasPlayingBeforeInterruption = false
+                        self.resume()
+                    } else {
+                        self.wasPlayingBeforeInterruption = false
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Guarantees `deck -> deckMixer -> timePitch -> eqUnit -> mainMixerNode` is connected
+    /// with a compatible audio format and that `engine.isRunning` is true before `.play()`.
+    /// Fixes `NSException: player started when in a disconnected state`.
+    private func ensureDeckReady(_ deck: AVAudioPlayerNode, for format: AVAudioFormat) throws {
+        AudioSessionHelper.configurePlaybackSession()
+        if !engineConfigured {
+            setupAudioGraph()
+        }
+
+        let bus = (deck === deckA) ? 0 : 1
+        let downstreamMissing = engine.outputConnectionPoints(for: deckMixer, outputBus: 0).isEmpty
+            || engine.outputConnectionPoints(for: timePitch, outputBus: 0).isEmpty
+            || engine.outputConnectionPoints(for: eqUnit, outputBus: 0).isEmpty
+
+        if engineNeedsReconnect || downstreamMissing {
+            engine.connect(deckMixer, to: timePitch, format: nil)
+            engine.connect(timePitch, to: eqUnit, format: nil)
+            engine.connect(eqUnit, to: engine.mainMixerNode, format: nil)
+            engineNeedsReconnect = false
+        }
+
+        let points = engine.outputConnectionPoints(for: deck, outputBus: 0)
+        let currentOutFormat = deck.outputFormat(forBus: 0)
+        let formatMismatch = abs(currentOutFormat.sampleRate - format.sampleRate) > 1.0
+            || currentOutFormat.channelCount != format.channelCount
+
+        if points.isEmpty || formatMismatch {
+            if !points.isEmpty {
+                deck.stop()
+                engine.disconnectNodeOutput(deck)
+            }
+            engine.connect(deck, to: deckMixer, fromBus: 0, toBus: bus, format: format)
+        }
+
+        if !engine.isRunning {
+            engine.prepare()
+            try engine.start()
+        }
     }
 
     public func applyEqualizerCurve() {
@@ -534,7 +633,17 @@ public final class AudioPlayerEngine: ObservableObject {
             publishNowPlayingInfo()
             return
         }
-        if !engine.isRunning {
+        if let file = activeFile {
+            do {
+                try ensureDeckReady(activeDeck, for: file.processingFormat)
+            } catch {
+                if let localURL = activeLocalFileURL {
+                    let resumedAt = currentTime
+                    playLocalViaAVPlayerFallback(fileURL: localURL, generation: activeGeneration, seekTo: resumedAt)
+                    return
+                }
+            }
+        } else if !engine.isRunning {
             try? engine.start()
         }
         activeDeck.play()
@@ -587,12 +696,19 @@ public final class AudioPlayerEngine: ObservableObject {
             return
         }
         guard let file = activeFile else { return }
-        let frame = AVAudioFramePosition(clamped * activeSampleRate)
-        schedulePlayback(of: file, startingFrame: frame, deck: activeDeck, crossfadeIn: false)
-        if isPlaying {
-            activeDeck.play()
+        do {
+            try ensureDeckReady(activeDeck, for: file.processingFormat)
+            let frame = AVAudioFramePosition(clamped * activeSampleRate)
+            schedulePlayback(of: file, startingFrame: frame, deck: activeDeck, crossfadeIn: false)
+            if isPlaying {
+                activeDeck.play()
+            }
+            publishNowPlayingInfo()
+        } catch {
+            if let localURL = activeLocalFileURL {
+                playLocalViaAVPlayerFallback(fileURL: localURL, generation: activeGeneration, seekTo: clamped)
+            }
         }
-        publishNowPlayingInfo()
     }
 
     // MARK: - Track Loading & Dual-Deck Playback
@@ -600,10 +716,18 @@ public final class AudioPlayerEngine: ObservableObject {
     private var activeDeck: AVAudioPlayerNode { activeDeckIsA ? deckA : deckB }
     private var standbyDeck: AVAudioPlayerNode { activeDeckIsA ? deckB : deckA }
 
+    private func setActiveSecurityScopedURL(_ url: URL?) {
+        if let existing = activeSecurityScopedURL, existing != url {
+            existing.stopAccessingSecurityScopedResource()
+        }
+        activeSecurityScopedURL = url
+    }
+
     private func startCurrentTrack() {
         loadTask?.cancel()
         crossfadeTask?.cancel()
         stopAllStreamDecks()
+        setActiveSecurityScopedURL(nil)
         deckA.stop()
         deckB.stop()
         deckA.volume = 1.0
@@ -616,6 +740,7 @@ public final class AudioPlayerEngine: ObservableObject {
         nextPreparedStream = nil
         silenceRunSeconds = 0
         isSkippingSilenceNow = false
+        fallbackTriggeredGenerations.removeAll()
 
         guard let song = currentSong else {
             playbackState = .idle
@@ -635,10 +760,16 @@ public final class AudioPlayerEngine: ObservableObject {
         loadTask = Task {
             do {
                 let prepared = try await prepareAudioSource(for: song)
-                guard !Task.isCancelled, generation == activeGeneration else { return }
+                guard !Task.isCancelled, generation == activeGeneration else {
+                    if case .audioFile(_, _, _, let scoped) = prepared {
+                        scoped?.stopAccessingSecurityScopedResource()
+                    }
+                    return
+                }
 
                 switch prepared {
-                case .audioFile(let file, let url, let info):
+                case .audioFile(let file, let url, let info, let scopedURL):
+                    self.setActiveSecurityScopedURL(scopedURL)
                     self.activeLocalFileURL = url
                     self.activeStreamInfo = info
                     self.playAudioFile(file, fileURL: url, generation: generation)
@@ -648,15 +779,17 @@ public final class AudioPlayerEngine: ObservableObject {
                         }
                     }
                 case .remoteStream(let stream, let info):
+                    self.setActiveSecurityScopedURL(nil)
                     self.activeLocalFileURL = nil
                     self.activeStreamInfo = info
-                    self.startStreamDeck(
+                    await self.startStreamDeck(
                         stream: stream,
                         song: song,
                         generation: generation,
                         allowRetry: true
                     )
                 }
+                guard !Task.isCancelled, generation == activeGeneration else { return }
                 prefetchNextTrackIfNeeded()
                 await appendAutoplayIfNeeded()
             } catch {
@@ -668,39 +801,85 @@ public final class AudioPlayerEngine: ObservableObject {
     }
 
     private enum PreparedSource {
-        case audioFile(AVAudioFile, URL, String)
+        case audioFile(AVAudioFile, URL, String, URL?)
         case remoteStream(ResolvedStream, String)
     }
 
-    private func prepareAudioSource(for song: Song) async throws -> PreparedSource {
-        // 1. Local file on disk
-        if let localPath = song.localPath, FileManager.default.fileExists(atPath: localPath) {
-            let url = URL(fileURLWithPath: localPath)
-            let file = try AVAudioFile(forReading: url)
-            return .audioFile(file, url, "Archivo local")
+    private func openLocalAudioFile(at url: URL) throws -> AVAudioFile {
+        if Mp4BoxInspector.isFragmented(fileURL: url) {
+            _ = try? Mp4FragmentRemuxer.remuxFileInPlace(at: url)
         }
-        if let localUri = song.localUri, let url = URL(string: localUri), url.isFileURL,
-           FileManager.default.fileExists(atPath: url.path) {
-            let file = try AVAudioFile(forReading: url)
-            return .audioFile(file, url, "Archivo local")
+        return try AVAudioFile(forReading: url)
+    }
+
+    private func prepareAudioSource(for song: Song) async throws -> PreparedSource {
+        // 1a. Direct path on disk or security-scoped folder bookmark
+        if let localPath = song.localPath, !localPath.isEmpty {
+            let url = URL(fileURLWithPath: localPath)
+            let scoped = LibraryIndexer.beginAccessingSecurityScopedFolder(containing: url)
+            if FileManager.default.fileExists(atPath: url.path) {
+                do {
+                    let file = try openLocalAudioFile(at: url)
+                    return .audioFile(file, url, "Archivo local", scoped)
+                } catch {
+                    scoped?.stopAccessingSecurityScopedResource()
+                    throw error
+                }
+            }
+            scoped?.stopAccessingSecurityScopedResource()
+        }
+
+        // 1b. localUri (file:// or ipod-library:// from MPMediaLibrary)
+        if let localUri = song.localUri, let url = URL(string: localUri) {
+            if url.scheme?.lowercased() == "ipod-library" {
+                let mediaStream = ResolvedStream(
+                    videoId: song.videoId,
+                    url: url,
+                    kbps: 256,
+                    mimeType: "audio/mp4",
+                    loudnessDb: nil,
+                    clientName: "Biblioteca del iPhone",
+                    headers: [:],
+                    expiresAt: .distantFuture,
+                    approxDurationMs: song.durationMillis > 0 ? song.durationMillis : nil
+                )
+                return .remoteStream(mediaStream, "Biblioteca del iPhone")
+            }
+            if url.isFileURL {
+                let scoped = LibraryIndexer.beginAccessingSecurityScopedFolder(containing: url)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    do {
+                        let file = try openLocalAudioFile(at: url)
+                        return .audioFile(file, url, "Archivo local", scoped)
+                    } catch {
+                        scoped?.stopAccessingSecurityScopedResource()
+                        throw error
+                    }
+                }
+                scoped?.stopAccessingSecurityScopedResource()
+            }
         }
 
         if let dlURL = DownloadManager.shared.localFileURL(forVideoId: song.videoId),
-           let file = try? AVAudioFile(forReading: dlURL) {
-            return .audioFile(file, dlURL, "Descargado")
+           let file = try? openLocalAudioFile(at: dlURL) {
+            return .audioFile(file, dlURL, "Descargado", nil)
         }
 
         // 2. Prepared gapless/prefetched file
         if let nextPreparedFile, nextPreparedFile.videoId == song.videoId {
+            let prepared = nextPreparedFile
             self.nextPreparedFile = nil
-            return .audioFile(nextPreparedFile.file, nextPreparedFile.url, nextPreparedFile.info)
+            return .audioFile(prepared.file, prepared.url, prepared.info, nil)
         }
 
         // 3. Cached remote M4A
         let cachedURL = audioCacheDirectory.appendingPathComponent("\(song.videoId).m4a")
-        if FileManager.default.fileExists(atPath: cachedURL.path),
-           let file = try? AVAudioFile(forReading: cachedURL) {
-            return .audioFile(file, cachedURL, "Caché M4A")
+        if FileManager.default.fileExists(atPath: cachedURL.path) {
+            if let file = try? openLocalAudioFile(at: cachedURL) {
+                return .audioFile(file, cachedURL, "Caché M4A", nil)
+            } else {
+                try? FileManager.default.removeItem(at: cachedURL)
+            }
         }
 
         // 4. Prefetched stream
@@ -722,9 +901,7 @@ public final class AudioPlayerEngine: ObservableObject {
         duration = activeSampleRate > 0 ? Double(activeTotalFrames) / activeSampleRate : duration
 
         do {
-            if !engine.isRunning {
-                try engine.start()
-            }
+            try ensureDeckReady(activeDeck, for: file.processingFormat)
             schedulePlayback(of: file, startingFrame: 0, deck: activeDeck, crossfadeIn: false)
             activeDeck.volume = 1.0
             activeDeck.play()
@@ -732,19 +909,33 @@ public final class AudioPlayerEngine: ObservableObject {
             applyRateToActiveEngine()
             publishNowPlayingInfo()
         } catch {
-            // Audio engine fallback via AVPlayer on local file URL
-            let localStream = ResolvedStream(
-                videoId: currentSong?.videoId ?? "",
-                url: fileURL,
-                kbps: 256,
-                mimeType: "audio/mp4",
-                loudnessDb: nil,
-                clientName: "Local AVPlayer",
-                headers: [:],
-                expiresAt: .distantFuture
-            )
-            startStreamDeck(stream: localStream, song: currentSong, generation: generation, allowRetry: false)
+            playLocalViaAVPlayerFallback(fileURL: fileURL, generation: generation, seekTo: nil)
         }
+    }
+
+    private func playLocalViaAVPlayerFallback(fileURL: URL, generation: Int, seekTo: TimeInterval?) {
+        let localStream = ResolvedStream(
+            videoId: currentSong?.videoId ?? "",
+            url: fileURL,
+            kbps: 256,
+            mimeType: "audio/mp4",
+            loudnessDb: nil,
+            clientName: "Local AVPlayer",
+            headers: [:],
+            expiresAt: .distantFuture
+        )
+        let deck = buildStreamDeck(stream: localStream, song: currentSong, generation: generation, initialVolume: 1.0)
+        activeStreamDeck?.invalidate()
+        activeStreamDeck = deck
+        attachActiveObservers(to: deck, song: currentSong, generation: generation, allowRetry: false)
+        if let seekTo, seekTo > 0 {
+            deck.player.seek(to: CMTime(seconds: seekTo, preferredTimescale: 600))
+        }
+        deck.player.play()
+        if playbackSpeed != 1.0 {
+            deck.player.rate = playbackSpeed
+        }
+        publishNowPlayingInfo()
     }
 
     private func schedulePlayback(
@@ -811,17 +1002,105 @@ public final class AudioPlayerEngine: ObservableObject {
         nextTrack()
     }
 
-    // MARK: - Chunked AVPlayer Deck Builders
+    // MARK: - Chunked / Loopback HLS AVPlayer Deck Builders
+
+    private enum PlayableStreamResolution {
+        case direct(stream: ResolvedStream, originalStream: ResolvedStream, isLoopbackProxy: Bool)
+        case needsRemuxFallback(stream: ResolvedStream)
+    }
+
+    private func resolvePlayableStream(for stream: ResolvedStream) async -> PlayableStreamResolution {
+        let mimeLower = stream.mimeType.lowercased()
+        let isDirectContainer = stream.url.isFileURL
+            || stream.url.scheme?.lowercased() == "ipod-library"
+            || stream.isHLS
+            || stream.url.pathExtension.lowercased() == "m3u8"
+            || mimeLower.contains("mpegurl")
+        if isDirectContainer {
+            return .direct(stream: stream, originalStream: stream, isLoopbackProxy: false)
+        }
+
+        let mightBeFragmentedMp4 = mimeLower.contains("mp4")
+            || mimeLower.contains("m4a")
+            || stream.url.host?.lowercased().hasSuffix("googlevideo.com") == true
+        guard mightBeFragmentedMp4 else {
+            return .direct(stream: stream, originalStream: stream, isLoopbackProxy: false)
+        }
+
+        var headerBytes = stream.initialHeaderBytes
+        if headerBytes == nil || (headerBytes?.count ?? 0) < 512 {
+            headerBytes = await fetchInitialHeaderBytes(for: stream, maxByteEnd: 32_767)
+        }
+
+        guard let header = headerBytes, !header.isEmpty else {
+            return .direct(stream: stream, originalStream: stream, isLoopbackProxy: false)
+        }
+        guard Mp4BoxInspector.isFragmented(header) else {
+            return .direct(stream: stream, originalStream: stream, isLoopbackProxy: false)
+        }
+
+        var expandedHeader = header
+        var initData = Mp4InitSanitizer.extractAndSanitizeInitSegment(from: expandedHeader)
+        var sidx = Mp4SidxParser.parse(data: expandedHeader)
+
+        if initData == nil || sidx == nil {
+            let widerEnd = min(max((stream.indexRange?.upperBound ?? 65_536) + 2048, 98_303), 262_143)
+            if let wider = await fetchInitialHeaderBytes(for: stream, maxByteEnd: widerEnd) {
+                expandedHeader = wider
+                initData = Mp4InitSanitizer.extractAndSanitizeInitSegment(from: expandedHeader)
+                sidx = Mp4SidxParser.parse(data: expandedHeader)
+            }
+        }
+
+        if let initData, let sidx,
+           let proxyURL = await LocalDashHlsProxy.shared.register(stream: stream, initData: initData, sidx: sidx) {
+            let hlsStream = ResolvedStream(
+                videoId: stream.videoId,
+                url: proxyURL,
+                kbps: stream.kbps,
+                mimeType: "application/vnd.apple.mpegurl",
+                loudnessDb: stream.loudnessDb,
+                clientName: stream.clientName,
+                headers: [:],
+                expiresAt: stream.expiresAt,
+                isHLS: true,
+                contentLength: stream.contentLength,
+                approxDurationMs: stream.approxDurationMs ?? Int64(sidx.totalDurationSeconds * 1000.0),
+                initRange: stream.initRange,
+                indexRange: stream.indexRange,
+                itag: stream.itag,
+                initialHeaderBytes: expandedHeader
+            )
+            return .direct(stream: hlsStream, originalStream: stream, isLoopbackProxy: true)
+        }
+
+        return .needsRemuxFallback(stream: stream)
+    }
+
+    private func fetchInitialHeaderBytes(for stream: ResolvedStream, maxByteEnd: Int64) async -> Data? {
+        var req = URLRequest(url: stream.url)
+        for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
+        req.setValue("bytes=0-\(maxByteEnd)", forHTTPHeaderField: "Range")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (http.statusCode == 200 || http.statusCode == 206),
+              !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
 
     private func buildStreamDeck(
         stream: ResolvedStream,
         song: Song?,
         generation: Int,
-        initialVolume: Float
+        initialVolume: Float,
+        originalStream: ResolvedStream? = nil,
+        isLoopbackProxy: Bool = false
     ) -> StreamDeck {
         let loader: ChunkedStreamResourceLoader?
         let asset: AVURLAsset
-        if ChunkedStreamResourceLoader.shouldUseLoader(for: stream) {
+        if !isLoopbackProxy && ChunkedStreamResourceLoader.shouldUseLoader(for: stream) {
             let l = ChunkedStreamResourceLoader(stream: stream)
             let rewritten = ChunkedStreamResourceLoader.rewriteURL(stream.url)
             let a = AVURLAsset(url: rewritten)
@@ -844,9 +1123,11 @@ public final class AudioPlayerEngine: ObservableObject {
             asset: asset,
             item: item,
             loader: loader,
+            stream: originalStream ?? stream,
             song: song,
-            clientName: stream.clientName,
-            generation: generation
+            clientName: (originalStream ?? stream).clientName,
+            generation: generation,
+            isLoopbackProxy: isLoopbackProxy
         )
     }
 
@@ -855,17 +1136,168 @@ public final class AudioPlayerEngine: ObservableObject {
         song: Song?,
         generation: Int,
         allowRetry: Bool
-    ) {
-        let deck = buildStreamDeck(stream: stream, song: song, generation: generation, initialVolume: 1.0)
-        activeStreamDeck?.invalidate()
-        activeStreamDeck = deck
-        attachActiveObservers(to: deck, song: song, generation: generation, allowRetry: allowRetry)
-
-        deck.player.play()
-        if playbackSpeed != 1.0 {
-            deck.player.rate = playbackSpeed
+    ) async {
+        if let expectedMs = stream.approxDurationMs, expectedMs > 0 {
+            let expectedSec = Double(expectedMs) / 1000.0
+            if duration <= 0 || abs(expectedSec - duration) > 1.0 {
+                duration = expectedSec
+            }
         }
-        publishNowPlayingInfo()
+
+        let resolution = await resolvePlayableStream(for: stream)
+        guard activeGeneration == generation else { return }
+
+        switch resolution {
+        case .direct(let effectiveStream, let origStream, let isLoopbackProxy):
+            let deck = buildStreamDeck(
+                stream: effectiveStream,
+                song: song,
+                generation: generation,
+                initialVolume: 1.0,
+                originalStream: origStream,
+                isLoopbackProxy: isLoopbackProxy
+            )
+            activeStreamDeck?.invalidate()
+            activeStreamDeck = deck
+            attachActiveObservers(to: deck, song: song, generation: generation, allowRetry: allowRetry)
+
+            deck.player.play()
+            if playbackSpeed != 1.0 {
+                deck.player.rate = playbackSpeed
+            }
+            publishNowPlayingInfo()
+
+        case .needsRemuxFallback(let origStream):
+            await fallbackDownloadAndRemuxToCache(stream: origStream, song: song, generation: generation)
+        }
+    }
+
+    private func isPhantomDoubleDuration(_ reportedSec: Double, for stream: ResolvedStream) -> Bool {
+        guard reportedSec.isFinite, reportedSec > 0 else { return false }
+        let expectedMs = stream.approxDurationMs ?? currentSong?.durationMillis
+        guard let expectedMs, expectedMs >= 15_000 else { return false }
+        let expectedSec = Double(expectedMs) / 1000.0
+        return reportedSec > expectedSec * 1.45
+    }
+
+    private func fallbackDownloadAndRemuxToCache(
+        stream: ResolvedStream,
+        song: Song?,
+        generation: Int
+    ) async {
+        guard activeGeneration == generation,
+              !fallbackTriggeredGenerations.contains(generation) else { return }
+        fallbackTriggeredGenerations.insert(generation)
+
+        activeStreamDeck?.invalidate()
+        activeStreamDeck = nil
+        playbackState = .loading
+        let baseInfo = "\(stream.clientName) · \(stream.kbps) kbps"
+        activeStreamInfo = "\(baseInfo) · Optimizando M4A"
+
+        let videoKey = song?.videoId ?? (stream.videoId.isEmpty ? UUID().uuidString : stream.videoId)
+        let partURL = FileManager.default.temporaryDirectory.appendingPathComponent("auden-remux-\(videoKey)-\(UUID().uuidString).part")
+        let cachedURL = audioCacheDirectory.appendingPathComponent("\(videoKey).m4a")
+        defer { try? FileManager.default.removeItem(at: partURL) }
+
+        do {
+            try await downloadBoundedChunks(initialStream: stream, to: partURL)
+            guard !Task.isCancelled, activeGeneration == generation else { return }
+
+            let remuxResult: URL? = await Task.detached(priority: .userInitiated) {
+                if (try? Mp4FragmentRemuxer.remuxFileInPlace(at: partURL)) == true {
+                    return partURL
+                }
+                return nil
+            }.value
+
+            if remuxResult == nil {
+                try await Mp4MediaTagger.exportToM4a(sourceURL: partURL, destinationURL: cachedURL)
+            } else {
+                if FileManager.default.fileExists(atPath: cachedURL.path) {
+                    try? FileManager.default.removeItem(at: cachedURL)
+                }
+                try FileManager.default.moveItem(at: partURL, to: cachedURL)
+            }
+
+            guard !Task.isCancelled, activeGeneration == generation else { return }
+            trimCacheIfNeeded()
+
+            let audioFile = try AVAudioFile(forReading: cachedURL)
+            activeLocalFileURL = cachedURL
+            activeStreamInfo = baseInfo
+            playAudioFile(audioFile, fileURL: cachedURL, generation: generation)
+        } catch {
+            guard !Task.isCancelled, activeGeneration == generation else { return }
+            self.playbackState = .error(error.localizedDescription)
+            self.activeStreamInfo = error.localizedDescription
+        }
+    }
+
+    private func downloadBoundedChunks(initialStream: ResolvedStream, to destURL: URL) async throws {
+        FileManager.default.createFile(atPath: destURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destURL)
+        defer { try? handle.close() }
+
+        var stream = initialStream
+        var totalBytes = stream.contentLength ?? StreamResolver.extractClen(from: stream.url) ?? 0
+        var offset: Int64 = 0
+        var didRefresh = false
+
+        while true {
+            try Task.checkCancellation()
+            let chunkSize = max(Int64(64 * 1024), StreamResolver.recommendedChunkBytes(for: stream.url))
+            var endByte = offset + chunkSize - 1
+            if totalBytes > 0 {
+                endByte = min(endByte, totalBytes - 1)
+            }
+            if totalBytes > 0 && offset >= totalBytes {
+                break
+            }
+
+            var req = URLRequest(url: stream.url)
+            for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
+            req.setValue("bytes=\(offset)-\(endByte)", forHTTPHeaderField: "Range")
+
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+
+            if (code == 403 || code == 410), !didRefresh {
+                didRefresh = true
+                await StreamResolver.shared.markRefused(videoId: stream.videoId, clientName: stream.clientName)
+                if let refreshed = try? await StreamResolver.shared.resolve(
+                    videoId: stream.videoId,
+                    maxKbps: stream.kbps > 0 ? stream.kbps : Int.max,
+                    requireM4a: true
+                ) {
+                    stream = refreshed
+                    totalBytes = refreshed.contentLength ?? StreamResolver.extractClen(from: refreshed.url) ?? totalBytes
+                    continue
+                }
+            }
+
+            guard (code == 200 || code == 206), !data.isEmpty else {
+                throw NSError(domain: "AudenAudioFallback", code: code, userInfo: [NSLocalizedDescriptionKey: "Error HTTP \(code) al descargar flujo de audio."])
+            }
+
+            if totalBytes <= 0,
+               let cr = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range"),
+               let parsedTotal = StreamResolver.parseTotalFromContentRange(cr) {
+                totalBytes = parsedTotal
+            }
+
+            let requestedCount = Int(endByte - offset + 1)
+            if code == 200 && offset == 0 {
+                try handle.write(contentsOf: data)
+                offset = Int64(data.count)
+                if totalBytes <= 0 || offset >= totalBytes { break }
+            } else {
+                try handle.write(contentsOf: data)
+                offset += Int64(data.count)
+                if totalBytes > 0 && offset >= totalBytes { break }
+                if totalBytes <= 0 && data.count < requestedCount { break }
+            }
+        }
     }
 
     private func attachActiveObservers(
@@ -886,12 +1318,24 @@ public final class AudioPlayerEngine: ObservableObject {
                 switch observedItem.status {
                 case .readyToPlay:
                     let dur = CMTimeGetSeconds(observedItem.duration)
+                    if self.isPhantomDoubleDuration(dur, for: deck.stream),
+                       !deck.stream.url.isFileURL,
+                       deck.stream.url.scheme?.lowercased() != "ipod-library",
+                       !self.fallbackTriggeredGenerations.contains(generation) {
+                        await self.fallbackDownloadAndRemuxToCache(stream: deck.stream, song: song, generation: generation)
+                        return
+                    }
                     if dur.isFinite && dur > 0 { self.duration = dur }
                     if self.playbackState == .loading && deck.player.timeControlStatus == .playing {
                         self.playbackState = .playing
                     }
                     self.publishNowPlayingInfo()
                 case .failed:
+                    if deck.isLoopbackProxy,
+                       !self.fallbackTriggeredGenerations.contains(generation) {
+                        await self.fallbackDownloadAndRemuxToCache(stream: deck.stream, song: song, generation: generation)
+                        return
+                    }
                     let errText = observedItem.error?.localizedDescription ?? "No se pudo cargar el audio."
                     if allowRetry, let song {
                         await StreamResolver.shared.markRefused(videoId: song.videoId, clientName: deck.clientName)
@@ -899,7 +1343,7 @@ public final class AudioPlayerEngine: ObservableObject {
                         if let fresh = try? await StreamResolver.shared.resolve(videoId: song.videoId, requireM4a: false),
                            self.activeGeneration == generation {
                             self.activeStreamInfo = "\(fresh.clientName) · \(fresh.kbps) kbps"
-                            self.startStreamDeck(stream: fresh, song: song, generation: generation, allowRetry: false)
+                            await self.startStreamDeck(stream: fresh, song: song, generation: generation, allowRetry: false)
                             return
                         }
                     }
@@ -997,6 +1441,15 @@ public final class AudioPlayerEngine: ObservableObject {
             if secs.isFinite && secs >= 0 { currentTime = secs }
             if let itemDur = deck.item.duration as CMTime?, itemDur.isNumeric {
                 let d = CMTimeGetSeconds(itemDur)
+                if isPhantomDoubleDuration(d, for: deck.stream),
+                   !deck.stream.url.isFileURL,
+                   deck.stream.url.scheme?.lowercased() != "ipod-library",
+                   !fallbackTriggeredGenerations.contains(activeGeneration) {
+                    let song = currentSong
+                    let gen = activeGeneration
+                    Task { await self.fallbackDownloadAndRemuxToCache(stream: deck.stream, song: song, generation: gen) }
+                    return
+                }
                 if d.isFinite && d > 0 && abs(d - duration) > 0.25 {
                     duration = d
                 }
@@ -1109,10 +1562,17 @@ public final class AudioPlayerEngine: ObservableObject {
                 self.nextPreparedFile = nil
                 incomingInfo = preparedFile.info
                 incomingLocalURL = preparedFile.url
-                if !self.engine.isRunning {
-                    try? self.engine.start()
-                }
                 let targetDeck = self.standbyDeck
+                let scopedNext = LibraryIndexer.beginAccessingSecurityScopedFolder(containing: preparedFile.url)
+                do {
+                    try self.ensureDeckReady(targetDeck, for: preparedFile.file.processingFormat)
+                } catch {
+                    scopedNext?.stopAccessingSecurityScopedResource()
+                    self.isCrossfading = false
+                    self.isAutomixBlending = false
+                    self.activeTransitionLabel = nil
+                    return
+                }
                 self.activeDeckIsA.toggle()
                 newAudioDeck = targetDeck
                 targetDeck.volume = 0
@@ -1142,22 +1602,33 @@ public final class AudioPlayerEngine: ObservableObject {
             } else if let preparedStream {
                 self.nextPreparedStream = nil
                 incomingInfo = preparedStream.info
-                let deck = self.buildStreamDeck(
-                    stream: preparedStream.stream,
-                    song: nextSong,
-                    generation: newGen,
-                    initialVolume: 0
-                )
-                if plan.incomingStartSec > 0.25 {
-                    await deck.player.seek(to: CMTime(seconds: plan.incomingStartSec, preferredTimescale: 600))
+                let resolved = await self.resolvePlayableStream(for: preparedStream.stream)
+                switch resolved {
+                case .direct(let effectiveStream, let origStream, let isLoopbackProxy):
+                    let deck = self.buildStreamDeck(
+                        stream: effectiveStream,
+                        song: nextSong,
+                        generation: newGen,
+                        initialVolume: 0,
+                        originalStream: origStream,
+                        isLoopbackProxy: isLoopbackProxy
+                    )
+                    if plan.incomingStartSec > 0.25 {
+                        await deck.player.seek(to: CMTime(seconds: plan.incomingStartSec, preferredTimescale: 600))
+                    }
+                    newStreamDeck = deck
+                    self.outgoingStreamDeck = prevStreamDeck
+                    self.activeStreamDeck = deck
+                    self.activeGeneration = newGen
+                    self.attachActiveObservers(to: deck, song: nextSong, generation: newGen, allowRetry: false)
+                    deck.player.play()
+                    if baseSpeed != 1.0 { deck.player.rate = baseSpeed }
+                case .needsRemuxFallback:
+                    self.isCrossfading = false
+                    self.isAutomixBlending = false
+                    self.activeTransitionLabel = nil
+                    return
                 }
-                newStreamDeck = deck
-                self.outgoingStreamDeck = prevStreamDeck
-                self.activeStreamDeck = deck
-                self.activeGeneration = newGen
-                self.attachActiveObservers(to: deck, song: nextSong, generation: newGen, allowRetry: false)
-                deck.player.play()
-                if baseSpeed != 1.0 { deck.player.rate = baseSpeed }
             }
 
             if newAudioDeck == nil && newStreamDeck == nil {
@@ -1216,6 +1687,12 @@ public final class AudioPlayerEngine: ObservableObject {
                         self.currentIndex = self.timeline.firstIndex(where: { $0.queueTier == .context }) ?? 0
                     }
                     self.activeLocalFileURL = incomingLocalURL
+                    if let incomingLocalURL {
+                        let scoped = LibraryIndexer.beginAccessingSecurityScopedFolder(containing: incomingLocalURL)
+                        self.setActiveSecurityScopedURL(scoped)
+                    } else {
+                        self.setActiveSecurityScopedURL(nil)
+                    }
                     self.activeStreamInfo = incomingInfo
                     self.discontinuityCount &+= 1
                     self.publishNowPlayingInfo()
@@ -1260,7 +1737,8 @@ public final class AudioPlayerEngine: ObservableObject {
         prefetchTask = Task {
             guard let prepared = try? await prepareAudioSource(for: nextSong) else { return }
             switch prepared {
-            case .audioFile(let file, let url, let info):
+            case .audioFile(let file, let url, let info, let scopedURL):
+                scopedURL?.stopAccessingSecurityScopedResource()
                 self.nextPreparedFile = (nextSong.videoId, file, url, info)
                 if crossfadeMode == .automix {
                     Task.detached(priority: .utility) {

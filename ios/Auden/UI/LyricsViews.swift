@@ -753,7 +753,7 @@ public struct LyricsProviderSheet: View {
     public var body: some View {
         NavigationStack {
             List {
-                ForEach(LyricsSource.ordered(preferences.sourceOrder)) { source in
+                ForEach(Array(LyricsSource.ordered(preferences.sourceOrder).enumerated()), id: \.element.id) { idx, source in
                     let state = lyrics.providerStates[source] ?? .notFetched
                     let isCurrent = lyrics.currentSource == source
                     let isStored = lyrics.storedProviders.contains(source)
@@ -762,11 +762,15 @@ public struct LyricsProviderSheet: View {
                     HStack(spacing: 12) {
                         Button {
                             AudenHaptics.selection()
-                            lyrics.selectProvider(source)
+                            withAnimation(.audenSnappySpring) {
+                                lyrics.selectProvider(source)
+                            }
                             if state == .found { dismiss() }
                         } label: {
                             HStack(spacing: 12) {
                                 stateBadge(state: state, isCurrent: isCurrent)
+                                    .animation(.audenSnappySpring, value: isCurrent)
+                                    .animation(.audenSnappySpring, value: state)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(source.label)
                                         .audenFont(.titleMedium)
@@ -780,36 +784,46 @@ public struct LyricsProviderSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(AudenRowPressStyle())
 
                         if isDownloading {
                             ProgressView()
                                 .frame(width: 28, height: 28)
+                                .transition(.scale.combined(with: .opacity))
                         } else if isStored {
                             Button(role: .destructive) {
                                 AudenHaptics.light()
-                                lyrics.removeStoredProvider(source)
+                                withAnimation(.audenBouncySpring) {
+                                    lyrics.removeStoredProvider(source)
+                                }
                             } label: {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.green)
                                     .font(.title3)
+                                    .audenSymbolReplace()
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AudenIconBounceButtonStyle())
                             .accessibilityLabel("Eliminar letra guardada de \(source.label)")
                         } else {
                             Button {
                                 AudenHaptics.light()
-                                lyrics.downloadProvider(source)
+                                withAnimation(.audenBouncySpring) {
+                                    lyrics.downloadProvider(source)
+                                }
                             } label: {
                                 Image(systemName: "arrow.down.circle")
                                     .foregroundStyle(resolvedColors.onSurfaceVariant)
                                     .font(.title3)
+                                    .audenSymbolReplace()
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AudenIconBounceButtonStyle())
                             .accessibilityLabel("Guardar letra de \(source.label)")
                         }
                     }
                     .padding(.vertical, 4)
+                    .animation(.audenBouncySpring, value: isStored)
+                    .animation(.audenSnappySpring, value: isDownloading)
+                    .audenStaggeredAppear(index: idx, offsetY: 8)
                     .listRowBackground(resolvedColors.surface)
                 }
             }
@@ -822,6 +836,7 @@ public struct LyricsProviderSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Recargar") {
+                        AudenHaptics.light()
                         lyrics.refresh(forceNetwork: true)
                     }
                 }
@@ -839,6 +854,7 @@ public struct LyricsProviderSheet: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(resolvedAccent)
                 .frame(width: 24)
+                .transition(.scale.combined(with: .opacity))
         } else {
             switch state {
             case .fetching:
@@ -898,6 +914,7 @@ public struct LyricsOffsetSheet: View {
                         Text(String(format: "%+.1f s (%d ms)", offsetSec, lyrics.effectiveOffsetMs))
                             .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
                             .foregroundStyle(resolvedColors.onBackground)
+                            .audenNumericTransition(value: lyrics.effectiveOffsetMs)
                             .frame(maxWidth: .infinity)
 
                         HStack(spacing: 8) {
@@ -905,7 +922,9 @@ public struct LyricsOffsetSheet: View {
                             stepButton(delta: -100, label: "-0.1s")
                             Button {
                                 AudenHaptics.selection()
-                                lyrics.setOffset(0)
+                                withAnimation(.audenSnappySpring) {
+                                    lyrics.setOffset(0)
+                                }
                             } label: {
                                 Text("0")
                                     .audenFont(.labelMedium).monospacedDigit()
@@ -918,7 +937,8 @@ public struct LyricsOffsetSheet: View {
                                         Capsule().fill(lyrics.effectiveOffsetMs == 0 ? resolvedAccent : resolvedColors.surfaceVariant)
                                     )
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AudenCardPressStyle())
+                            .animation(.audenSnappySpring, value: lyrics.effectiveOffsetMs == 0)
                             stepButton(delta: 100, label: "+0.1s")
                             stepButton(delta: 500, label: "+0.5s")
                         }
@@ -973,7 +993,9 @@ public struct LyricsOffsetSheet: View {
     private func stepButton(delta: Int, label: String) -> some View {
         Button {
             AudenHaptics.selection()
-            lyrics.setOffset(max(-10_000, min(10_000, lyrics.effectiveOffsetMs + delta)))
+            withAnimation(.audenSnappySpring) {
+                lyrics.setOffset(max(-10_000, min(10_000, lyrics.effectiveOffsetMs + delta)))
+            }
         } label: {
             Text(label)
                 .audenFont(.labelMedium).monospacedDigit()
@@ -984,7 +1006,7 @@ public struct LyricsOffsetSheet: View {
                 .padding(.vertical, 8)
                 .background(resolvedColors.surfaceVariant, in: Capsule())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(AudenCardPressStyle())
     }
 }
 
@@ -1022,17 +1044,20 @@ public struct LyricsSourcesSettingsSheet: View {
                 .listRowBackground(resolvedColors.surface)
 
                 Section {
-                    ForEach(preferences.sourceOrder) { source in
+                    ForEach(Array(preferences.sourceOrder.enumerated()), id: \.element.id) { idx, source in
                         HStack(spacing: 12) {
                             Button {
                                 AudenHaptics.selection()
-                                preferences.toggleSource(source)
+                                withAnimation(.audenBouncySpring) {
+                                    preferences.toggleSource(source)
+                                }
                             } label: {
                                 Image(systemName: preferences.enabledSources.contains(source) ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(preferences.enabledSources.contains(source) ? resolvedAccent : resolvedColors.onSurfaceVariant)
                                     .font(.title3)
+                                    .audenSymbolReplace()
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AudenIconBounceButtonStyle())
                             .accessibilityLabel(
                                 preferences.enabledSources.contains(source)
                                     ? "Desactivar fuente \(source.label)"
@@ -1057,6 +1082,7 @@ public struct LyricsSourcesSettingsSheet: View {
                                     .foregroundStyle(resolvedColors.onSurfaceVariant)
                             }
                         }
+                        .audenStaggeredAppear(index: idx, offsetY: 8)
                         .deleteDisabled(true)
                     }
                     .onMove { indices, destination in
@@ -1080,7 +1106,7 @@ public struct LyricsSourcesSettingsSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(isReordering ? "Listo" : "Ordenar") {
                         AudenHaptics.selection()
-                        withAnimation {
+                        withAnimation(.audenAppleSpring) {
                             isReordering.toggle()
                         }
                     }
@@ -1104,29 +1130,36 @@ public struct LyricsBatchProgressBanner: View {
     }
 
     public var body: some View {
-        if batch.isRunning {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: "text.quote")
-                    Text("Buscando letras: \(batch.batchTitle)")
-                        .audenFont(.labelMedium).fontWeight(.semibold)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(batch.completedCount)/\(batch.totalCount) · \(batch.foundCount) enc.")
-                        .audenFont(.labelSmall).monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Button("Cancelar") {
-                        batch.cancel()
+        Group {
+            if batch.isRunning {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: "text.quote")
+                        Text("Buscando letras: \(batch.batchTitle)")
+                            .audenFont(.labelMedium).fontWeight(.semibold)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(batch.completedCount)/\(batch.totalCount) · \(batch.foundCount) enc.")
+                            .audenFont(.labelSmall).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .audenNumericTransition(value: batch.completedCount)
+                        Button("Cancelar") {
+                            AudenHaptics.light()
+                            batch.cancel()
+                        }
+                        .audenFont(.labelSmall)
+                        .accessibilityLabel("Cancelar búsqueda de letras en lote")
                     }
-                    .audenFont(.labelSmall)
-                    .accessibilityLabel("Cancelar búsqueda de letras en lote")
+                    ProgressView(value: Double(batch.completedCount), total: Double(max(1, batch.totalCount)))
+                        .animation(.linear(duration: 0.2), value: batch.completedCount)
                 }
-                ProgressView(value: Double(batch.completedCount), total: Double(max(1, batch.totalCount)))
+                .padding(12)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 16)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            .padding(12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.horizontal, 16)
         }
+        .animation(.audenAppleSpring, value: batch.isRunning)
     }
 }
 

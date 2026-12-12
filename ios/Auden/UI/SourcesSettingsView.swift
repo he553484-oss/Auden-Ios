@@ -24,7 +24,7 @@ public struct SourcesSettingsView: View {
     public var body: some View {
         List {
             Section {
-                ForEach(registry.sources) { source in
+                ForEach(Array(registry.sources.enumerated()), id: \.element.id) { idx, source in
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
@@ -60,7 +60,9 @@ public struct SourcesSettingsView: View {
                                 get: { source.enabled },
                                 set: { _ in
                                     AudenHaptics.selection()
-                                    registry.toggleEnabled(id: source.id)
+                                    withAnimation(.audenBouncySpring) {
+                                        registry.toggleEnabled(id: source.id)
+                                    }
                                 }
                             ))
                             .labelsHidden()
@@ -70,11 +72,15 @@ public struct SourcesSettingsView: View {
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
+                    .audenStaggeredAppear(index: idx, offsetY: 8)
                     .deleteDisabled(source.kind != .addon)
                     .swipeActions(edge: .trailing) {
                         if source.kind == .addon {
                             Button(role: .destructive) {
-                                registry.removeAddon(id: source.id)
+                                AudenHaptics.medium()
+                                withAnimation(.audenAppleSpring) {
+                                    registry.removeAddon(id: source.id)
+                                }
                             } label: {
                                 Label("Eliminar", systemImage: "trash")
                             }
@@ -114,11 +120,13 @@ public struct SourcesSettingsView: View {
                     Text(statusMessage)
                         .audenFont(.labelSmall)
                         .foregroundStyle(.green)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if let errorMessage {
                     Text(errorMessage)
                         .audenFont(.labelSmall)
                         .foregroundStyle(colors.accentRed)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             } header: {
                 Text("Añadir Addon HTTP (FLAC / Lossless)")
@@ -126,6 +134,7 @@ public struct SourcesSettingsView: View {
                 Text("Compatible con servidores BitChord/Auden que exponen /manifest.json, /search y /stream/{id}.")
             }
             .listRowBackground(colors.surface)
+            .animation(.audenAppleSpring, value: statusMessage != nil || errorMessage != nil)
         }
         .environment(\.editMode, .constant(isReordering ? .active : .inactive))
         .scrollContentBackground(.hidden)
@@ -138,7 +147,7 @@ public struct SourcesSettingsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(isReordering ? "Listo" : "Ordenar") {
                     AudenHaptics.selection()
-                    withAnimation {
+                    withAnimation(.audenAppleSpring) {
                         isReordering.toggle()
                     }
                 }

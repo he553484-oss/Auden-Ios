@@ -35,18 +35,23 @@ public struct SpotifyTransferView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 accountCard
+                    .audenStaggeredAppear(index: 0, offsetY: 10)
                 linkImportCard
+                    .audenStaggeredAppear(index: 1, offsetY: 10)
 
                 if store.isImporting {
                     VStack(alignment: .leading, spacing: 6) {
                         ProgressView(value: Double(store.progressDone), total: Double(max(1, store.progressTotal)))
                             .tint(accent)
+                            .animation(.linear(duration: 0.2), value: store.progressDone)
                         Text("Emparejando canciones \(store.progressDone)/\(store.progressTotal)...")
                             .audenFont(.labelSmall)
                             .foregroundStyle(colors.onSurfaceVariant)
+                            .audenNumericTransition(value: store.progressDone)
                     }
                     .padding(12)
                     .background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 if let summary = store.lastSummary {
@@ -56,26 +61,36 @@ public struct SpotifyTransferView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 if !store.unmatchedItems.isEmpty {
                     unmatchedReviewCard
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 if !linkedLocalPlaylists.isEmpty {
                     linkedPlaylistsCard
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 if auth.isSignedIn {
                     spotifyLibrarySection
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
 
                 if let err = errorMessage {
                     Text(err)
                         .audenFont(.labelSmall)
                         .foregroundStyle(colors.accentRed)
+                        .transition(.opacity)
                 }
             }
+            .animation(.audenAppleSpring, value: store.isImporting)
+            .animation(.audenAppleSpring, value: store.unmatchedItems.count)
+            .animation(.audenAppleSpring, value: linkedLocalPlaylists.count)
+            .animation(.audenAppleSpring, value: auth.isSignedIn)
+            .animation(.audenAppleSpring, value: store.lastSummary != nil)
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
@@ -232,19 +247,22 @@ public struct SpotifyTransferView: View {
 
     private var spotifyLibrarySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Biblioteca Spotify", selection: $selectedSection) {
-                Text("Playlists").tag(0)
-                Text("Álbumes").tag(1)
-                Text("Artistas").tag(2)
+            AudenSlidingPillSelector(
+                options: [0, 1, 2],
+                selection: $selectedSection,
+                activeTint: accent,
+                inactiveText: colors.onBackground
+            ) { idx in
+                idx == 0 ? "Playlists" : (idx == 1 ? "Álbumes" : "Artistas")
             }
-            .pickerStyle(.segmented)
 
             if isLoadingLibrary {
                 ProgressView("Leyendo tu biblioteca de Spotify...")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
+                    .transition(.opacity)
             } else if selectedSection == 0 {
-                ForEach(playlists) { pl in
+                ForEach(Array(playlists.enumerated()), id: \.element.id) { idx, pl in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(pl.name).audenFont(.bodyMedium)
@@ -254,17 +272,19 @@ public struct SpotifyTransferView: View {
                         }
                         Spacer()
                         Button("Importar") {
+                            AudenHaptics.medium()
                             Task { await importLibraryPlaylist(pl) }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
+                        .audenGlassButtonStyle(prominent: true, tint: accent)
                         .disabled(store.isImporting)
                     }
                     .padding(.vertical, 4)
+                    .audenStaggeredAppear(index: idx, offsetY: 8)
                 }
             } else if selectedSection == 1 {
-                ForEach(albums) { al in
+                ForEach(Array(albums.enumerated()), id: \.element.id) { idx, al in
                     Button {
+                        AudenHaptics.light()
                         router.push(.browseDetail(browseId: "search:\(al.name) \(al.artist)", title: al.name, subtitle: al.artist, thumbnailUrl: al.imageUrl))
                     } label: {
                         HStack {
@@ -276,22 +296,27 @@ public struct SpotifyTransferView: View {
                             Image(systemName: "chevron.right").foregroundStyle(colors.onSurfaceVariant)
                         }
                         .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AudenRowPressStyle())
+                    .audenStaggeredAppear(index: idx, offsetY: 8)
                 }
             } else {
-                ForEach(artists) { ar in
+                ForEach(Array(artists.enumerated()), id: \.element.id) { idx, ar in
                     HStack {
                         Text(ar.name).audenFont(.bodyMedium)
                         Spacer()
                         Text("Seguido").audenFont(.labelSmall).foregroundStyle(colors.onSurfaceVariant)
                     }
                     .padding(.vertical, 4)
+                    .audenStaggeredAppear(index: idx, offsetY: 8)
                 }
             }
         }
         .padding(14)
         .background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .animation(.audenAppleSpring, value: selectedSection)
+        .animation(.audenAppleSpring, value: isLoadingLibrary)
     }
 
     private func manualPickerSheet(for item: SpotifyTrackItem) -> some View {

@@ -270,10 +270,17 @@ public final class ChunkedStreamResourceLoader: NSObject, AVAssetResourceLoaderD
                 stateLock.withLock { self.knownContentLength = total }
             }
 
-            // If server ignored chunkIndex (e.g. returned 200 from byte 0), adjust base offset
-            let dataBaseOffset: Int64 = code == 200 ? 0 : chunkIndex
-            if code == 206 && data.count <= Int(chunkSize) {
-                storeChunkInCache(alignedOffset: chunkIndex, data: data)
+            // If server ignored Range (200 full body from byte 0), base offset is 0;
+            // if a proxy CDN returned 200 for just the sliced chunk, base offset is chunkIndex.
+            let expectedSliceLen = Int(fetchEnd - chunkIndex + 1)
+            let dataBaseOffset: Int64
+            if code == 206 {
+                dataBaseOffset = chunkIndex
+                if data.count <= Int(chunkSize) {
+                    storeChunkInCache(alignedOffset: chunkIndex, data: data)
+                }
+            } else {
+                dataBaseOffset = (chunkIndex > 0 && data.count <= expectedSliceLen) ? chunkIndex : 0
             }
 
             let offsetInData = Int(cursor - dataBaseOffset)

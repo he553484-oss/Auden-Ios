@@ -14,6 +14,11 @@ public struct ResolvedStream: Equatable, Sendable {
     public let expiresAt: Date
     public let isHLS: Bool
     public let contentLength: Int64?
+    public let approxDurationMs: Int64?
+    public let initRange: Range<Int64>?
+    public let indexRange: Range<Int64>?
+    public let itag: Int?
+    public let initialHeaderBytes: Data?
 
     public init(
         videoId: String,
@@ -25,7 +30,12 @@ public struct ResolvedStream: Equatable, Sendable {
         headers: [String: String],
         expiresAt: Date,
         isHLS: Bool = false,
-        contentLength: Int64? = nil
+        contentLength: Int64? = nil,
+        approxDurationMs: Int64? = nil,
+        initRange: Range<Int64>? = nil,
+        indexRange: Range<Int64>? = nil,
+        itag: Int? = nil,
+        initialHeaderBytes: Data? = nil
     ) {
         self.videoId = videoId
         self.url = url
@@ -37,6 +47,11 @@ public struct ResolvedStream: Equatable, Sendable {
         self.expiresAt = expiresAt
         self.isHLS = isHLS
         self.contentLength = contentLength
+        self.approxDurationMs = approxDurationMs
+        self.initRange = initRange
+        self.indexRange = indexRange
+        self.itag = itag
+        self.initialHeaderBytes = initialHeaderBytes
     }
 
     public func withContentLength(_ length: Int64?) -> ResolvedStream {
@@ -50,7 +65,12 @@ public struct ResolvedStream: Equatable, Sendable {
             headers: headers,
             expiresAt: expiresAt,
             isHLS: isHLS,
-            contentLength: length
+            contentLength: length,
+            approxDurationMs: approxDurationMs,
+            initRange: initRange,
+            indexRange: indexRange,
+            itag: itag,
+            initialHeaderBytes: initialHeaderBytes
         )
     }
 
@@ -65,7 +85,32 @@ public struct ResolvedStream: Equatable, Sendable {
             headers: headers,
             expiresAt: expiresAt,
             isHLS: isHLS,
-            contentLength: contentLength
+            contentLength: contentLength,
+            approxDurationMs: approxDurationMs,
+            initRange: initRange,
+            indexRange: indexRange,
+            itag: itag,
+            initialHeaderBytes: initialHeaderBytes
+        )
+    }
+
+    public func withProbeMetadata(contentLength: Int64?, initialHeaderBytes: Data?) -> ResolvedStream {
+        ResolvedStream(
+            videoId: videoId,
+            url: url,
+            kbps: kbps,
+            mimeType: mimeType,
+            loudnessDb: loudnessDb,
+            clientName: clientName,
+            headers: headers,
+            expiresAt: expiresAt,
+            isHLS: isHLS,
+            contentLength: contentLength ?? self.contentLength,
+            approxDurationMs: approxDurationMs,
+            initRange: initRange,
+            indexRange: indexRange,
+            itag: itag,
+            initialHeaderBytes: initialHeaderBytes ?? self.initialHeaderBytes
         )
     }
 }
@@ -157,8 +202,9 @@ public actor StreamResolver {
 
         // Phase A: Fast direct clients (zero JS/WebView overhead)
         var phaseA: [(profile: PlayerClientProfile, anonymous: Bool)] = [
-            (.visionOS01, true),
             (.visionOS, true),
+            (.visionOS103, true),
+            (.visionOS101, true),
             (.androidVR161, true),
             (.androidVR, true),
             (.androidVRLegacy, true),
@@ -166,7 +212,7 @@ public actor StreamResolver {
             (.iosRecent, true)
         ]
         if signedIn {
-            phaseA.insert((.androidMusic, false), at: 2)
+            phaseA.insert((.androidMusic, false), at: 3)
         } else {
             phaseA.append((.androidMusic, true))
         }
@@ -316,6 +362,7 @@ public actor StreamResolver {
 
         let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] ?? []
         let muxed = streamingData["formats"] as? [[String: Any]] ?? []
+        let detailsDurationMs = (Double((response["videoDetails"] as? [String: Any])?["lengthSeconds"] as? String ?? "")).map { Int64($0 * 1000.0) }
 
         let candidates: [StreamCandidate] = (adaptive + muxed).compactMap { fmt in
             guard let mime = fmt["mimeType"] as? String,
@@ -338,7 +385,30 @@ public actor StreamResolver {
             } else {
                 len = rawURL.flatMap(Self.extractClen(from:))
             }
-            return StreamCandidate(rawURL: rawURL, cipher: cipher, kbps: kbps, mime: mime, isM4a: isM4a, contentLength: len)
+
+            let approxMs = Self.parseInt64Field(fmt["approxDurationMs"]) ?? detailsDurationMs
+            let initRange = Self.parseByteRangeObject(fmt["initRange"])
+            let indexRange = Self.parseByteRangeObject(fmt["indexRange"])
+            let itag = (fmt["itag"] as? NSNumber)?.intValue
+            let isDrc = (fmt["isDrc"] as? Bool == true)
+                || ((fmt["xtags"] as? String)?.localizedCaseInsensitiveContains("drc=1") == true)
+            let audioTrack = fmt["audioTrack"] as? [String: Any]
+            let isNonDefaultTrack = (audioTrack?["audioIsDefault"] as? Bool) == false
+
+            return StreamCandidate(
+                rawURL: rawURL,
+                cipher: cipher,
+                kbps: kbps,
+                mime: mime,
+                isM4a: isM4a,
+                contentLength: len,
+                approxDurationMs: approxMs,
+                initRange: initRange,
+                indexRange: indexRange,
+                itag: itag,
+                isDrc: isDrc,
+                isNonDefaultTrack: isNonDefaultTrack
+            )
         }
 
         let m4aPool = candidates.filter(\.isM4a)
@@ -366,7 +436,11 @@ public actor StreamResolver {
                 headers: profile.mediaHeaders(),
                 expiresAt: expiresAt,
                 isHLS: false,
-                contentLength: clen
+                contentLength: clen,
+                approxDurationMs: picked.approxDurationMs,
+                initRange: picked.initRange,
+                indexRange: picked.indexRange,
+                itag: picked.itag
             )
         }
 
@@ -383,7 +457,8 @@ public actor StreamResolver {
                 headers: profile.mediaHeaders(),
                 expiresAt: expiresAt,
                 isHLS: true,
-                contentLength: nil
+                contentLength: nil,
+                approxDurationMs: detailsDurationMs
             )
         }
 
@@ -418,10 +493,13 @@ public actor StreamResolver {
             return stream
         }
 
-        // Point 1: Bounded initial 32KB chunk (NOT 0-1 and NEVER HEAD on googlevideo)
+        // Point 1: Bounded initial chunk (32KB–64KB) both verifies HTTP 200/206 AND captures
+        // `ftyp` + `moov` + `sidx` boxes in one RTT for LocalDashHlsProxy / fMP4 detection.
+        let indexEnd = stream.indexRange?.upperBound ?? 0
+        let probeEnd = min(max(Int64(32_767), indexEnd + 4095), Int64(65_535))
         var headReq = URLRequest(url: stream.url)
         for (k, v) in stream.headers { headReq.setValue(v, forHTTPHeaderField: k) }
-        headReq.setValue("bytes=0-32767", forHTTPHeaderField: "Range")
+        headReq.setValue("bytes=0-\(probeEnd)", forHTTPHeaderField: "Range")
 
         guard let (firstData, firstResp) = try? await session.data(for: headReq),
               let http1 = firstResp as? HTTPURLResponse,
@@ -452,7 +530,8 @@ public actor StreamResolver {
             }
         }
 
-        return discoveredLength != nil ? stream.withContentLength(discoveredLength) : stream
+        let headerSlice = firstData.count > 65_536 ? firstData.prefix(65_536) : firstData
+        return stream.withProbeMetadata(contentLength: discoveredLength, initialHeaderBytes: Data(headerSlice))
     }
 
     // MARK: - Pure Helpers (Testable)
@@ -588,15 +667,50 @@ public actor StreamResolver {
         let mime: String
         let isM4a: Bool
         let contentLength: Int64?
+        let approxDurationMs: Int64?
+        let initRange: Range<Int64>?
+        let indexRange: Range<Int64>?
+        let itag: Int?
+        let isDrc: Bool
+        let isNonDefaultTrack: Bool
+    }
+
+    private nonisolated static func parseInt64Field(_ value: Any?) -> Int64? {
+        if let s = value as? String, let v = Int64(s), v > 0 { return v }
+        if let n = value as? NSNumber, n.int64Value > 0 { return n.int64Value }
+        return nil
+    }
+
+    private nonisolated static func parseByteRangeObject(_ value: Any?) -> Range<Int64>? {
+        guard let dict = value as? [String: Any],
+              let start = parseInt64Field(dict["start"]) ?? (dict["start"] as? String == "0" ? 0 : nil),
+              let end = parseInt64Field(dict["end"]),
+              end >= start else {
+            return nil
+        }
+        return start..<(end + 1)
     }
 
     private nonisolated static func rankCandidates(
         _ candidates: [StreamCandidate],
         maxKbps: Int
     ) -> [StreamCandidate] {
-        let within = candidates.filter { $0.kbps <= maxKbps }.sorted { $0.kbps > $1.kbps }
-        let above = candidates.filter { $0.kbps > maxKbps }.sorted { $0.kbps < $1.kbps }
-        return within + above
+        // Prefer default audio track and non-DRC over DRC/dubbed alternatives
+        let sorted = candidates.sorted { lhs, rhs in
+            if lhs.isNonDefaultTrack != rhs.isNonDefaultTrack {
+                return !lhs.isNonDefaultTrack
+            }
+            if lhs.isDrc != rhs.isDrc {
+                return !lhs.isDrc
+            }
+            let lWithin = lhs.kbps <= maxKbps
+            let rWithin = rhs.kbps <= maxKbps
+            if lWithin != rWithin {
+                return lWithin
+            }
+            return lWithin ? (lhs.kbps > rhs.kbps) : (lhs.kbps < rhs.kbps)
+        }
+        return sorted
     }
 
     /// Synchronous helper preserved for unit tests & direct inspection when formats already expose `url`.

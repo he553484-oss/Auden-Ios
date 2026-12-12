@@ -30,9 +30,16 @@ public struct ListenTogetherView: View {
                         .lineLimit(1)
                     Spacer()
                     if let online = party.serverOnline {
-                        Text(online ? "En línea (\(party.serverLatencyMs ?? 0) ms)" : "Sin conexión")
-                            .audenFont(.labelSmall)
-                            .foregroundStyle(online ? .green : colors.accentRed)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(online ? Color.green : colors.accentRed)
+                                .frame(width: 8, height: 8)
+                                .audenPulseGlow(active: online, color: .green, radius: 6)
+                            Text(online ? "En línea (\(party.serverLatencyMs ?? 0) ms)" : "Sin conexión")
+                                .audenFont(.labelSmall)
+                                .foregroundStyle(online ? .green : colors.accentRed)
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                     } else {
                         ProgressView().scaleEffect(0.75)
                     }
@@ -42,6 +49,7 @@ public struct ListenTogetherView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button("Comprobar conexión") {
+                    AudenHaptics.light()
                     Task { await party.probeHealth() }
                 }
             }
@@ -53,6 +61,7 @@ public struct ListenTogetherView: View {
                         Spacer()
                         Text(party.connection == .live ? "En vivo (\(party.roundTripMs) ms)" : "Conectando...")
                             .foregroundStyle(party.connection == .live ? .green : .orange)
+                            .audenNumericTransition(value: party.roundTripMs)
                     }
 
                     if let song = party.playback.track {
@@ -63,18 +72,23 @@ public struct ListenTogetherView: View {
                             }
                             Spacer()
                             Button {
+                                AudenHaptics.selection()
                                 if party.playback.isPlaying { party.sendPause() } else { party.sendPlay() }
                             } label: {
                                 Image(systemName: party.playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                                     .font(.title2)
                                     .foregroundStyle(accent)
+                                    .audenSymbolReplace()
                             }
+                            .buttonStyle(AudenIconBounceButtonStyle())
                             .accessibilityLabel(party.playback.isPlaying ? "Pausar sala" : "Reproducir sala")
                         }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
                     if let current = player.currentSong {
                         Button("Compartir canción actual en la sala") {
+                            AudenHaptics.light()
                             party.sendTrack(current)
                         }
                     }
@@ -86,7 +100,7 @@ public struct ListenTogetherView: View {
                         ))
                     }
 
-                    ForEach(party.members) { member in
+                    ForEach(Array(party.members.enumerated()), id: \.element.memberId) { idx, member in
                         HStack {
                             Text(member.name)
                             if member.isHost == true {
@@ -97,17 +111,23 @@ public struct ListenTogetherView: View {
                             Spacer()
                             if party.you?.isHost == true && member.memberId != party.you?.memberId {
                                 Button("Expulsar", role: .destructive) {
+                                    AudenHaptics.medium()
                                     party.kick(memberId: member.memberId)
                                 }
                                 .audenFont(.labelSmall)
                             }
                         }
+                        .audenStaggeredAppear(index: idx, offsetY: 8)
                     }
 
                     Button("Salir de la sala", role: .destructive) {
-                        party.leaveParty()
+                        AudenHaptics.medium()
+                        withAnimation(.audenAppleSpring) {
+                            party.leaveParty()
+                        }
                     }
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 Section("Crear o unirse") {
                     Button {
@@ -278,16 +298,20 @@ public struct PlaybackSettingsFormView: View {
             Section("Motor de audio") {
                 VStack(alignment: .leading) {
                     Text(String(format: "Velocidad: %.2fx", player.playbackSpeed))
+                        .audenNumericTransition(value: player.playbackSpeed)
                     Slider(value: $player.playbackSpeed, in: 0.5...2.0, step: 0.05)
                 }
 
                 Picker("Transiciones", selection: Binding(
                     get: { player.crossfadeMode },
                     set: { newMode in
-                        if newMode == .automix {
-                            automix.requestOn()
-                        } else {
-                            player.setCrossfadeMode(newMode)
+                        AudenHaptics.selection()
+                        withAnimation(.audenAppleSpring) {
+                            if newMode == .automix {
+                                automix.requestOn()
+                            } else {
+                                player.setCrossfadeMode(newMode)
+                            }
                         }
                     }
                 )) {
@@ -301,14 +325,17 @@ public struct PlaybackSettingsFormView: View {
                         Text(player.crossfadeMode == .automix
                              ? String(format: "Solapamiento máx. Automix: %.1f s", player.crossfadeSeconds)
                              : String(format: "Duración crossfade: %.1f s", player.crossfadeSeconds))
+                            .audenNumericTransition(value: player.crossfadeSeconds)
                         Slider(value: $player.crossfadeSeconds, in: 1...12, step: 0.5)
                     }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 Toggle("Saltar silencios", isOn: $player.skipSilenceEnabled)
                 Toggle("Reproducción automática (AutoPlay)", isOn: $player.autoplayEnabled)
             }
             .listRowBackground(colors.surface)
+            .animation(.audenAppleSpring, value: player.crossfadeMode)
 
             Section("Motor Automix (modelos ONNX)") {
                 switch automix.state {
@@ -321,31 +348,45 @@ public struct PlaybackSettingsFormView: View {
                             .font(.caption)
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     Button("Eliminar modelos Automix", role: .destructive) {
-                        automix.delete()
+                        AudenHaptics.medium()
+                        withAnimation(.audenAppleSpring) {
+                            automix.delete()
+                        }
                     }
                 case .downloading(let done, let total):
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Descargando motor Automix...")
                             .font(.subheadline.weight(.medium))
                         ProgressView(value: Double(done), total: Double(max(1, total)))
+                            .animation(.linear(duration: 0.2), value: done)
                         HStack {
                             Text("\(AutomixEngineAlertView.formatBytes(done)) / \(AutomixEngineAlertView.formatBytes(total))")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(colors.onSurfaceVariant)
+                                .audenNumericTransition(value: done)
                             Spacer()
-                            Button("Detener", role: .destructive) { automix.cancel() }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
+                            Button("Detener", role: .destructive) {
+                                AudenHaptics.light()
+                                automix.cancel()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
                         }
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 case .failed(let reason):
                     Text("Error: \(reason)")
                         .font(.caption)
                         .foregroundStyle(.red)
-                    Button("Reintentar descarga") { automix.start() }
+                    Button("Reintentar descarga") {
+                        AudenHaptics.medium()
+                        automix.start()
+                    }
                 case .missing:
                     Button {
+                        AudenHaptics.light()
                         automix.promptVisible = true
                     } label: {
                         HStack {
@@ -359,6 +400,7 @@ public struct PlaybackSettingsFormView: View {
                 }
             }
             .listRowBackground(colors.surface)
+            .animation(.audenAppleSpring, value: automix.state)
 
             Section("Herramientas") {
                 Button("Ecualizador de 10 bandas") { router.push(.equalizer) }
@@ -511,20 +553,25 @@ public struct ReplayAndHistoryView: View {
                 HStack {
                     Text("Eventos registrados")
                     Spacer()
-                    Text("\(eventsCount)").monospacedDigit()
+                    Text("\(eventsCount)")
+                        .monospacedDigit()
+                        .audenNumericTransition(value: eventsCount)
                 }
                 HStack {
                     Text("Playlists locales")
                     Spacer()
-                    Text("\(LocalPlaylistsStore.shared.playlists.count)").monospacedDigit()
+                    Text("\(LocalPlaylistsStore.shared.playlists.count)")
+                        .monospacedDigit()
+                        .audenNumericTransition(value: LocalPlaylistsStore.shared.playlists.count)
                 }
             }
             .listRowBackground(colors.surface)
 
             if !topTracks.isEmpty {
                 Section("Canciones en biblioteca") {
-                    ForEach(topTracks, id: \.title) { rec in
+                    ForEach(Array(topTracks.enumerated()), id: \.element.title) { idx, rec in
                         Button {
+                            AudenHaptics.light()
                             player.playSong(rec.toSong(), source: QueueSource(title: "Historial", type: .history))
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
@@ -534,12 +581,18 @@ public struct ReplayAndHistoryView: View {
                                     .font(.caption)
                                     .foregroundStyle(colors.onSurfaceVariant)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(AudenRowPressStyle())
+                        .audenStaggeredAppear(index: idx, offsetY: 8)
                     }
                 }
                 .listRowBackground(colors.surface)
+                .transition(.opacity)
             }
         }
+        .animation(.audenAppleSpring, value: topTracks.count)
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .tint(accent)
