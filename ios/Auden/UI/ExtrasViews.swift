@@ -244,6 +244,7 @@ public struct ScrobblingSettingsView: View {
 public struct PlaybackSettingsFormView: View {
     @EnvironmentObject private var player: AudioPlayerEngine
     @EnvironmentObject private var router: AppRouter
+    @ObservedObject private var automix = AutomixEngine.shared
 
     public init() {}
 
@@ -254,12 +255,81 @@ public struct PlaybackSettingsFormView: View {
                     Text(String(format: "Velocidad: %.2fx", player.playbackSpeed))
                     Slider(value: $player.playbackSpeed, in: 0.5...2.0, step: 0.05)
                 }
-                VStack(alignment: .leading) {
-                    Text(player.crossfadeSeconds > 0 ? String(format: "Crossfade: %.1f s", player.crossfadeSeconds) : "Gapless (sin crossfade)")
-                    Slider(value: $player.crossfadeSeconds, in: 0...12, step: 0.5)
+
+                Picker("Transiciones", selection: Binding(
+                    get: { player.crossfadeMode },
+                    set: { newMode in
+                        if newMode == .automix {
+                            automix.requestOn()
+                        } else {
+                            player.setCrossfadeMode(newMode)
+                        }
+                    }
+                )) {
+                    ForEach(CrossfadeMode.allCases, id: \.self) { mode in
+                        Text(mode.label).tag(mode)
+                    }
                 }
+
+                if player.crossfadeMode != .off {
+                    VStack(alignment: .leading) {
+                        Text(player.crossfadeMode == .automix
+                             ? String(format: "Solapamiento máx. Automix: %.1f s", player.crossfadeSeconds)
+                             : String(format: "Duración crossfade: %.1f s", player.crossfadeSeconds))
+                        Slider(value: $player.crossfadeSeconds, in: 1...12, step: 0.5)
+                    }
+                }
+
                 Toggle("Saltar silencios", isOn: $player.skipSilenceEnabled)
                 Toggle("Reproducción automática (AutoPlay)", isOn: $player.autoplayEnabled)
+            }
+
+            Section("Motor Automix (modelos ONNX)") {
+                switch automix.state {
+                case .ready:
+                    HStack {
+                        Label("Modelos instalados (v\(automix.version))", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Text(AutomixEngineAlertView.formatBytes(automix.manifest.totalSize))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Eliminar modelos Automix", role: .destructive) {
+                        automix.delete()
+                    }
+                case .downloading(let done, let total):
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Descargando motor Automix...")
+                            .font(.subheadline.weight(.medium))
+                        ProgressView(value: Double(done), total: Double(max(1, total)))
+                        HStack {
+                            Text("\(AutomixEngineAlertView.formatBytes(done)) / \(AutomixEngineAlertView.formatBytes(total))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Detener", role: .destructive) { automix.cancel() }
+                                .font(.caption)
+                        }
+                    }
+                case .failed(let reason):
+                    Text("Error: \(reason)")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Button("Reintentar descarga") { automix.start() }
+                case .missing:
+                    Button {
+                        automix.promptVisible = true
+                    } label: {
+                        HStack {
+                            Text("Descargar motor Automix")
+                            Spacer()
+                            Text(AutomixEngineAlertView.formatBytes(automix.bytesToFetch()))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
 
             Section("Herramientas") {

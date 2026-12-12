@@ -15,6 +15,7 @@ public struct MainShellView: View {
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
     @EnvironmentObject private var authStore: YtMusicAuthStore
+    @ObservedObject private var automixEngine = AutomixEngine.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glassNamespace
@@ -34,6 +35,13 @@ public struct MainShellView: View {
                     .environmentObject(router)
                     .environmentObject(theme)
                     .environmentObject(authStore)
+            }
+            .sheet(isPresented: Binding(
+                get: { automixEngine.promptVisible && !router.isNowPlayingPresented },
+                set: { if !$0 { automixEngine.dismissPrompt() } }
+            )) {
+                AutomixEngineAlertView()
+                    .presentationDetents([.medium])
             }
             .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
                 NowPlayingSheetView(player: AudioPlayerEngine.shared)

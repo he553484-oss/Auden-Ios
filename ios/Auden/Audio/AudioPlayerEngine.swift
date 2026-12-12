@@ -16,6 +16,20 @@ public enum PlaybackState: Equatable, Sendable {
     case error(String)
 }
 
+public enum CrossfadeMode: String, CaseIterable, Codable, Sendable {
+    case off
+    case standard
+    case automix
+
+    public var label: String {
+        switch self {
+        case .off: return "Desactivado"
+        case .standard: return "Crossfade"
+        case .automix: return "Automix"
+        }
+    }
+}
+
 @MainActor
 public final class AudioPlayerEngine: ObservableObject {
     public static let shared = AudioPlayerEngine()
@@ -35,8 +49,8 @@ public final class AudioPlayerEngine: ObservableObject {
     private var lastSyncUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
 
     public func livePositionSeconds() -> TimeInterval {
-        if let fallbackPlayer {
-            let secs = CMTimeGetSeconds(fallbackPlayer.currentTime())
+        if let activeStreamDeck {
+            let secs = CMTimeGetSeconds(activeStreamDeck.player.currentTime())
             if secs.isFinite && secs >= 0 {
                 return duration > 0 ? min(duration, secs) : secs
             }
@@ -58,6 +72,7 @@ public final class AudioPlayerEngine: ObservableObject {
     public func livePositionMs() -> Int64 {
         Int64(livePositionSeconds() * 1000.0)
     }
+
     @Published public var repeatMode: RepeatMode = .off {
         didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: Keys.repeatMode) }
     }
@@ -73,11 +88,19 @@ public final class AudioPlayerEngine: ObservableObject {
             UserDefaults.standard.set(skipSilenceEnabled, forKey: Keys.skipSilence)
         }
     }
+    @Published public private(set) var crossfadeMode: CrossfadeMode = .off {
+        didSet { UserDefaults.standard.set(crossfadeMode.rawValue, forKey: Keys.crossfadeMode) }
+    }
     @Published public var crossfadeSeconds: Double = 0 {
         didSet {
             let clamped = min(max(crossfadeSeconds, 0), 12)
             if clamped != crossfadeSeconds { crossfadeSeconds = clamped }
             UserDefaults.standard.set(clamped, forKey: Keys.crossfade)
+            if clamped < 0.5 && crossfadeMode != .off {
+                crossfadeMode = .off
+            } else if clamped >= 0.5 && crossfadeMode == .off {
+                crossfadeMode = .standard
+            }
         }
     }
     @Published public var playbackSpeed: Float = 1.0 {
@@ -90,6 +113,8 @@ public final class AudioPlayerEngine: ObservableObject {
         }
     }
     @Published public private(set) var isCrossfading: Bool = false
+    @Published public private(set) var isAutomixBlending: Bool = false
+    @Published public private(set) var activeTransitionLabel: String?
     @Published public private(set) var activeStreamInfo: String?
 
     public let equalizerSettings = EqualizerSettings()
@@ -103,7 +128,51 @@ public final class AudioPlayerEngine: ObservableObject {
 
     public var isPlaying: Bool { playbackState == .playing }
 
-    // MARK: - Audio Graph (Dual Deck AVAudioEngine + AVPlayer Fallback)
+    // MARK: - Audio Graph (Dual Deck AVAudioEngine + Dual Deck AVPlayer)
+
+    private final class StreamDeck {
+        let player: AVPlayer
+        let asset: AVURLAsset
+        let item: AVPlayerItem
+        let loader: ChunkedStreamResourceLoader?
+        let song: Song?
+        let clientName: String
+        let generation: Int
+        var statusObserver: NSKeyValueObservation?
+        var timeControlObserver: NSKeyValueObservation?
+        var endObserver: NSObjectProtocol?
+
+        init(
+            player: AVPlayer,
+            asset: AVURLAsset,
+            item: AVPlayerItem,
+            loader: ChunkedStreamResourceLoader?,
+            song: Song?,
+            clientName: String,
+            generation: Int
+        ) {
+            self.player = player
+            self.asset = asset
+            self.item = item
+            self.loader = loader
+            self.song = song
+            self.clientName = clientName
+            self.generation = generation
+        }
+
+        func invalidate() {
+            statusObserver?.invalidate()
+            statusObserver = nil
+            timeControlObserver?.invalidate()
+            timeControlObserver = nil
+            if let endObserver {
+                NotificationCenter.default.removeObserver(endObserver)
+                self.endObserver = nil
+            }
+            loader?.invalidate()
+            player.pause()
+        }
+    }
 
     private let engine = AVAudioEngine()
     private let deckA = AVAudioPlayerNode()
@@ -120,19 +189,18 @@ public final class AudioPlayerEngine: ObservableObject {
     private var activeGeneration: Int = 0
     private var crossfadeTriggeredForGeneration: Int = -1
     private var isGaplessScheduled = false
-    private var nextPreparedFile: (videoId: String, file: AVAudioFile)?
+    private var nextPreparedFile: (videoId: String, file: AVAudioFile, url: URL, info: String)?
+    private var nextPreparedStream: (videoId: String, stream: ResolvedStream, info: String)?
 
-    // Fallback AVPlayer if an audio file cannot be decoded into AVAudioFile or for instant streaming
-    private var fallbackPlayer: AVPlayer?
-    private var fallbackTimeObserver: Any?
-    private var fallbackEndObserver: NSObjectProtocol?
-    private var fallbackStatusObserver: NSKeyValueObservation?
-    private var fallbackTimeControlObserver: NSKeyValueObservation?
+    // Dual stream players for crossfade/Automix across streamed tracks AND fallback
+    private var activeStreamDeck: StreamDeck?
+    private var outgoingStreamDeck: StreamDeck?
     private var activeLocalFileURL: URL?
 
     private var tickerTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var crossfadeTask: Task<Void, Never>?
     private var prefetchedStreamVideoId: String?
     private var cachedArtworkImage: (url: String, image: UIImage)?
 
@@ -152,6 +220,7 @@ public final class AudioPlayerEngine: ObservableObject {
         static let autoplay = "auden.player.autoplay"
         static let skipSilence = "auden.player.skipSilence"
         static let crossfade = "auden.player.crossfade"
+        static let crossfadeMode = "auden.crossfade.mode"
         static let speed = "auden.player.speed"
     }
 
@@ -171,7 +240,13 @@ public final class AudioPlayerEngine: ObservableObject {
         }
         self.skipSilenceEnabled = defaults.bool(forKey: Keys.skipSilence)
         self.skipSilenceFastFlag = self.skipSilenceEnabled
-        self.crossfadeSeconds = defaults.double(forKey: Keys.crossfade)
+        let savedFade = defaults.double(forKey: Keys.crossfade)
+        self.crossfadeSeconds = savedFade
+        if let rawMode = defaults.string(forKey: Keys.crossfadeMode), let m = CrossfadeMode(rawValue: rawMode) {
+            self.crossfadeMode = m
+        } else if savedFade >= 1.0 {
+            self.crossfadeMode = .standard
+        }
         let savedSpeed = defaults.float(forKey: Keys.speed)
         if savedSpeed >= 0.5 && savedSpeed <= 2.0 {
             self.playbackSpeed = savedSpeed
@@ -181,6 +256,32 @@ public final class AudioPlayerEngine: ObservableObject {
         setupRemoteCommands()
         applyEqualizerCurve()
         startTicker()
+    }
+
+    // MARK: - Crossfade / Automix Mode
+
+    public func setCrossfadeMode(_ mode: CrossfadeMode) {
+        crossfadeMode = mode
+        switch mode {
+        case .off:
+            if crossfadeSeconds != 0 { crossfadeSeconds = 0 }
+        case .standard:
+            if crossfadeSeconds < 1.0 { crossfadeSeconds = 5.0 }
+        case .automix:
+            if crossfadeSeconds < 2.0 { crossfadeSeconds = 8.0 }
+        }
+    }
+
+    public func activeAudioFileURL(for videoId: String) -> URL? {
+        if currentSong?.videoId == videoId, let activeLocalFileURL,
+           FileManager.default.fileExists(atPath: activeLocalFileURL.path) {
+            return activeLocalFileURL
+        }
+        if let dl = DownloadManager.shared.localFileURL(forVideoId: videoId) {
+            return dl
+        }
+        let cached = audioCacheDirectory.appendingPathComponent("\(videoId).m4a")
+        return FileManager.default.fileExists(atPath: cached.path) ? cached : nil
     }
 
     // MARK: - Graph & DSP
@@ -241,7 +342,6 @@ public final class AudioPlayerEngine: ObservableObject {
             case .bell:
                 band.filterType = .parametric
                 let q = max(0.2, curve.qs[slotIndex])
-                // Bandwidth in octaves approximated from Q
                 band.bandwidth = max(0.05, min(5.0, 1.4427 / q))
             }
         }
@@ -252,7 +352,9 @@ public final class AudioPlayerEngine: ObservableObject {
     private func applyRateToActiveEngine() {
         let effectiveRate = isSkippingSilenceNow ? max(playbackSpeed, 2.8) : playbackSpeed
         timePitch.rate = effectiveRate
-        fallbackPlayer?.rate = isPlaying ? effectiveRate : 0
+        if let deck = activeStreamDeck, isPlaying {
+            deck.player.rate = effectiveRate
+        }
     }
 
     private func handleAudioBufferRMS(_ rms: Float, frameDuration: Double) {
@@ -340,6 +442,15 @@ public final class AudioPlayerEngine: ObservableObject {
         prefetchNextTrackIfNeeded()
     }
 
+    public func moveQueueItem(from source: IndexSet, to destination: Int) {
+        let currentVid = currentSong?.videoId
+        timeline.move(fromOffsets: source, toOffset: destination)
+        if let currentVid, let newIdx = timeline.firstIndex(where: { $0.videoId == currentVid }) {
+            currentIndex = newIdx
+        }
+        prefetchNextTrackIfNeeded()
+    }
+
     public func clearUserQueue() {
         guard timeline.indices.contains(currentIndex) else { return }
         var kept: [Song] = []
@@ -407,7 +518,8 @@ public final class AudioPlayerEngine: ObservableObject {
         currentTime = livePositionSeconds()
         activeDeck.pause()
         standbyDeck.pause()
-        fallbackPlayer?.pause()
+        activeStreamDeck?.player.pause()
+        outgoingStreamDeck?.player.pause()
         playbackState = .paused
         publishNowPlayingInfo()
     }
@@ -415,9 +527,9 @@ public final class AudioPlayerEngine: ObservableObject {
     public func resume() {
         AudioSessionHelper.configurePlaybackSession()
         lastSyncUptime = ProcessInfo.processInfo.systemUptime
-        if fallbackPlayer != nil {
-            fallbackPlayer?.play()
-            fallbackPlayer?.rate = playbackSpeed
+        if let deck = activeStreamDeck {
+            deck.player.play()
+            deck.player.rate = playbackSpeed
             playbackState = .playing
             publishNowPlayingInfo()
             return
@@ -469,8 +581,8 @@ public final class AudioPlayerEngine: ObservableObject {
         let clamped = min(max(seconds, 0), max(duration, 0))
         discontinuityCount &+= 1
         currentTime = clamped
-        if let fallbackPlayer {
-            fallbackPlayer.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        if let deck = activeStreamDeck {
+            deck.player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
             publishNowPlayingInfo()
             return
         }
@@ -490,14 +602,18 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func startCurrentTrack() {
         loadTask?.cancel()
-        stopFallbackPlayer()
+        crossfadeTask?.cancel()
+        stopAllStreamDecks()
         deckA.stop()
         deckB.stop()
         deckA.volume = 1.0
         deckB.volume = 1.0
         isCrossfading = false
+        isAutomixBlending = false
+        activeTransitionLabel = nil
         isGaplessScheduled = false
         prefetchedStreamVideoId = nil
+        nextPreparedStream = nil
         silenceRunSeconds = 0
         isSkippingSilenceNow = false
 
@@ -526,12 +642,16 @@ public final class AudioPlayerEngine: ObservableObject {
                     self.activeLocalFileURL = url
                     self.activeStreamInfo = info
                     self.playAudioFile(file, fileURL: url, generation: generation)
+                    if crossfadeMode == .automix {
+                        Task.detached(priority: .utility) {
+                            _ = await AutomixAnalyzer.shared.analyzeIfNeeded(trackId: song.videoId, audioURL: url)
+                        }
+                    }
                 case .remoteStream(let stream, let info):
                     self.activeLocalFileURL = nil
                     self.activeStreamInfo = info
-                    self.playWithFallbackAVPlayer(
-                        url: stream.url,
-                        headers: stream.headers,
+                    self.startStreamDeck(
+                        stream: stream,
                         song: song,
                         generation: generation,
                         allowRetry: true
@@ -573,7 +693,7 @@ public final class AudioPlayerEngine: ObservableObject {
         // 2. Prepared gapless/prefetched file
         if let nextPreparedFile, nextPreparedFile.videoId == song.videoId {
             self.nextPreparedFile = nil
-            return .audioFile(nextPreparedFile.file, nextPreparedFile.file.url, "En caché (Gapless)")
+            return .audioFile(nextPreparedFile.file, nextPreparedFile.url, nextPreparedFile.info)
         }
 
         // 3. Cached remote M4A
@@ -583,7 +703,13 @@ public final class AudioPlayerEngine: ObservableObject {
             return .audioFile(file, cachedURL, "Caché M4A")
         }
 
-        // 4. Resolve stream across configured sources (Addons -> JioSaavn -> YouTube Music) and play immediately via AVPlayer
+        // 4. Prefetched stream
+        if let nextPreparedStream, nextPreparedStream.videoId == song.videoId {
+            self.nextPreparedStream = nil
+            return .remoteStream(nextPreparedStream.stream, nextPreparedStream.info)
+        }
+
+        // 5. Resolve live stream across sources (Addons -> JioSaavn -> YouTube Music with Zemer/PoToken)
         let stream = try await MultiSourceStreamResolver.resolve(for: song)
         let info = "\(stream.clientName) · \(stream.kbps) kbps"
         return .remoteStream(stream, info)
@@ -606,8 +732,18 @@ public final class AudioPlayerEngine: ObservableObject {
             applyRateToActiveEngine()
             publishNowPlayingInfo()
         } catch {
-            // LiveContainer or audio-route mismatch fallback: play local file via AVPlayer directly
-            playWithFallbackAVPlayer(url: fileURL, headers: [:], song: currentSong, generation: generation, allowRetry: false)
+            // Audio engine fallback via AVPlayer on local file URL
+            let localStream = ResolvedStream(
+                videoId: currentSong?.videoId ?? "",
+                url: fileURL,
+                kbps: 256,
+                mimeType: "audio/mp4",
+                loudnessDb: nil,
+                clientName: "Local AVPlayer",
+                headers: [:],
+                expiresAt: .distantFuture
+            )
+            startStreamDeck(stream: localStream, song: currentSong, generation: generation, allowRetry: false)
         }
     }
 
@@ -654,10 +790,11 @@ public final class AudioPlayerEngine: ObservableObject {
         if isGaplessScheduled, let nextFile = nextPreparedFile,
            timeline.indices.contains(currentIndex + 1),
            timeline[currentIndex + 1].videoId == nextFile.videoId {
-            // Seamlessly transition timeline to the already-scheduled next file!
             nextPreparedFile = nil
             currentIndex += 1
             activeFile = nextFile.file
+            activeLocalFileURL = nextFile.url
+            activeStreamInfo = nextFile.info
             activeSampleRate = nextFile.file.processingFormat.sampleRate
             activeTotalFrames = nextFile.file.length
             scheduleBaseFrame = 0
@@ -674,46 +811,95 @@ public final class AudioPlayerEngine: ObservableObject {
         nextTrack()
     }
 
-    private func playWithFallbackAVPlayer(
-        url: URL,
-        headers: [String: String],
+    // MARK: - Chunked AVPlayer Deck Builders
+
+    private func buildStreamDeck(
+        stream: ResolvedStream,
+        song: Song?,
+        generation: Int,
+        initialVolume: Float
+    ) -> StreamDeck {
+        let loader: ChunkedStreamResourceLoader?
+        let asset: AVURLAsset
+        if ChunkedStreamResourceLoader.shouldUseLoader(for: stream) {
+            let l = ChunkedStreamResourceLoader(stream: stream)
+            let rewritten = ChunkedStreamResourceLoader.rewriteURL(stream.url)
+            let a = AVURLAsset(url: rewritten)
+            a.resourceLoader.setDelegate(l, queue: l.delegateQueue)
+            loader = l
+            asset = a
+        } else {
+            loader = nil
+            asset = stream.headers.isEmpty
+                ? AVURLAsset(url: stream.url)
+                : AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+        }
+
+        let item = AVPlayerItem(asset: asset)
+        let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.volume = initialVolume
+        return StreamDeck(
+            player: player,
+            asset: asset,
+            item: item,
+            loader: loader,
+            song: song,
+            clientName: stream.clientName,
+            generation: generation
+        )
+    }
+
+    private func startStreamDeck(
+        stream: ResolvedStream,
         song: Song?,
         generation: Int,
         allowRetry: Bool
     ) {
-        let asset = headers.isEmpty
-            ? AVURLAsset(url: url)
-            : AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let item = AVPlayerItem(asset: asset)
-        let player = AVPlayer(playerItem: item)
-        player.automaticallyWaitsToMinimizeStalling = true
-        self.fallbackPlayer = player
+        let deck = buildStreamDeck(stream: stream, song: song, generation: generation, initialVolume: 1.0)
+        activeStreamDeck?.invalidate()
+        activeStreamDeck = deck
+        attachActiveObservers(to: deck, song: song, generation: generation, allowRetry: allowRetry)
 
-        fallbackStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+        deck.player.play()
+        if playbackSpeed != 1.0 {
+            deck.player.rate = playbackSpeed
+        }
+        publishNowPlayingInfo()
+    }
+
+    private func attachActiveObservers(
+        to deck: StreamDeck,
+        song: Song?,
+        generation: Int,
+        allowRetry: Bool
+    ) {
+        deck.statusObserver?.invalidate()
+        deck.timeControlObserver?.invalidate()
+        if let endObs = deck.endObserver {
+            NotificationCenter.default.removeObserver(endObs)
+        }
+
+        deck.statusObserver = deck.item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.activeGeneration == generation else { return }
+                guard let self, self.activeGeneration == generation, self.activeStreamDeck === deck else { return }
                 switch observedItem.status {
                 case .readyToPlay:
                     let dur = CMTimeGetSeconds(observedItem.duration)
                     if dur.isFinite && dur > 0 { self.duration = dur }
-                    if self.playbackState == .loading && self.fallbackPlayer?.timeControlStatus == .playing {
+                    if self.playbackState == .loading && deck.player.timeControlStatus == .playing {
                         self.playbackState = .playing
                     }
                     self.publishNowPlayingInfo()
                 case .failed:
                     let errText = observedItem.error?.localizedDescription ?? "No se pudo cargar el audio."
                     if allowRetry, let song {
-                        await StreamResolver.shared.forgetResolved()
+                        await StreamResolver.shared.markRefused(videoId: song.videoId, clientName: deck.clientName)
+                        await StreamResolver.shared.forgetResolved(videoId: song.videoId)
                         if let fresh = try? await StreamResolver.shared.resolve(videoId: song.videoId, requireM4a: false),
                            self.activeGeneration == generation {
                             self.activeStreamInfo = "\(fresh.clientName) · \(fresh.kbps) kbps"
-                            self.playWithFallbackAVPlayer(
-                                url: fresh.url,
-                                headers: fresh.headers,
-                                song: song,
-                                generation: generation,
-                                allowRetry: false
-                            )
+                            self.startStreamDeck(stream: fresh, song: song, generation: generation, allowRetry: false)
                             return
                         }
                     }
@@ -727,9 +913,9 @@ public final class AudioPlayerEngine: ObservableObject {
             }
         }
 
-        fallbackTimeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] avPlayer, _ in
+        deck.timeControlObserver = deck.player.observe(\.timeControlStatus, options: [.new]) { [weak self] avPlayer, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.activeGeneration == generation, self.fallbackPlayer === avPlayer else { return }
+                guard let self, self.activeGeneration == generation, self.activeStreamDeck === deck else { return }
                 switch avPlayer.timeControlStatus {
                 case .playing:
                     self.lastSyncUptime = ProcessInfo.processInfo.systemUptime
@@ -739,10 +925,8 @@ public final class AudioPlayerEngine: ObservableObject {
                     }
                     self.publishNowPlayingInfo()
                 case .waitingToPlayAtSpecifiedRate:
-                    if case .error = self.playbackState {
-                        break
-                    }
-                    if self.playbackState != .loading {
+                    if case .error = self.playbackState { break }
+                    if self.playbackState != .loading && !self.isCrossfading {
                         self.playbackState = .loading
                     }
                 case .paused:
@@ -753,13 +937,13 @@ public final class AudioPlayerEngine: ObservableObject {
             }
         }
 
-        fallbackEndObserver = NotificationCenter.default.addObserver(
+        deck.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
+            object: deck.item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.activeGeneration == generation else { return }
+                guard let self, self.activeGeneration == generation, self.activeStreamDeck === deck else { return }
                 if self.sleepTimer.afterTrack {
                     self.sleepTimer.cancel()
                     self.pause()
@@ -768,31 +952,16 @@ public final class AudioPlayerEngine: ObservableObject {
                 self.nextTrack()
             }
         }
-        player.play()
-        if playbackSpeed != 1.0 {
-            player.rate = playbackSpeed
-        }
-        publishNowPlayingInfo()
     }
 
-    private func stopFallbackPlayer() {
-        fallbackStatusObserver?.invalidate()
-        fallbackStatusObserver = nil
-        fallbackTimeControlObserver?.invalidate()
-        fallbackTimeControlObserver = nil
-        if let obs = fallbackTimeObserver, let player = fallbackPlayer {
-            player.removeTimeObserver(obs)
-        }
-        if let endObs = fallbackEndObserver {
-            NotificationCenter.default.removeObserver(endObs)
-        }
-        fallbackTimeObserver = nil
-        fallbackEndObserver = nil
-        fallbackPlayer?.pause()
-        fallbackPlayer = nil
+    private func stopAllStreamDecks() {
+        activeStreamDeck?.invalidate()
+        activeStreamDeck = nil
+        outgoingStreamDeck?.invalidate()
+        outgoingStreamDeck = nil
     }
 
-    // MARK: - Ticker, Gapless, Crossfade & Sleep Timer
+    // MARK: - Ticker, Gapless, Crossfade & Automix
 
     private func startTicker() {
         tickerTask?.cancel()
@@ -812,53 +981,51 @@ public final class AudioPlayerEngine: ObservableObject {
             sleepTimer.cancel()
             pause()
             engine.mainMixerNode.outputVolume = 1.0
-            fallbackPlayer?.volume = 1.0
+            activeStreamDeck?.player.volume = 1.0
             return
         }
         engine.mainMixerNode.outputVolume = timerState.volumeScale
-        fallbackPlayer?.volume = timerState.volumeScale
+        if !isCrossfading {
+            activeStreamDeck?.player.volume = timerState.volumeScale
+        }
 
         guard isPlaying else { return }
 
-        // 2. Update elapsed time
-        if let fallbackPlayer {
-            let secs = CMTimeGetSeconds(fallbackPlayer.currentTime())
+        // 2. Update elapsed position
+        if let deck = activeStreamDeck {
+            let secs = CMTimeGetSeconds(deck.player.currentTime())
             if secs.isFinite && secs >= 0 { currentTime = secs }
-            if let itemDur = fallbackPlayer.currentItem?.duration, itemDur.isNumeric {
+            if let itemDur = deck.item.duration as CMTime?, itemDur.isNumeric {
                 let d = CMTimeGetSeconds(itemDur)
                 if d.isFinite && d > 0 && abs(d - duration) > 0.25 {
                     duration = d
                 }
             }
-            if duration > 0 && (duration - currentTime) <= 15,
-               let nextSong = nextCandidateSong(),
-               prefetchedStreamVideoId != nextSong.videoId {
-                prefetchedStreamVideoId = nextSong.videoId
-                Task { _ = try? await MultiSourceStreamResolver.resolve(for: nextSong) }
-            }
-            return
-        }
-
-        if let nodeTime = activeDeck.lastRenderTime,
-           let playerTime = activeDeck.playerTime(forNodeTime: nodeTime),
-           activeSampleRate > 0 {
+        } else if let nodeTime = activeDeck.lastRenderTime,
+                  let playerTime = activeDeck.playerTime(forNodeTime: nodeTime),
+                  activeSampleRate > 0 {
             let playedFrames = scheduleBaseFrame + playerTime.sampleTime
             currentTime = min(duration, max(0, Double(playedFrames) / activeSampleRate))
         }
 
-        // 3. Prefetch / Gapless / Crossfade scheduling
+        // 3. Prefetch & Schedule Transitions
         let remaining = duration - currentTime
         if duration > 0 && remaining <= 18 {
             prefetchNextTrackIfNeeded()
         }
 
-        if crossfadeSeconds >= 1.0,
-           duration > crossfadeSeconds + 2.0,
-           remaining <= crossfadeSeconds,
+        let targetOverlap = crossfadeMode == .automix ? max(3.0, crossfadeSeconds) : crossfadeSeconds
+        if crossfadeMode != .off,
+           targetOverlap >= 1.0,
+           repeatMode != .one,
+           duration > targetOverlap + 2.0,
+           remaining <= targetOverlap,
            remaining > 0.25,
-           crossfadeTriggeredForGeneration != activeGeneration {
-            triggerCrossfadeToNext()
-        } else if crossfadeSeconds < 1.0,
+           crossfadeTriggeredForGeneration != activeGeneration,
+           !isCrossfading {
+            triggerUniversalCrossfade(fallbackOverlap: targetOverlap)
+        } else if crossfadeMode == .off,
+                  activeStreamDeck == nil,
                   !isGaplessScheduled,
                   repeatMode != .one,
                   duration > 2.0,
@@ -881,54 +1048,195 @@ public final class AudioPlayerEngine: ObservableObject {
         }
     }
 
-    private func triggerCrossfadeToNext() {
-        guard repeatMode != .one,
-              let nextSong = nextCandidateSong(),
-              let prepared = nextPreparedFile,
-              prepared.videoId == nextSong.videoId else {
-            return
-        }
+    private func triggerUniversalCrossfade(fallbackOverlap: Double) {
+        guard let nextSong = nextCandidateSong() else { return }
+        let preparedFile = (nextPreparedFile?.videoId == nextSong.videoId) ? nextPreparedFile : nil
+        let preparedStream = (nextPreparedStream?.videoId == nextSong.videoId) ? nextPreparedStream : nil
+        guard preparedFile != nil || preparedStream != nil else { return }
 
         crossfadeTriggeredForGeneration = activeGeneration
         isCrossfading = true
-        nextPreparedFile = nil
 
-        let outgoingDeck = activeDeck
-        let incomingDeck = standbyDeck
-        activeDeckIsA.toggle()
-        currentIndex += 1
-        activeGeneration += 1
-        discontinuityCount &+= 1
+        let outSongId = currentSong?.videoId
+        let usingAutomix = (crossfadeMode == .automix)
+        let baseSpeed = playbackSpeed
 
-        let nextFile = prepared.file
-        activeFile = nextFile
-        activeSampleRate = nextFile.processingFormat.sampleRate
-        activeTotalFrames = nextFile.length
-        duration = Double(activeTotalFrames) / max(1, activeSampleRate)
-        scheduleBaseFrame = 0
-        currentTime = 0
+        crossfadeTask?.cancel()
+        crossfadeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
 
-        incomingDeck.volume = 0
-        schedulePlayback(of: nextFile, startingFrame: 0, deck: incomingDeck, crossfadeIn: true)
-        incomingDeck.play()
-        publishNowPlayingInfo()
+            var plan = AutomixTransitionPlan(
+                fadeStartSec: max(0, duration - fallbackOverlap),
+                incomingStartSec: 0,
+                overlapDurationSec: fallbackOverlap,
+                outgoingTempoRatio: 1.0,
+                beatAligned: false
+            )
 
-        let fadeDuration = max(1.0, crossfadeSeconds)
-        Task {
-            let steps = 24
-            let stepNs = UInt64((fadeDuration / Double(steps)) * 1_000_000_000)
-            for step in 1...steps {
-                try? await Task.sleep(nanoseconds: stepNs)
-                let progress = Float(step) / Float(steps)
-                let angle = progress * Float.pi * 0.5
-                outgoingDeck.volume = cos(angle)
-                incomingDeck.volume = sin(angle)
+            if usingAutomix, let outSongId {
+                async let outAnalysis = AutomixAnalyzer.shared.cachedAnalysis(for: outSongId)
+                async let inAnalysis = AutomixAnalyzer.shared.cachedAnalysis(for: nextSong.videoId)
+                let (oA, iA) = await (outAnalysis, inAnalysis)
+                if oA != nil || iA != nil {
+                    plan = AutomixAnalyzer.planTransition(
+                        outgoing: oA,
+                        incoming: iA,
+                        outgoingDuration: duration,
+                        maxOverlapSeconds: fallbackOverlap
+                    )
+                }
             }
-            outgoingDeck.stop()
-            outgoingDeck.volume = 1.0
-            incomingDeck.volume = 1.0
+
+            let overlapSec = min(max(1.5, plan.overlapDurationSec), max(1.5, duration - currentTime))
+            self.isAutomixBlending = usingAutomix
+            self.activeTransitionLabel = usingAutomix
+                ? (plan.beatAligned ? "Automix · Beat-matched" : "Automix")
+                : "Crossfade"
+
+            // Capture outgoing references before handoff
+            let prevStreamDeck = self.activeStreamDeck
+            let prevAudioDeck = self.activeDeck
+            let wasStreamOutgoing = (prevStreamDeck != nil)
+
+            // Advance timeline at handoff midpoint, or stage incoming immediately at 0 volume
+            let newGen = self.activeGeneration + 1
+            var newStreamDeck: StreamDeck?
+            var newAudioDeck: AVAudioPlayerNode?
+            var incomingInfo: String = ""
+            var incomingLocalURL: URL?
+
+            if let preparedFile {
+                self.nextPreparedFile = nil
+                incomingInfo = preparedFile.info
+                incomingLocalURL = preparedFile.url
+                if !self.engine.isRunning {
+                    try? self.engine.start()
+                }
+                let targetDeck = self.standbyDeck
+                self.activeDeckIsA.toggle()
+                newAudioDeck = targetDeck
+                targetDeck.volume = 0
+                let startFrame = AVAudioFramePosition(plan.incomingStartSec * preparedFile.file.processingFormat.sampleRate)
+                let safeFrame = min(max(0, startFrame), max(0, preparedFile.file.length - 1))
+                let remFrames = AVAudioFrameCount(max(1, preparedFile.file.length - safeFrame))
+                self.activeGeneration = newGen
+                self.scheduleBaseFrame = safeFrame
+                targetDeck.scheduleSegment(
+                    preparedFile.file,
+                    startingFrame: safeFrame,
+                    frameCount: remFrames,
+                    at: nil,
+                    completionCallbackType: .dataPlayedBack
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeGeneration == newGen else { return }
+                        self.handleDeckSegmentCompleted()
+                    }
+                }
+                targetDeck.play()
+                self.activeFile = preparedFile.file
+                self.activeSampleRate = preparedFile.file.processingFormat.sampleRate
+                self.activeTotalFrames = preparedFile.file.length
+                self.duration = Double(self.activeTotalFrames) / max(1, self.activeSampleRate)
+                self.currentTime = plan.incomingStartSec
+            } else if let preparedStream {
+                self.nextPreparedStream = nil
+                incomingInfo = preparedStream.info
+                let deck = self.buildStreamDeck(
+                    stream: preparedStream.stream,
+                    song: nextSong,
+                    generation: newGen,
+                    initialVolume: 0
+                )
+                if plan.incomingStartSec > 0.25 {
+                    await deck.player.seek(to: CMTime(seconds: plan.incomingStartSec, preferredTimescale: 600))
+                }
+                newStreamDeck = deck
+                self.outgoingStreamDeck = prevStreamDeck
+                self.activeStreamDeck = deck
+                self.activeGeneration = newGen
+                self.attachActiveObservers(to: deck, song: nextSong, generation: newGen, allowRetry: false)
+                deck.player.play()
+                if baseSpeed != 1.0 { deck.player.rate = baseSpeed }
+            }
+
+            if newAudioDeck == nil && newStreamDeck == nil {
+                self.isCrossfading = false
+                self.isAutomixBlending = false
+                self.activeTransitionLabel = nil
+                return
+            }
+
+            // Equal-power cos/sin ramp + headroom trim + outgoing-only Automix tempo match at 30 Hz
+            let fps = 30
+            let totalSteps = max(12, Int(overlapSec * Double(fps)))
+            let stepNs = UInt64((overlapSec / Double(totalSteps)) * 1_000_000_000)
+            var didHandoff = false
+
+            for step in 1...totalSteps {
+                try? await Task.sleep(nanoseconds: stepNs)
+                guard !Task.isCancelled else {
+                    prevStreamDeck?.invalidate()
+                    if self.outgoingStreamDeck === prevStreamDeck { self.outgoingStreamDeck = nil }
+                    return
+                }
+
+                let t = Float(step) / Float(totalSteps)
+                let angle = t * Float.pi * 0.5
+                let rawOut = cos(angle)
+                let rawIn = sin(angle)
+                // Headroom trim matching CrossfadeController.kt (prevents clipping at midpoint)
+                let trim = 1.0 / sqrt(max(0.25, rawOut + rawIn))
+                let outVol = rawOut * trim
+                let inVol = rawIn * trim
+
+                if wasStreamOutgoing {
+                    prevStreamDeck?.player.volume = outVol
+                    if usingAutomix && plan.beatAligned && abs(plan.outgoingTempoRatio - 1.0) > 0.002 {
+                        let ratio = 1.0 + (plan.outgoingTempoRatio - 1.0) * t
+                        prevStreamDeck?.player.rate = baseSpeed * ratio
+                    }
+                } else {
+                    prevAudioDeck.volume = outVol
+                }
+
+                if let newStreamDeck {
+                    newStreamDeck.player.volume = inVol
+                }
+                if let newAudioDeck {
+                    newAudioDeck.volume = inVol
+                }
+
+                // Midpoint handoff promotes queue index, metadata & lyrics cleanly
+                if !didHandoff && t >= 0.5 {
+                    didHandoff = true
+                    if self.currentIndex + 1 < self.timeline.count {
+                        self.currentIndex += 1
+                    } else if self.repeatMode == .all {
+                        self.currentIndex = self.timeline.firstIndex(where: { $0.queueTier == .context }) ?? 0
+                    }
+                    self.activeLocalFileURL = incomingLocalURL
+                    self.activeStreamInfo = incomingInfo
+                    self.discontinuityCount &+= 1
+                    self.publishNowPlayingInfo()
+                }
+            }
+
+            // Settle decks cleanly after blend finishes
+            if wasStreamOutgoing {
+                prevStreamDeck?.invalidate()
+                if self.outgoingStreamDeck === prevStreamDeck { self.outgoingStreamDeck = nil }
+            } else {
+                prevAudioDeck.stop()
+                prevAudioDeck.volume = 1.0
+            }
+            newStreamDeck?.player.volume = 1.0
+            newAudioDeck?.volume = 1.0
             self.isCrossfading = false
+            self.isAutomixBlending = false
+            self.activeTransitionLabel = nil
             self.prefetchNextTrackIfNeeded()
+            await self.appendAutoplayIfNeeded()
         }
     }
 
@@ -945,12 +1253,22 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func prefetchNextTrackIfNeeded() {
         guard let nextSong = nextCandidateSong() else { return }
-        if nextPreparedFile?.videoId == nextSong.videoId { return }
+        if nextPreparedFile?.videoId == nextSong.videoId || nextPreparedStream?.videoId == nextSong.videoId {
+            return
+        }
         prefetchTask?.cancel()
         prefetchTask = Task {
-            if let prepared = try? await prepareAudioSource(for: nextSong),
-               case .audioFile(let file, _, _) = prepared {
-                self.nextPreparedFile = (nextSong.videoId, file)
+            guard let prepared = try? await prepareAudioSource(for: nextSong) else { return }
+            switch prepared {
+            case .audioFile(let file, let url, let info):
+                self.nextPreparedFile = (nextSong.videoId, file, url, info)
+                if crossfadeMode == .automix {
+                    Task.detached(priority: .utility) {
+                        _ = await AutomixAnalyzer.shared.analyzeIfNeeded(trackId: nextSong.videoId, audioURL: url)
+                    }
+                }
+            case .remoteStream(let stream, let info):
+                self.nextPreparedStream = (nextSong.videoId, stream, info)
             }
         }
     }
