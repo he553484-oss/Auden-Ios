@@ -22,13 +22,14 @@ public struct HomeRootView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 headerRow
-                djHomeBanner
 
                 if viewModel.isLoading && viewModel.shelves.isEmpty {
+                    djHomeBanner
                     ProgressView("Cargando YouTube Music...")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)
                 } else if let err = viewModel.errorMessage, viewModel.shelves.isEmpty {
+                    djHomeBanner
                     VStack(spacing: 10) {
                         Text(err)
                             .audenFont(.bodyMedium)
@@ -52,6 +53,9 @@ public struct HomeRootView: View {
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
+                        if idx == 0 {
+                            djHomeBanner
+                        }
                     }
 
                     Button {
@@ -101,13 +105,15 @@ public struct HomeRootView: View {
             } label: {
                 if let avatar = authStore.account?.thumbnailUrl {
                     RemoteArtworkView(urlString: avatar, px: 96, cornerRadius: 18, isCircle: true)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 36, height: 36)
+                        .overlay(Circle().strokeBorder(colors.outline.opacity(0.65), lineWidth: 0.75))
                 } else {
                     Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 30))
+                        .font(.system(size: 32))
                         .foregroundStyle(accent)
                 }
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Cuenta y Ajustes")
         }
     }
@@ -146,7 +152,7 @@ public struct HomeRootView: View {
                 solidFill: colors.surface
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenCardPressStyle())
     }
 }
 
@@ -258,7 +264,7 @@ public struct ExploreRootView: View {
                                         .aspectRatio(1.72, contentMode: .fit)
                                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                 }
                             }
                         }

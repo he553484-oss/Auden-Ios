@@ -37,7 +37,6 @@ public struct MarqueeText: View {
                         Color.clear
                             .onAppear { textWidth = proxy.size.width }
                             .onChange(of: text) { _ in
-                                animateOffset = false
                                 textWidth = proxy.size.width
                             }
                             .onChange(of: proxy.size.width) { newW in
@@ -55,22 +54,10 @@ public struct MarqueeText: View {
                     .offset(x: animateOffset ? -travel : 0)
                     .animation(
                         animateOffset
-                            ? .linear(duration: Double(travel) / 28.0).delay(1.6).repeatForever(autoreverses: false)
-                            : .default,
+                            ? .linear(duration: Double(travel) / 28.0).delay(1.4).repeatForever(autoreverses: false)
+                            : nil,
                         value: animateOffset
                     )
-                    .onAppear {
-                        containerWidth = avail
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            animateOffset = true
-                        }
-                    }
-                    .onChange(of: text) { _ in
-                        animateOffset = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            animateOffset = true
-                        }
-                    }
                     .mask(
                         LinearGradient(
                             stops: [
@@ -88,12 +75,21 @@ public struct MarqueeText: View {
                         .audenFont(style)
                         .foregroundStyle(color)
                         .lineLimit(1)
-                        .onAppear { containerWidth = avail }
-                        .onChange(of: avail) { containerWidth = $0 }
                 }
             }
             .frame(width: avail, alignment: .leading)
             .clipped()
+            .onAppear { containerWidth = avail }
+            .onChange(of: avail) { containerWidth = $0 }
+            .task(id: "\(text)|\(Int(textWidth))|\(Int(containerWidth))|\(needsScroll)") {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { animateOffset = false }
+                guard needsScroll else { return }
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled else { return }
+                animateOffset = true
+            }
         }
         .frame(height: style.pointSize * 1.35)
     }

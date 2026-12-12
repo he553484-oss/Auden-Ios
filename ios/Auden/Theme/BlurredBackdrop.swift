@@ -260,22 +260,46 @@ public struct FullCoverBlurredBackdrop: View {
 
             if let blurredImage {
                 GeometryReader { proxy in
-                    Image(uiImage: blurredImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
-                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        .saturation(isDark ? 1.32 : 1.12)
-                        .opacity(isDark ? 0.68 : 0.45)
+                    TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
+                        let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.22
+                        let dx1 = CGFloat(sin(t) * 22.0)
+                        let dy1 = CGFloat(cos(t * 0.77) * 20.0)
+                        let s1 = CGFloat(1.22 + 0.06 * sin(t * 0.65))
+                        let dx2 = CGFloat(cos(t * 0.85) * 24.0)
+                        let dy2 = CGFloat(sin(t * 0.63) * 22.0)
+                        let s2 = CGFloat(1.26 + 0.06 * cos(t * 0.55))
+                        let rot = Angle.degrees(reduceAnimation ? 0 : sin(t * 0.45) * 6.0)
+                        ZStack {
+                            Image(uiImage: blurredImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: proxy.size.width * s1, height: proxy.size.height * s1)
+                                .rotationEffect(rot)
+                                .position(x: proxy.size.width / 2 + dx1, y: proxy.size.height / 2 + dy1)
+                                .saturation(isDark ? 1.36 : 1.15)
+                                .opacity(isDark ? 0.54 : 0.36)
+
+                            Image(uiImage: blurredImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: proxy.size.width * s2, height: proxy.size.height * s2)
+                                .rotationEffect(-rot * 0.8)
+                                .position(x: proxy.size.width / 2 + dx2, y: proxy.size.height / 2 + dy2)
+                                .saturation(isDark ? 1.38 : 1.16)
+                                .opacity(isDark ? 0.38 : 0.24)
+                        }
+                    }
                 }
                 .clipped()
+                .animation(reduceAnimation ? nil : .easeInOut(duration: 0.55), value: blurredImage)
             } else if let image {
                 GeometryReader { proxy in
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
+                        .frame(width: proxy.size.width * 1.18, height: proxy.size.height * 1.18)
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                         .blur(radius: 24, opaque: true)
                         .saturation(isDark ? 1.32 : 1.12)

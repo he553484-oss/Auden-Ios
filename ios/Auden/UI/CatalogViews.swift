@@ -104,6 +104,53 @@ private struct AnyShape: Shape {
     func path(in rect: CGRect) -> Path { builder(rect) }
 }
 
+public struct AudenCardPressStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.955 : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.26, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func audenHorizontalSnapTarget() -> some View {
+        if #available(iOS 17, *) {
+            self.scrollTargetLayout()
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func audenHorizontalSnapBehavior() -> some View {
+        if #available(iOS 17, *) {
+            self.scrollTargetBehavior(.viewAligned)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func audenEditorialScrollEffect() -> some View {
+        if #available(iOS 17, *) {
+            self.visualEffect { content, proxy in
+                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
+                let midX = frame.midX
+                let distance = abs(midX - 150)
+                let factor = max(0.0, min(1.0, distance / 420.0))
+                return content
+                    .scaleEffect(1.0 - factor * 0.04)
+            }
+        } else {
+            self
+        }
+    }
+}
+
 public struct SongRowView: View {
     public let song: Song
     public let isPlaying: Bool
@@ -123,12 +170,20 @@ public struct SongRowView: View {
         HStack(spacing: 8) {
             Button(action: onTap) {
                 HStack(spacing: 12) {
-                    RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
-                        .frame(width: 50, height: 50)
-                        .overlay(
+                    ZStack {
+                        RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: 8)
+                            .frame(width: 50, height: 50)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(isPlaying ? accent : .clear, lineWidth: 2)
+                            )
+                        if isPlaying {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(isPlaying ? accent : .clear, lineWidth: 2)
-                        )
+                                .fill(Color.black.opacity(0.42))
+                            PlayingWaveformBarsView(tint: .white)
+                        }
+                    }
+                    .frame(width: 50, height: 50)
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
@@ -195,7 +250,7 @@ public struct HomeShelfSectionView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 AudenHaptics.light()
                 onShowAll()
@@ -263,13 +318,15 @@ public struct HomeShelfSectionView: View {
                                         }
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                 }
                             }
                             .frame(width: columns.count > 1 ? 304 : 330, alignment: .topLeading)
                         }
                     }
+                    .audenHorizontalSnapTarget()
                 }
+                .audenHorizontalSnapBehavior()
             } else if isFeatured && shelf.layout != .video {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
@@ -278,47 +335,80 @@ public struct HomeShelfSectionView: View {
                                 AudenHaptics.light()
                                 onSelectItem(item)
                             } label: {
-                                ZStack(alignment: .bottomLeading) {
-                                    RemoteArtworkView(
-                                        urlString: item.thumbnailUrl,
-                                        px: Song.playerArtPx,
-                                        cornerRadius: 14,
-                                        isCircle: false
-                                    )
-                                    .frame(width: 214, height: 284)
+                                ZStack(alignment: .topTrailing) {
+                                    ZStack(alignment: .bottomLeading) {
+                                        RemoteArtworkView(
+                                            urlString: item.thumbnailUrl,
+                                            px: Song.playerArtPx,
+                                            cornerRadius: 18,
+                                            isCircle: false
+                                        )
+                                        .frame(width: 256, height: 336)
 
-                                    LinearGradient(
-                                        colors: [.clear, Color.black.opacity(0.28), Color.black.opacity(0.84)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: .clear, location: 0.42),
+                                                .init(color: Color.black.opacity(0.32), location: 0.68),
+                                                .init(color: Color.black.opacity(0.84), location: 1.0)
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.title)
-                                            .audenFont(.titleMedium)
-                                            .fontWeight(.bold)
-                                            .foregroundStyle(.white)
-                                            .lineLimit(2)
-                                        if !item.subtitle.isEmpty {
-                                            Text(item.subtitle)
-                                                .audenFont(.labelMedium)
-                                                .foregroundStyle(.white.opacity(0.78))
-                                                .lineLimit(1)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            if !shelf.title.isEmpty {
+                                                Text(shelf.title)
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .foregroundStyle(.white.opacity(0.76))
+                                                    .lineLimit(1)
+                                            }
+                                            Text(item.title)
+                                                .font(.system(size: 21, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(2)
+                                            if !item.subtitle.isEmpty {
+                                                Text(item.subtitle)
+                                                    .font(.system(size: 13.5, weight: .regular))
+                                                    .foregroundStyle(.white.opacity(0.84))
+                                                    .lineLimit(2)
+                                            }
                                         }
+                                        .padding(16)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(
+                                            LinearGradient(
+                                                colors: [.clear, Color.black.opacity(0.26)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
                                     }
+
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "music.note")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text("Auden")
+                                            .font(.system(size: 13, weight: .bold))
+                                    }
+                                    .foregroundStyle(.white.opacity(0.90))
+                                    .shadow(color: .black.opacity(0.38), radius: 4, y: 1)
                                     .padding(14)
                                 }
-                                .frame(width: 214, height: 284)
-                                .shadow(color: .black.opacity(0.24), radius: 10, y: 5)
+                                .frame(width: 256, height: 336)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+                                .audenEditorialScrollEffect()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(AudenCardPressStyle())
                         }
                     }
+                    .audenHorizontalSnapTarget()
                 }
+                .audenHorizontalSnapBehavior()
             } else {
-                let cardWidth: CGFloat = shelf.layout == .video ? 220 : 156
-                let cardHeight: CGFloat = shelf.layout == .video ? 124 : 156
+                let cardWidth: CGFloat = shelf.layout == .video ? 220 : 162
+                let cardHeight: CGFloat = shelf.layout == .video ? 124 : 162
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(shelf.items) { item in
@@ -334,7 +424,7 @@ public struct HomeShelfSectionView: View {
                                         isCircle: item.isArtist
                                     )
                                     .frame(width: cardWidth, height: cardHeight)
-                                    .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+                                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
 
                                     Text(item.title)
                                         .audenFont(.titleMedium)
@@ -349,10 +439,12 @@ public struct HomeShelfSectionView: View {
                                 }
                                 .frame(width: cardWidth, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(AudenCardPressStyle())
                         }
                     }
+                    .audenHorizontalSnapTarget()
                 }
+                .audenHorizontalSnapBehavior()
             }
         }
     }
@@ -858,10 +950,15 @@ public struct BrowseDetailView: View {
                                                 .opacity(isLiked ? 1 : 0)
                                                 .frame(width: 12)
 
-                                            Text("\(song.trackNumber ?? (idx + 1))")
-                                                .font(.system(size: 15, weight: .medium).monospacedDigit())
-                                                .foregroundStyle(isPlayingSong ? palette.accent : palette.onBackgroundVariant)
-                                                .frame(width: 24, alignment: .center)
+                                            if isPlayingSong {
+                                                PlayingWaveformBarsView(tint: palette.accent)
+                                                    .frame(width: 24, height: 18, alignment: .center)
+                                            } else {
+                                                Text("\(song.trackNumber ?? (idx + 1))")
+                                                    .font(.system(size: 15, weight: .medium).monospacedDigit())
+                                                    .foregroundStyle(palette.onBackgroundVariant)
+                                                    .frame(width: 24, alignment: .center)
+                                            }
 
                                             HStack(spacing: 6) {
                                                 Text(song.title)
@@ -1368,16 +1465,24 @@ public struct ArtistDetailView: View {
                                             )
                                         } label: {
                                             HStack(spacing: 12) {
-                                                RemoteArtworkView(
-                                                    urlString: song.thumbnailUrl,
-                                                    px: Song.rowArtPx,
-                                                    cornerRadius: 7
-                                                )
+                                                ZStack {
+                                                    RemoteArtworkView(
+                                                        urlString: song.thumbnailUrl,
+                                                        px: Song.rowArtPx,
+                                                        cornerRadius: 7
+                                                    )
+                                                    .frame(width: 50, height: 50)
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                            .strokeBorder(isPlayingSong ? palette.accent : .clear, lineWidth: 2)
+                                                    )
+                                                    if isPlayingSong {
+                                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                            .fill(Color.black.opacity(0.45))
+                                                        PlayingWaveformBarsView(tint: .white)
+                                                    }
+                                                }
                                                 .frame(width: 50, height: 50)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                        .strokeBorder(isPlayingSong ? palette.accent : .clear, lineWidth: 2)
-                                                )
 
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     HStack(spacing: 5) {

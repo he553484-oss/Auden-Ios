@@ -29,6 +29,7 @@ public struct SyncedLyricsPanelView: View {
     let reduceMotion: Bool
     let artworkImage: UIImage?
     let blurredImage: UIImage?
+    @Binding private var immersiveChromeHidden: Bool
 
     @State private var showProviders = false
     @State private var showOffset = false
@@ -36,8 +37,10 @@ public struct SyncedLyricsPanelView: View {
     @State private var showFileImporter = false
     @State private var showShareSheet = false
     @State private var shareInitialLineIndex: Int?
+    @State private var suppressNextTap = false
     @State private var userPausedAutoScroll = false
     @State private var autoResumeTask: Task<Void, Never>?
+    @State private var idleChromeTask: Task<Void, Never>?
     @State private var lastScrolledLineId: Int?
     @State private var isPlaying: Bool = false
     @State private var pausedPositionMs: Int64 = 0
@@ -52,7 +55,8 @@ public struct SyncedLyricsPanelView: View {
         palette: ArtworkPalette,
         reduceMotion: Bool = false,
         artworkImage: UIImage? = nil,
-        blurredImage: UIImage? = nil
+        blurredImage: UIImage? = nil,
+        immersiveChromeHidden: Binding<Bool> = .constant(false)
     ) {
         self.player = player ?? AudioPlayerEngine.shared
         self.lyrics = lyrics ?? ActiveLyricsController.shared
@@ -61,6 +65,7 @@ public struct SyncedLyricsPanelView: View {
         self.reduceMotion = reduceMotion
         self.artworkImage = artworkImage
         self.blurredImage = blurredImage
+        self._immersiveChromeHidden = immersiveChromeHidden
     }
 
     private var hasSyncedTiming: Bool {
@@ -70,6 +75,16 @@ public struct SyncedLyricsPanelView: View {
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
             contentBody
+                .simultaneousGesture(
+                    TapGesture()
+                        .onEnded {
+                            if immersiveChromeHidden {
+                                revealImmersiveChrome()
+                            } else {
+                                resetImmersiveTimer()
+                            }
+                        }
+                )
 
             HStack(spacing: 10) {
                 if userPausedAutoScroll && hasSyncedTiming {
@@ -78,6 +93,7 @@ public struct SyncedLyricsPanelView: View {
                         autoResumeTask?.cancel()
                         userPausedAutoScroll = false
                         lastScrolledLineId = nil
+                        revealImmersiveChrome()
                     } label: {
                         Label("Sincronizar", systemImage: "arrow.up.arrow.down.circle.fill")
                             .audenFont(.labelMedium)
@@ -93,6 +109,10 @@ public struct SyncedLyricsPanelView: View {
             }
             .padding(.trailing, 8)
             .padding(.bottom, 8)
+            .opacity(immersiveChromeHidden ? 0 : 1)
+            .scaleEffect(immersiveChromeHidden ? 0.86 : 1.0)
+            .allowsHitTesting(!immersiveChromeHidden)
+            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: immersiveChromeHidden)
         }
         .onAppear {
             let nowPlaying = player.isPlaying
@@ -100,9 +120,12 @@ public struct SyncedLyricsPanelView: View {
             pausedPositionMs = player.livePositionMs()
             lastSubjectPosMs = pausedPositionMs
             syncFocusDriver(isPlaying: nowPlaying, visible: true)
+            resetImmersiveTimer()
         }
         .onDisappear {
             autoResumeTask?.cancel()
+            idleChromeTask?.cancel()
+            immersiveChromeHidden = false
             focusDriver.stop()
         }
         .onReceive(player.$playbackState) { state in
@@ -112,6 +135,9 @@ public struct SyncedLyricsPanelView: View {
             }
             if !nowPlaying {
                 pausedPositionMs = player.livePositionMs()
+                revealImmersiveChrome()
+            } else {
+                resetImmersiveTimer()
             }
             syncFocusDriver(isPlaying: nowPlaying, visible: true)
         }
@@ -129,11 +155,18 @@ public struct SyncedLyricsPanelView: View {
             pausedPositionMs = player.livePositionMs()
             lastScrolledLineId = nil
             syncFocusDriver(isPlaying: isPlaying, visible: true, overrideLines: incomingLines)
+            resetImmersiveTimer()
         }
         .onChange(of: lyrics.effectiveOffsetMs) { _ in
             pausedPositionMs = player.livePositionMs()
             syncFocusDriver(isPlaying: isPlaying, visible: true)
+            revealImmersiveChrome()
         }
+        .onChange(of: showProviders) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
+        .onChange(of: showOffset) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
+        .onChange(of: showSourcesSettings) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
+        .onChange(of: showFileImporter) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
+        .onChange(of: showShareSheet) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
         .sheet(isPresented: $showProviders) {
             LyricsProviderSheet(lyrics: lyrics, preferences: preferences)
         }
@@ -162,6 +195,45 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
+    private func revealImmersiveChrome() {
+        if immersiveChromeHidden {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.86)) {
+                immersiveChromeHidden = false
+            }
+        }
+        resetImmersiveTimer()
+    }
+
+    private func resetImmersiveTimer() {
+        idleChromeTask?.cancel()
+        let canAutoHide = isPlaying
+            && hasSyncedTiming
+            && !userPausedAutoScroll
+            && !showProviders
+            && !showOffset
+            && !showSourcesSettings
+            && !showFileImporter
+            && !showShareSheet
+        guard canAutoHide else {
+            if immersiveChromeHidden && !isPlaying {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+                    immersiveChromeHidden = false
+                }
+            }
+            return
+        }
+        idleChromeTask = Task {
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard isPlaying && hasSyncedTiming && !userPausedAutoScroll else { return }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.88)) {
+                    immersiveChromeHidden = true
+                }
+            }
+        }
+    }
+
     private func syncFocusDriver(isPlaying: Bool, visible: Bool, overrideLines: [LyricLine]? = nil) {
         focusDriver.configure(
             player: player,
@@ -182,6 +254,7 @@ public struct SyncedLyricsPanelView: View {
                     userPausedAutoScroll = false
                     lastScrolledLineId = nil
                 }
+                resetImmersiveTimer()
             }
         }
     }
@@ -247,6 +320,10 @@ public struct SyncedLyricsPanelView: View {
                             let distance = focusIndex.map { abs(idx - $0) } ?? 0
 
                             Button {
+                                if suppressNextTap {
+                                    suppressNextTap = false
+                                    return
+                                }
                                 AudenHaptics.light()
                                 autoResumeTask?.cancel()
                                 userPausedAutoScroll = false
@@ -255,6 +332,7 @@ public struct SyncedLyricsPanelView: View {
                                 player.seek(to: Double(targetMs) / 1000.0)
                                 pausedPositionMs = targetMs
                                 focusDriver.syncNow()
+                                revealImmersiveChrome()
                             } label: {
                                 syncedLineRow(
                                     line: line,
@@ -270,9 +348,15 @@ public struct SyncedLyricsPanelView: View {
                             .simultaneousGesture(
                                 LongPressGesture(minimumDuration: 0.45)
                                     .onEnded { _ in
+                                        suppressNextTap = true
                                         AudenHaptics.medium()
+                                        revealImmersiveChrome()
                                         shareInitialLineIndex = idx
                                         showShareSheet = true
+                                        Task { @MainActor in
+                                            try? await Task.sleep(nanoseconds: 300_000_000)
+                                            suppressNextTap = false
+                                        }
                                     }
                             )
                             .id(idx)
@@ -286,8 +370,11 @@ public struct SyncedLyricsPanelView: View {
                     DragGesture()
                         .onChanged { _ in
                             if !userPausedAutoScroll {
-                                userPausedAutoScroll = true
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+                                    userPausedAutoScroll = true
+                                }
                             }
+                            revealImmersiveChrome()
                             scheduleAutoScrollResume()
                         }
                         .onEnded { _ in
@@ -348,8 +435,8 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
-    private static let falloffAlphaPhone: [Double] = [1.0, 0.65, 0.50, 0.38, 0.30, 0.25]
-    private static let falloffBlur: [CGFloat] = [0.0, 2.2, 3.4, 4.5]
+    private static let falloffAlphaPhone: [Double] = [1.0, 0.56, 0.40, 0.28, 0.20, 0.14]
+    private static let falloffBlur: [CGFloat] = [0.0, 1.5, 2.8, 4.2, 5.4]
 
     @ViewBuilder
     private func syncedLineRow(
@@ -387,7 +474,7 @@ public struct SyncedLyricsPanelView: View {
             let rowBlur: CGFloat = (reduceMotion || userPausedAutoScroll || isActive)
                 ? 0
                 : Self.falloffBlur[min(distance, Self.falloffBlur.count - 1)]
-            let rowScale: CGFloat = isActive ? 1.0 : 0.98
+            let rowScale: CGFloat = isActive ? 1.0 : 0.975
 
             rowBody(
                 line: line,
@@ -405,6 +492,7 @@ public struct SyncedLyricsPanelView: View {
             .blur(radius: rowBlur)
             .animation(lyricAnim, value: isActive)
             .animation(lyricAnim, value: distance)
+            .animation(lyricAnim, value: userPausedAutoScroll)
         }
     }
 
@@ -566,14 +654,18 @@ private struct InstrumentalDotsView: View {
     let color: Color
 
     var body: some View {
-        HStack(spacing: 8) {
+        let clamped = max(0, min(1, progress))
+        let finishSwell: CGFloat = clamped > 0.85 ? CGFloat(1.0 + (clamped - 0.85) * 0.9) : 1.0
+        HStack(spacing: 9) {
             ForEach(0..<3, id: \.self) { idx in
-                let phase = max(0, min(1, (progress * 3) - Float(idx) * 0.45))
-                let pulse = 0.35 + 0.65 * sin(Double(phase) * .pi)
+                let phase = Double(clamped) * 3.0 - Double(idx) * 0.36
+                let wave = max(0.0, sin(max(0.0, min(1.0, phase)) * .pi))
+                let breath = 0.34 + 0.66 * wave
                 Circle()
-                    .fill(color.opacity(pulse))
-                    .frame(width: 10, height: 10)
-                    .scaleEffect(0.85 + CGFloat(pulse) * 0.35)
+                    .fill(color.opacity(breath))
+                    .frame(width: 11, height: 11)
+                    .scaleEffect((0.80 + CGFloat(wave) * 0.38) * finishSwell)
+                    .offset(y: CGFloat(-wave * 3.5))
             }
         }
     }

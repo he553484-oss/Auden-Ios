@@ -19,7 +19,7 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 9 · Extras | ✅ Hecho | Import/export M3U8/XSPF/JSON de Auden, backup/restauración GRDB + ajustes, scrobbling Last.fm/Libre.fm/ListenBrainz con cola de reintento, Listen Together WS (`backend/`), ajustes completos |
 | Fase 10 · Pulido y entrega | ✅ Hecho | Accesibilidad VoiceOver, iconos `AppIcon.png` + `LaunchBackground` con `Logo.png`, estados vacíos/reintentos y tests finales (`PolishTests`) |
 | Fase 11 · Fidelidad visual + Liquid Glass | ✅ Hecho | `AudenGlass` (iOS 26+ nativo + fallback material/sólido), `TabView` nativo + `tabViewBottomAccessory`, tipografía + Dynamic Type Android, paridad pantalla por pantalla (`docs/IOS_UI_PARITY.md`) |
-| Fase 12 · Streaming YT, AutoMix IA, Letras y Paridad Apple Music | ✅ Hecho | `ZemerCipherService` + `BotGuardPoTokenService` + `ChunkedStreamResourceLoader`, descarga/inferencia ONNX AutoMix (`AutomixEngine` + `AutomixAnalyzer`), letras con glow `GrowingWord` + alineador de audio `AudioLyricsAligner` + hoja compartir (`LyricsShareSheetView`), paridad Apple Music iOS 26 (`IMG_1373`–`IMG_1378`) |
+| Fase 12 · Streaming YT, AutoMix IA, Letras y Paridad Apple Music | ✅ Hecho | `ZemerCipherService` + `BotGuardPoTokenService` + `ChunkedStreamResourceLoader`, AutoMix ONNX (`AutomixEngine` + `AutomixAnalyzer`), letras 120Hz con halo enmascarado `glowSweepLocations` + modo inmersivo (`IMG_1386`) + `AudioLyricsAligner` + `LyricsShareSheetView`, fondo vivo `FullCoverBlurredBackdrop`, carrusel editorial Inicio (`IMG_1382`) y animaciones Apple Music |
 
 ## Checklist detallado
 

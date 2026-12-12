@@ -37,11 +37,11 @@ Fuente: `Yahel0506/Auden@main` (`app/`, `sharedUi/`). Android imita iOS: barra f
 - [x] Componente `AudenGlass` (`Theme/AudenGlass.swift`): `glassEffect`, `GlassEffectContainer`, `glassEffectID`, `.glass`/`.glassProminent`, respaldo material, sólido con Reducir transparencia
 - [x] Barra de pestañas: `TabView` nativo + `tabBarMinimizeBehavior(.onScrollDown)` + rol búsqueda (iOS 26); píldora flotante (iOS < 26)
 - [x] Mini reproductor: `tabViewBottomAccessory` (iOS 26) / píldora de vidrio
-- [x] Reproductor completo (`IMG_1374`): portada 16pt (escala 0.84x en pausa), dock inferior de 3 iconos circulares (Letras / AirPlay / Cola), scrubber dinámico con tiempo restante `−` y etiqueta AutoMix, menú `...` completo
-- [x] Letras (`IMG_1373`, `IMG_1378`): tipografía 32pt bold, blur gradual suave, brillo/escala `GrowingWord` por nota sostenida, botón flotante único en vidrio abajo-derecha y hoja de selección de líneas + tarjeta renderizada para compartir por pulsación larga
+- [x] Reproductor completo (`IMG_1374`): portada 16pt (escala 0.84x en pausa), dock inferior de 3 iconos circulares (Letras / AirPlay / Cola), scrubber dinámico con tiempo restante `−`, fondo vivo con rotación/respiración, botón Favorito con destello y rebote `symbolEffect` en transporte
+- [x] Letras (`IMG_1373`, `IMG_1378`, `IMG_1386`): tipografía 32pt bold, blur gradual (`0–5.4pt`), halo `glowLayer` enmascarado al progreso de barrido (sin iluminar toda la palabra), modo inmersivo pantalla completa al ocultar controles tras 4.5s de reproducción, puntos instrumentales animados, pulsación larga estable y tarjeta compartible
 - [x] Cola de reproducción (`IMG_1375`): 4 cápsulas iguales (Aleatorio / Repetir / Autoplay / AutoMix con anillo de descarga), cabecera `"Seguir reproduciendo"`, filas arrastrables con insignia `[E]` y deslizar/menú para quitar
-- [x] Home (4 pistas por columna en listas + banner DJ vidrio), Explorar (tarjetas mood `1.72` duotono), Buscar (chips vidrio + reintento)
-- [x] Biblioteca (tarjetas `24pt`, filas `52pt`, divisores al texto), Álbum/Playlist (`IMG_1376`: héroe edge-to-edge elástico con degradado a paleta de portada, botones Aleatorio/Reproducir/Descargar, descripción expandible `"MÁS"`, lista numerada con estrella de favorito) y Artista (`IMG_1377`: retrato héroe elástico, 3 botones Info/Play/Seguir, tarjeta destacada último lanzamiento y sección `Top canciones >`), Descargas, DJ, Spotify y Ajustes
+- [x] Home (`IMG_1382`: carrusel editorial `256×336` con snap y efecto visual de scroll + insignia Auden, banner DJ vidrio debajo del héroe), Explorar (tarjetas mood `1.72` duotono con press táctil), Buscar (chips vidrio + reintento)
+- [x] Biblioteca (tarjetas `24pt`, filas `52pt`, divisores al texto), Álbum/Playlist (`IMG_1376`) y Artista (`IMG_1377`) con barras de ecualizador en vivo `PlayingWaveformBarsView` en pista activa, Descargas, DJ, Spotify y Ajustes
 - [ ] No igualable sin shader propio: estiramiento líquido de píldora (`STRETCH`/`SQUASH`) y refracción `MixGlass` (ver §c)
 
 ## (c) No igualable

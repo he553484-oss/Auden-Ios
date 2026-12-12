@@ -340,6 +340,10 @@ private struct WordFragmentLayerSlot {
     let dimLayer: CALayer
     let litLayer: CALayer
     let glowLayer: CALayer?
+    let glowMaskLayer: CAGradientLayer?
+    let glowInkStartNorm: Double
+    let glowInkSpanNorm: Double
+    let glowFeatherNorm: Double
     let maskLayer: CAGradientLayer
 }
 
@@ -771,23 +775,52 @@ public final class SweptLyricUIView: UIView {
                     litLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: drawAt)
                 }
 
+                let featherPx = min(34.0, max(12.0, fragRect.width * 0.34))
+
                 var glowLayer: CALayer?
+                var glowMaskLayer: CAGradientLayer?
+                var glowInkStartNorm = 0.0
+                var glowInkSpanNorm = 0.0
+                var glowFeatherNorm = 0.0
+
                 if isHeld {
                     let gSize = CGSize(width: slotW + glowPad * 2, height: slotH + glowPad * 2)
                     let gDrawAt = CGPoint(x: drawAt.x + glowPad, y: drawAt.y + glowPad)
-                    // Apple Music warm-white luminous bloom behind held notes
-                    let glowColor = UIColor(white: 1.0, alpha: 0.94).cgColor
+                    // Pure outer luminous halo (inner solid glyphs knocked out via destinationOut so unsung ink never flashes white)
+                    let glowColor = UIColor(white: 1.0, alpha: 0.85).cgColor
                     let gImg = UIGraphicsImageRenderer(size: gSize, format: fmt).image { ctx in
-                        ctx.cgContext.setShadow(offset: .zero, blur: 9, color: glowColor)
+                        ctx.cgContext.setShadow(offset: .zero, blur: 11, color: glowColor)
+                        litLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: gDrawAt)
+                        ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
+                        ctx.cgContext.setBlendMode(.destinationOut)
                         litLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: gDrawAt)
                     }
+                    let gBounds = CGRect(origin: .zero, size: gSize)
+                    let gMask = CAGradientLayer()
+                    gMask.frame = gBounds
+                    gMask.colors = [
+                        UIColor.white.cgColor,
+                        UIColor.white.cgColor,
+                        UIColor.clear.cgColor
+                    ]
+                    gMask.startPoint = isRTLText ? CGPoint(x: 1, y: 0.5) : CGPoint(x: 0, y: 0.5)
+                    gMask.endPoint = isRTLText ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 1, y: 0.5)
+                    gMask.locations = [0.0, 0.0, 0.0]
+
                     let gLayer = CALayer()
                     gLayer.frame = CGRect(x: -glowPad, y: -glowPad, width: gSize.width, height: gSize.height)
                     gLayer.contentsScale = scale
                     gLayer.contents = gImg.cgImage
+                    gLayer.mask = gMask
+                    gLayer.isHidden = true
                     gLayer.opacity = 0
                     container.addSublayer(gLayer)
+
                     glowLayer = gLayer
+                    glowMaskLayer = gMask
+                    glowInkStartNorm = Double((glowPad + wordPadX) / max(1.0, gSize.width))
+                    glowInkSpanNorm = Double(fragRect.width / max(1.0, gSize.width))
+                    glowFeatherNorm = Double(featherPx / max(1.0, gSize.width))
                 }
 
                 let dimLayer = CALayer()
@@ -813,7 +846,6 @@ public final class SweptLyricUIView: UIView {
                 maskLayer.endPoint = isRTLText ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 1, y: 0.5)
                 maskLayer.locations = [0.0, 0.0, 0.0]
 
-                let featherPx = min(34.0, max(12.0, fragRect.width * 0.34))
                 wordSlots.append(WordFragmentLayerSlot(
                     wordIndex: wordIdx,
                     fragStartFrac: startFrac,
@@ -827,10 +859,35 @@ public final class SweptLyricUIView: UIView {
                     dimLayer: dimLayer,
                     litLayer: litLayer,
                     glowLayer: glowLayer,
+                    glowMaskLayer: glowMaskLayer,
+                    glowInkStartNorm: glowInkStartNorm,
+                    glowInkSpanNorm: glowInkSpanNorm,
+                    glowFeatherNorm: glowFeatherNorm,
                     maskLayer: maskLayer
                 ))
             }
         }
+    }
+
+    public static func glowSweepLocations(
+        localProgress: Double,
+        inkStartNorm: Double,
+        inkSpanNorm: Double,
+        featherNorm: Double,
+        reduceMotion: Bool
+    ) -> (stop1: Double, stop2: Double) {
+        if localProgress <= 0.001 {
+            return (0.0, 0.0)
+        }
+        if reduceMotion {
+            let edge = min(1.0, max(0.0, inkStartNorm + localProgress * inkSpanNorm))
+            return (edge, edge)
+        }
+        let head = inkStartNorm + localProgress * (inkSpanNorm + featherNorm)
+        let tail = max(0.0, head - featherNorm)
+        let stop1 = min(max(tail, 0.0), 1.0)
+        let stop2 = min(max(head, stop1), 1.0)
+        return (stop1, stop2)
     }
 
     private func updateDisplayLinkState() {
@@ -896,7 +953,9 @@ public final class SweptLyricUIView: UIView {
                 slot.litLayer.isHidden = !showLit
                 slot.litLayer.mask = nil
                 slot.container.transform = CATransform3DIdentity
+                slot.glowLayer?.isHidden = true
                 slot.glowLayer?.opacity = 0
+                slot.glowLayer?.mask = nil
             }
             return
         }
@@ -946,10 +1005,35 @@ public final class SweptLyricUIView: UIView {
                 }
             }
 
+            if let glowLayer = slot.glowLayer {
+                if localProgress <= 0.001 {
+                    glowLayer.isHidden = true
+                    glowLayer.opacity = 0
+                    glowLayer.mask = slot.glowMaskLayer
+                    slot.glowMaskLayer?.locations = [0.0, 0.0, 0.0]
+                } else if localProgress >= 0.999 {
+                    glowLayer.isHidden = false
+                    glowLayer.mask = nil
+                } else {
+                    glowLayer.isHidden = false
+                    if let gMask = slot.glowMaskLayer {
+                        glowLayer.mask = gMask
+                        let (s1, s2) = Self.glowSweepLocations(
+                            localProgress: localProgress,
+                            inkStartNorm: slot.glowInkStartNorm,
+                            inkSpanNorm: slot.glowInkSpanNorm,
+                            featherNorm: slot.glowFeatherNorm,
+                            reduceMotion: reduceMotion
+                        )
+                        gMask.locations = [0.0, NSNumber(value: s1), NSNumber(value: s2)]
+                    }
+                }
+            }
+
             if let gw = slot.growingWord, !reduceMotion {
-                let midIdx = max(0, gw.charCount / 2)
-                let growth = gw.sample(charIndex: midIdx, positionMs: floorMs)
-                let scale = CGFloat(growth.scale)
+                let activeChar = min(max(0, gw.charCount - 1), max(0, Int(floor(localProgress * Double(gw.charCount)))))
+                let growth = gw.sample(charIndex: activeChar, positionMs: floorMs)
+                let scale = min(CGFloat(1.065), CGFloat(growth.scale))
                 let riseY = CGFloat(-max(Double(growth.rise), lift) * 2.5)
                 var tx = CATransform3DMakeTranslation(0, riseY, 0)
                 if scale > 1.001 {
@@ -957,23 +1041,25 @@ public final class SweptLyricUIView: UIView {
                 }
                 slot.container.transform = tx
                 if let glowLayer = slot.glowLayer {
-                    let peakBloom = min(0.75, max(0.0, growth.bloom * 0.72))
-                    glowLayer.opacity = wordProgress > 0.01 ? peakBloom : 0
+                    let sweepEase = Float(min(1.0, localProgress * 1.35))
+                    let peakBloom = min(0.56, max(0.0, growth.bloom * 0.54 * sweepEase))
+                    glowLayer.opacity = localProgress > 0.001 ? peakBloom : 0
                 }
             } else if !reduceMotion && lift > 0.002 {
                 var tx = CATransform3DMakeTranslation(0, CGFloat(-lift * 2.4), 0)
                 if slot.isHeldWord {
-                    let s = 1.0 + CGFloat(lift) * 0.06
+                    let s = min(1.055, 1.0 + CGFloat(lift) * 0.055)
                     tx = CATransform3DScale(tx, s, s, 1.0)
                 }
                 slot.container.transform = tx
                 if let glowLayer = slot.glowLayer {
-                    let easeIn = min(1.0, wordProgress / 0.25)
-                    glowLayer.opacity = Float(min(0.65, lift * easeIn * 0.65))
+                    let easeIn = min(1.0, localProgress * 1.4)
+                    glowLayer.opacity = localProgress > 0.001 ? Float(min(0.42, lift * easeIn * 0.42)) : 0
                 }
             } else {
                 slot.container.transform = CATransform3DIdentity
                 slot.glowLayer?.opacity = 0
+                slot.glowLayer?.isHidden = true
             }
         }
     }

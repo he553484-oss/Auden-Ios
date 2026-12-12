@@ -204,6 +204,7 @@ private struct MiniPlayerContent: View {
     let colors: AppThemeColors
     let compact: Bool
     let open: () -> Void
+    @State private var nextBounceCount = 0
 
     private var song: Song? { player.currentSong ?? router.activeSong }
 
@@ -212,6 +213,8 @@ private struct MiniPlayerContent: View {
             Button(action: open) {
                 HStack(spacing: AudenMetrics.miniTitleGap) {
                     artwork
+                        .id("art-\(song?.videoId ?? router.activeCoverPreset.rawValue)")
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(song?.title ?? router.activeCoverPreset.title)
                             .audenFont(.titleMedium)
@@ -225,7 +228,10 @@ private struct MiniPlayerContent: View {
                         }
                     }
                     .id(song?.videoId ?? router.activeCoverPreset.rawValue)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .move(edge: .leading).combined(with: .opacity)
+                    ))
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -255,21 +261,29 @@ private struct MiniPlayerContent: View {
                     .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MiniPlayerPressStyle())
                 .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
 
                 if !compact {
                     Button {
                         AudenHaptics.light()
+                        nextBounceCount += 1
                         player.nextTrack()
                     } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(colors.onBackground)
-                            .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
-                            .contentShape(Rectangle())
+                        Group {
+                            if #available(iOS 17, *) {
+                                Image(systemName: "forward.fill")
+                                    .symbolEffect(.bounce, value: nextBounceCount)
+                            } else {
+                                Image(systemName: "forward.fill")
+                            }
+                        }
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(colors.onBackground)
+                        .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MiniPlayerPressStyle())
                     .accessibilityLabel("Siguiente")
                 }
             }

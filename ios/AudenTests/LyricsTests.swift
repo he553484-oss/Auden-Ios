@@ -451,4 +451,56 @@ final class LyricsTests: XCTestCase {
             prevEnd = w.endMs
         }
     }
+
+    func testGlowSweepLocationsNeverIlluminateUnsungText() {
+        let zero = SweptLyricUIView.glowSweepLocations(
+            localProgress: 0.0,
+            inkStartNorm: 0.1,
+            inkSpanNorm: 0.8,
+            featherNorm: 0.15,
+            reduceMotion: false
+        )
+        XCTAssertEqual(zero.stop1, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(zero.stop2, 0.0, accuracy: 0.0001)
+
+        let quarter = SweptLyricUIView.glowSweepLocations(
+            localProgress: 0.25,
+            inkStartNorm: 0.1,
+            inkSpanNorm: 0.8,
+            featherNorm: 0.15,
+            reduceMotion: false
+        )
+        XCTAssertGreaterThanOrEqual(quarter.stop1, 0.0)
+        XCTAssertLessThanOrEqual(quarter.stop1, quarter.stop2)
+        XCTAssertLessThan(quarter.stop2, 0.45)
+
+        let half = SweptLyricUIView.glowSweepLocations(
+            localProgress: 0.5,
+            inkStartNorm: 0.1,
+            inkSpanNorm: 0.8,
+            featherNorm: 0.15,
+            reduceMotion: false
+        )
+        XCTAssertGreaterThan(half.stop2, quarter.stop2)
+        XCTAssertLessThan(half.stop2, 0.70)
+
+        let full = SweptLyricUIView.glowSweepLocations(
+            localProgress: 1.0,
+            inkStartNorm: 0.1,
+            inkSpanNorm: 0.8,
+            featherNorm: 0.15,
+            reduceMotion: false
+        )
+        XCTAssertGreaterThanOrEqual(full.stop2, 0.99)
+
+        let reduced = SweptLyricUIView.glowSweepLocations(
+            localProgress: 0.5,
+            inkStartNorm: 0.1,
+            inkSpanNorm: 0.8,
+            featherNorm: 0.15,
+            reduceMotion: true
+        )
+        XCTAssertEqual(reduced.stop1, reduced.stop2, accuracy: 0.0001)
+        XCTAssertEqual(reduced.stop1, 0.5, accuracy: 0.0001)
+    }
 }
