@@ -68,7 +68,10 @@ public final class AudioPlayerEngine: ObservableObject {
         didSet { UserDefaults.standard.set(autoplayEnabled, forKey: Keys.autoplay) }
     }
     @Published public var skipSilenceEnabled: Bool = false {
-        didSet { UserDefaults.standard.set(skipSilenceEnabled, forKey: Keys.skipSilence) }
+        didSet {
+            skipSilenceFastFlag = skipSilenceEnabled
+            UserDefaults.standard.set(skipSilenceEnabled, forKey: Keys.skipSilence)
+        }
     }
     @Published public var crossfadeSeconds: Double = 0 {
         didSet {
@@ -124,6 +127,7 @@ public final class AudioPlayerEngine: ObservableObject {
     private var fallbackTimeObserver: Any?
     private var fallbackEndObserver: NSObjectProtocol?
     private var fallbackStatusObserver: NSKeyValueObservation?
+    private var fallbackTimeControlObserver: NSKeyValueObservation?
     private var activeLocalFileURL: URL?
 
     private var tickerTask: Task<Void, Never>?
@@ -133,6 +137,7 @@ public final class AudioPlayerEngine: ObservableObject {
     private var cachedArtworkImage: (url: String, image: UIImage)?
 
     // Skip silence state
+    nonisolated(unsafe) private var skipSilenceFastFlag: Bool = false
     private var silenceRunSeconds: Double = 0
     private var isSkippingSilenceNow = false
     private let silenceThresholdRMS: Float = 0.004 // ~ -48 dBFS
@@ -165,6 +170,7 @@ public final class AudioPlayerEngine: ObservableObject {
             self.autoplayEnabled = defaults.bool(forKey: Keys.autoplay)
         }
         self.skipSilenceEnabled = defaults.bool(forKey: Keys.skipSilence)
+        self.skipSilenceFastFlag = self.skipSilenceEnabled
         self.crossfadeSeconds = defaults.double(forKey: Keys.crossfade)
         let savedSpeed = defaults.float(forKey: Keys.speed)
         if savedSpeed >= 0.5 && savedSpeed <= 2.0 {
@@ -198,13 +204,15 @@ public final class AudioPlayerEngine: ObservableObject {
         engine.connect(eqUnit, to: engine.mainMixerNode, format: stereoFormat)
 
         engine.mainMixerNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
+            guard let self, self.skipSilenceFastFlag else { return }
             guard let channelData = buffer.floatChannelData else { return }
             let frames = Int(buffer.frameLength)
             guard frames > 0 else { return }
             var rms: Float = 0
             vDSP_rmsqv(channelData[0], 1, &rms, vDSP_Length(frames))
+            let frameDuration = Double(frames) / max(1, buffer.format.sampleRate)
             Task { @MainActor [weak self] in
-                self?.handleAudioBufferRMS(rms, frameDuration: Double(frames) / max(1, buffer.format.sampleRate))
+                self?.handleAudioBufferRMS(rms, frameDuration: frameDuration)
             }
         }
 
@@ -688,7 +696,7 @@ public final class AudioPlayerEngine: ObservableObject {
                 case .readyToPlay:
                     let dur = CMTimeGetSeconds(observedItem.duration)
                     if dur.isFinite && dur > 0 { self.duration = dur }
-                    if self.playbackState == .loading {
+                    if self.playbackState == .loading && self.fallbackPlayer?.timeControlStatus == .playing {
                         self.playbackState = .playing
                     }
                     self.publishNowPlayingInfo()
@@ -719,6 +727,32 @@ public final class AudioPlayerEngine: ObservableObject {
             }
         }
 
+        fallbackTimeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] avPlayer, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeGeneration == generation, self.fallbackPlayer === avPlayer else { return }
+                switch avPlayer.timeControlStatus {
+                case .playing:
+                    self.lastSyncUptime = ProcessInfo.processInfo.systemUptime
+                    self.discontinuityCount &+= 1
+                    if self.playbackState != .playing {
+                        self.playbackState = .playing
+                    }
+                    self.publishNowPlayingInfo()
+                case .waitingToPlayAtSpecifiedRate:
+                    if case .error = self.playbackState {
+                        break
+                    }
+                    if self.playbackState != .loading {
+                        self.playbackState = .loading
+                    }
+                case .paused:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
         fallbackEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
@@ -726,6 +760,11 @@ public final class AudioPlayerEngine: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeGeneration == generation else { return }
+                if self.sleepTimer.afterTrack {
+                    self.sleepTimer.cancel()
+                    self.pause()
+                    return
+                }
                 self.nextTrack()
             }
         }
@@ -733,13 +772,14 @@ public final class AudioPlayerEngine: ObservableObject {
         if playbackSpeed != 1.0 {
             player.rate = playbackSpeed
         }
-        playbackState = .playing
         publishNowPlayingInfo()
     }
 
     private func stopFallbackPlayer() {
         fallbackStatusObserver?.invalidate()
         fallbackStatusObserver = nil
+        fallbackTimeControlObserver?.invalidate()
+        fallbackTimeControlObserver = nil
         if let obs = fallbackTimeObserver, let player = fallbackPlayer {
             player.removeTimeObserver(obs)
         }
@@ -772,9 +812,11 @@ public final class AudioPlayerEngine: ObservableObject {
             sleepTimer.cancel()
             pause()
             engine.mainMixerNode.outputVolume = 1.0
+            fallbackPlayer?.volume = 1.0
             return
         }
         engine.mainMixerNode.outputVolume = timerState.volumeScale
+        fallbackPlayer?.volume = timerState.volumeScale
 
         guard isPlaying else { return }
 

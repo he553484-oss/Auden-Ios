@@ -30,6 +30,7 @@ public struct PlayerClientProfile: Sendable {
     public let origin: String?
     public let osName: String?
     public let osVersion: String?
+    public let androidSdkVersion: Int?
     public let deviceMake: String?
     public let deviceModel: String?
 
@@ -50,8 +51,35 @@ public struct PlayerClientProfile: Sendable {
         origin: nil,
         osName: "iOS",
         osVersion: "18.3.2.22D82",
+        androidSdkVersion: nil,
         deviceMake: "Apple",
         deviceModel: "iPhone16,2"
+    )
+
+    public static let iosRecent = PlayerClientProfile(
+        clientName: "IOS",
+        clientId: "5",
+        clientVersion: "21.29.1",
+        userAgent: "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
+        origin: nil,
+        osName: "iOS",
+        osVersion: "18.5.0.22F76",
+        androidSdkVersion: nil,
+        deviceMake: "Apple",
+        deviceModel: "iPhone16,2"
+    )
+
+    public static let android = PlayerClientProfile(
+        clientName: "ANDROID",
+        clientId: "3",
+        clientVersion: "21.26.364",
+        userAgent: "com.google.android.youtube/21.26.364 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip",
+        origin: nil,
+        osName: "Android",
+        osVersion: "15",
+        androidSdkVersion: 35,
+        deviceMake: "Google",
+        deviceModel: "Pixel 9 Pro"
     )
 
     public static let androidVR = PlayerClientProfile(
@@ -62,6 +90,20 @@ public struct PlayerClientProfile: Sendable {
         origin: nil,
         osName: "Android",
         osVersion: "12L",
+        androidSdkVersion: 32,
+        deviceMake: "Oculus",
+        deviceModel: "Quest 3"
+    )
+
+    public static let androidVRLegacy = PlayerClientProfile(
+        clientName: "ANDROID_VR",
+        clientId: "28",
+        clientVersion: "1.43.32",
+        userAgent: "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+        origin: nil,
+        osName: "Android",
+        osVersion: "12",
+        androidSdkVersion: 32,
         deviceMake: "Oculus",
         deviceModel: "Quest 3"
     )
@@ -74,6 +116,7 @@ public struct PlayerClientProfile: Sendable {
         origin: nil,
         osName: "Android",
         osVersion: "15",
+        androidSdkVersion: 35,
         deviceMake: "Google",
         deviceModel: "Pixel 9 Pro"
     )
@@ -86,6 +129,7 @@ public struct PlayerClientProfile: Sendable {
         origin: "https://music.youtube.com",
         osName: nil,
         osVersion: nil,
+        androidSdkVersion: nil,
         deviceMake: nil,
         deviceModel: nil
     )
@@ -98,6 +142,7 @@ public struct PlayerClientProfile: Sendable {
         origin: "https://www.youtube.com",
         osName: nil,
         osVersion: nil,
+        androidSdkVersion: nil,
         deviceMake: nil,
         deviceModel: nil
     )
@@ -127,7 +172,7 @@ public actor InnertubeClient {
     private static let defaultWebRemixVersion = "1.20250101.01.00"
     private static let webRemixClientId = "67"
     private static let androidMusicClientId = "21"
-    private static let androidMusicVersion = "7.21.50"
+    private static let androidMusicVersion = "8.39.42"
     private static let webUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
     private static let sapisidNames = ["SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"]
 
@@ -470,21 +515,31 @@ public actor InnertubeClient {
         case .dislike: endpoint = "like/dislike"
         case .indifferent: endpoint = "like/removelike"
         }
-        _ = try await postMusic(
+        let response = try await postMusic(
             endpoint: endpoint,
             anonymous: false,
             extras: ["target": ["videoId": videoId]]
         )
+        if let err = response["error"] as? [String: Any] {
+            let code = (err["code"] as? Int) ?? 400
+            let msg = (err["message"] as? String) ?? "No se pudo actualizar Me gusta en YouTube Music."
+            throw InnertubeError.httpError(statusCode: code, body: msg)
+        }
     }
 
     public func ratePlaylist(playlistId: String, saved: Bool) async throws {
         guard cookie != nil else { throw InnertubeError.missingSession }
         let endpoint = saved ? "like/like" : "like/removelike"
-        _ = try await postMusic(
+        let response = try await postMusic(
             endpoint: endpoint,
             anonymous: false,
             extras: ["target": ["playlistId": playlistId]]
         )
+        if let err = response["error"] as? [String: Any] {
+            let code = (err["code"] as? Int) ?? 400
+            let msg = (err["message"] as? String) ?? "No se pudo actualizar la playlist en YouTube Music."
+            throw InnertubeError.httpError(statusCode: code, body: msg)
+        }
     }
 
     public func setSubscribed(channelId: String, subscribed: Bool) async throws {
@@ -611,6 +666,7 @@ public actor InnertubeClient {
         ]
         if let osName = profile.osName { clientObj["osName"] = osName }
         if let osVersion = profile.osVersion { clientObj["osVersion"] = osVersion }
+        if let sdk = profile.androidSdkVersion { clientObj["androidSdkVersion"] = sdk }
         if let deviceMake = profile.deviceMake { clientObj["deviceMake"] = deviceMake }
         if let deviceModel = profile.deviceModel { clientObj["deviceModel"] = deviceModel }
         if let vData { clientObj["visitorData"] = vData }
@@ -662,9 +718,10 @@ public actor InnertubeClient {
             await ensureSessionScope()
         }
         let currentScope = account != nil ? scope : nil
-        let clientVersion = (clientId == Self.webRemixClientId)
-            ? (currentScope?.clientVersion ?? Self.defaultWebRemixVersion)
-            : Self.androidMusicVersion
+        let isAndroidMusic = (clientId == Self.androidMusicClientId)
+        let clientVersion = isAndroidMusic
+            ? Self.androidMusicVersion
+            : (currentScope?.clientVersion ?? Self.defaultWebRemixVersion)
 
         var components = URLComponents(string: "\(Self.musicBase)/\(endpoint)")!
         var queryItems = [
@@ -683,10 +740,15 @@ public actor InnertubeClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(language ?? locale.acceptLanguage, forHTTPHeaderField: "Accept-Language")
-        req.setValue(Self.webUserAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue(Self.musicOrigin, forHTTPHeaderField: "X-Origin")
-        req.setValue(Self.musicOrigin, forHTTPHeaderField: "Origin")
-        req.setValue("\(Self.musicOrigin)/", forHTTPHeaderField: "Referer")
+        req.setValue(
+            isAndroidMusic ? PlayerClientProfile.androidMusic.userAgent : Self.webUserAgent,
+            forHTTPHeaderField: "User-Agent"
+        )
+        if !isAndroidMusic {
+            req.setValue(Self.musicOrigin, forHTTPHeaderField: "X-Origin")
+            req.setValue(Self.musicOrigin, forHTTPHeaderField: "Origin")
+            req.setValue("\(Self.musicOrigin)/", forHTTPHeaderField: "Referer")
+        }
         req.setValue(clientId, forHTTPHeaderField: "X-YouTube-Client-Name")
         req.setValue(clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
         if let visitor {
@@ -709,6 +771,13 @@ public actor InnertubeClient {
             "hl": hl,
             "gl": locale.gl
         ]
+        if isAndroidMusic {
+            if let osName = PlayerClientProfile.androidMusic.osName { clientObj["osName"] = osName }
+            if let osVersion = PlayerClientProfile.androidMusic.osVersion { clientObj["osVersion"] = osVersion }
+            if let sdk = PlayerClientProfile.androidMusic.androidSdkVersion { clientObj["androidSdkVersion"] = sdk }
+            if let deviceMake = PlayerClientProfile.androidMusic.deviceMake { clientObj["deviceMake"] = deviceMake }
+            if let deviceModel = PlayerClientProfile.androidMusic.deviceModel { clientObj["deviceModel"] = deviceModel }
+        }
         if let visitor { clientObj["visitorData"] = visitor }
 
         var userObj: [String: Any] = ["lockedSafetyMode": false]

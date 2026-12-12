@@ -291,6 +291,7 @@ public struct LibraryRootView: View {
     @EnvironmentObject private var artworkController: ArtworkController
     @EnvironmentObject private var authStore: YtMusicAuthStore
     @StateObject private var viewModel = LibraryViewModel()
+    @ObservedObject private var favorites = FavoriteSongsStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
@@ -303,6 +304,16 @@ public struct LibraryRootView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(spacing: 0) {
+                    LibraryCategoryRow(
+                        title: "Favoritos",
+                        icon: "star.fill",
+                        accent: accent,
+                        colors: colors,
+                        badge: favorites.songs.isEmpty ? nil : "\(favorites.songs.count)"
+                    ) {
+                        router.push(.favorites)
+                    }
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Canciones locales", icon: "music.note", accent: accent, colors: colors) {
                         router.push(.localLibrary(.songs))
                     }
@@ -705,6 +716,8 @@ public struct RouteDestinationView: View {
             SourcesSettingsView()
         case .replay, .history:
             ReplayAndHistoryView()
+        case .favorites:
+            FavoritesListView()
         case .moods:
             ExploreRootView()
         }
@@ -744,7 +757,8 @@ public struct ReleaseDetailPreviewView: View {
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
-                reduceAnimation: theme.reduceAnimation
+                reduceAnimation: theme.reduceAnimation,
+                isPlaying: false
             )
 
             ScrollView {
@@ -1089,6 +1103,7 @@ private struct LibraryCategoryRow: View {
     let icon: String
     let accent: Color
     let colors: AppThemeColors
+    var badge: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -1105,6 +1120,14 @@ private struct LibraryCategoryRow: View {
                     .audenFont(.titleMedium)
                     .foregroundStyle(colors.onBackground)
                 Spacer()
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .audenFont(.labelMedium)
+                        .foregroundStyle(colors.onSurfaceVariant)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(colors.surface, in: Capsule())
+                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(colors.onSurfaceVariant)
@@ -1114,5 +1137,126 @@ private struct LibraryCategoryRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+public struct FavoritesListView: View {
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var artworkController: ArtworkController
+    @ObservedObject private var favorites = FavoriteSongsStore.shared
+    @ObservedObject private var player = AudioPlayerEngine.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+    private var activeId: String? { player.currentSong?.videoId ?? router.activeSong?.videoId }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if favorites.songs.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "star.slash")
+                            .font(.system(size: 40))
+                            .foregroundStyle(colors.onSurfaceVariant.opacity(0.65))
+                        Text("Sin favoritos aún")
+                            .audenFont(.headlineMedium)
+                            .foregroundStyle(colors.onBackground)
+                        Text("Pulsa la estrella en el reproductor para guardar canciones aquí.")
+                            .audenFont(.bodyMedium)
+                            .foregroundStyle(colors.onSurfaceVariant)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
+                    .padding(.horizontal, 24)
+                } else {
+                    HStack(spacing: 12) {
+                        Button {
+                            AudenHaptics.medium()
+                            router.playContext(
+                                songs: favorites.songs,
+                                startIndex: 0,
+                                artworkController: artworkController,
+                                source: QueueSource(title: "Favoritos", type: .queue)
+                            )
+                        } label: {
+                            Label("Reproducir", systemImage: "play.fill")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(colors.onBackground)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: colors.surface)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            AudenHaptics.medium()
+                            if !player.shuffleEnabled {
+                                player.toggleShuffle()
+                            }
+                            let idx = Int.random(in: 0..<favorites.songs.count)
+                            router.playContext(
+                                songs: favorites.songs,
+                                startIndex: idx,
+                                artworkController: artworkController,
+                                source: QueueSource(title: "Favoritos", type: .queue)
+                            )
+                        } label: {
+                            Label("Aleatorio", systemImage: "shuffle")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(colors.onBackground)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: colors.surface)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    LazyVStack(spacing: 12) {
+                        ForEach(Array(favorites.songs.enumerated()), id: \.element.videoId) { idx, song in
+                            HStack(spacing: 6) {
+                                SongRowView(
+                                    song: song,
+                                    isPlaying: activeId == song.videoId,
+                                    colors: colors,
+                                    accent: accent
+                                ) {
+                                    AudenHaptics.light()
+                                    router.playContext(
+                                        songs: favorites.songs,
+                                        startIndex: idx,
+                                        artworkController: artworkController,
+                                        source: QueueSource(title: "Favoritos", type: .queue)
+                                    )
+                                }
+
+                                Button {
+                                    AudenHaptics.light()
+                                    favorites.toggle(song)
+                                } label: {
+                                    Image(systemName: "star.fill")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(Color(rgb: 0xFFD60A))
+                                        .frame(width: 30, height: 30)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Quitar de favoritos")
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
+        }
+        .background(colors.background.ignoresSafeArea())
+        .navigationTitle("Favoritos")
+        .navigationBarTitleDisplayMode(.large)
     }
 }

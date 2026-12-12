@@ -1,6 +1,6 @@
 // Auden — iOS port of Yahel0506/Auden (fork of BitChord)
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
-// Monotonic 120Hz lyric clock and TextKit/CoreGraphics karaoke renderer inspired by am-lyrics / BitChord.
+// Monotonic 120Hz lyric clock, focus driver, and GPU CALayer karaoke renderer inspired by am-lyrics / BitChord.
 
 import Foundation
 import QuartzCore
@@ -79,6 +79,146 @@ public final class MonotonicLyricClock {
         }
 
         return currentMs
+    }
+}
+
+// MARK: - <16ms Lyric Focus Driver (Single Shared 60Hz Clock for Active Row + Auto-Scroll)
+
+@MainActor
+private final class FocusDisplayLinkProxy: NSObject {
+    weak var owner: LyricFocusDriver?
+
+    init(owner: LyricFocusDriver) {
+        self.owner = owner
+    }
+
+    @objc func handleTick(_ link: CADisplayLink) {
+        owner?.onTick(link)
+    }
+}
+
+/// Computes `activeRows` and `scrollTarget` at display refresh rate using `MonotonicLyricClock`
+/// so lyric row handovers fire within <16ms instead of waiting on 250ms ticker hops, while
+/// publishing to SwiftUI ONLY when row indices actually transition.
+@MainActor
+public final class LyricFocusDriver: ObservableObject {
+    @Published public private(set) var activeRows: [Int] = []
+    @Published public private(set) var scrollTarget: Int?
+
+    private weak var player: AudioPlayerEngine?
+    private var lines: [LyricLine] = []
+    private var offsetMs: Int64 = 0
+    private var isPlaying: Bool = false
+    private var isVisible: Bool = false
+
+    private let clock = MonotonicLyricClock()
+    private var displayLink: CADisplayLink?
+    private var proxy: FocusDisplayLinkProxy?
+
+    public init() {}
+
+    deinit {
+        displayLink?.invalidate()
+        displayLink = nil
+        proxy = nil
+    }
+
+    public func configure(
+        player: AudioPlayerEngine,
+        lines: [LyricLine],
+        offsetMs: Int64,
+        isPlaying: Bool,
+        isVisible: Bool
+    ) {
+        let linesChanged = self.lines != lines
+        self.player = player
+        self.lines = lines
+        self.offsetMs = offsetMs
+        self.isPlaying = isPlaying
+        self.isVisible = isVisible
+
+        if linesChanged {
+            activeRows = []
+            scrollTarget = nil
+        }
+
+        syncNow()
+        updateDisplayLink()
+    }
+
+    public func stop() {
+        isVisible = false
+        stopDisplayLink()
+    }
+
+    public func syncNow() {
+        let reportedMs = player?.livePositionMs() ?? 0
+        let disc = player?.discontinuityCount ?? 0
+        clock.reset(toMs: reportedMs, discontinuity: disc)
+        evaluate(at: reportedMs + offsetMs)
+    }
+
+    private func updateDisplayLink() {
+        let hasSynced = lines.contains { $0.timeMs > 0 }
+        let shouldRun = isPlaying && isVisible && hasSynced
+        if shouldRun {
+            if displayLink == nil {
+                let p = FocusDisplayLinkProxy(owner: self)
+                let link = CADisplayLink(target: p, selector: #selector(FocusDisplayLinkProxy.handleTick(_:)))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+                link.add(to: .main, forMode: .common)
+                proxy = p
+                displayLink = link
+            }
+        } else {
+            stopDisplayLink()
+        }
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        proxy = nil
+    }
+
+    fileprivate func onTick(_ link: CADisplayLink) {
+        guard isPlaying && isVisible else { return }
+        let reportedMs = player?.livePositionMs() ?? 0
+        let speed = Double(player?.playbackSpeed ?? 1.0)
+        let disc = player?.discontinuityCount ?? 0
+        let smoothMs = clock.advance(
+            frameTimestamp: link.timestamp,
+            reportedMs: reportedMs,
+            isPlaying: true,
+            playbackRate: speed,
+            discontinuity: disc
+        )
+        evaluate(at: smoothMs + offsetMs)
+    }
+
+    private func evaluate(at posMs: Int64) {
+        guard lines.contains(where: { $0.timeMs > 0 }) else {
+            if !activeRows.isEmpty { activeRows = [] }
+            if scrollTarget != nil { scrollTarget = nil }
+            return
+        }
+        let nextActive = Self.activeLyricRows(in: lines, at: posMs)
+        let nextScroll = Self.activeLyricRows(in: lines, at: posMs + 380).first ?? nextActive.first
+        if nextActive != activeRows { activeRows = nextActive }
+        if nextScroll != scrollTarget { scrollTarget = nextScroll }
+    }
+
+    /// Ported from `LyricFocus.kt`: keeps every unfinished vocal visible, including overlaps.
+    public static func activeLyricRows(in lines: [LyricLine], at positionMs: Int64) -> [Int] {
+        guard let latest = lines.lastIndex(where: { $0.timeMs <= positionMs }) else {
+            return []
+        }
+        return (0...latest).filter { idx in
+            let line = lines[idx]
+            return idx == latest || (!line.isGap &&
+                (line.hasKnownEnd || line.background?.hasKnownEnd == true) &&
+                line.timeMs <= positionMs && positionMs < line.endMs)
+        }
     }
 }
 
@@ -167,8 +307,9 @@ public struct SweptLyricCanvasView: UIViewRepresentable {
     }
 }
 
-// MARK: - CoreGraphics + TextKit 120Hz View
+// MARK: - GPU CALayer-Based 120Hz Karaoke Renderer
 
+@MainActor
 private final class DisplayLinkProxy: NSObject {
     weak var owner: SweptLyricUIView?
 
@@ -186,8 +327,32 @@ private struct LyricTextSlice {
     let wordIndex: Int?
 }
 
+private struct WordFragmentLayerSlot {
+    let wordIndex: Int
+    let fragStartFrac: Double
+    let fragEndFrac: Double
+    let inkStartNorm: Double
+    let inkSpanNorm: Double
+    let featherNorm: Double
+    let isHeldWord: Bool
+    let container: CALayer
+    let dimLayer: CALayer
+    let litLayer: CALayer
+    let glowLayer: CALayer?
+    let maskLayer: CAGradientLayer
+}
+
+private struct PunctuationLayerSlot {
+    let endUTF16: Int
+    let dimLayer: CALayer
+    let litLayer: CALayer
+}
+
 public final class SweptLyricUIView: UIView {
     private let contentInsets = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+    private let wordPadX: CGFloat = 6
+    private let wordPadY: CGFloat = 6
+    private let glowPad: CGFloat = 10
 
     private let dimStorage = NSTextStorage()
     private let dimLayout = NSLayoutManager()
@@ -215,23 +380,19 @@ public final class SweptLyricUIView: UIView {
     private var reduceMotion: Bool = false
 
     private var currentPreciseDrawMs: Double = 0
-    private var lastAppliedDiscontinuity: Int = -1
     private var wordRanges: [NSRange] = []
     private var slices: [LyricTextSlice] = []
     private var isRTLText: Bool = false
 
+    private var wordSlots: [WordFragmentLayerSlot] = []
+    private var punctuationSlots: [PunctuationLayerSlot] = []
+    private var fallbackDimLayer: CALayer?
+    private var fallbackLitLayer: CALayer?
+
     private var lastTextConfigSignature: String = ""
+    private var lastBuiltLayerSignature: String = ""
     private var cachedMeasuredWidth: CGFloat = -1
     private var cachedMeasuredSize: CGSize = .zero
-
-    private static let featherGradient: CGGradient? = {
-        let space = CGColorSpaceCreateDeviceRGB()
-        let colors: [CGColor] = [
-            UIColor.white.cgColor,
-            UIColor.white.withAlphaComponent(0.0).cgColor
-        ]
-        return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0.0, 1.0])
-    }()
 
     override public init(frame: CGRect) {
         super.init(frame: frame)
@@ -244,14 +405,15 @@ public final class SweptLyricUIView: UIView {
     }
 
     deinit {
-        stopDisplayLink()
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkProxy = nil
     }
 
     private func commonInit() {
         backgroundColor = .clear
         isOpaque = false
         isUserInteractionEnabled = false
-        contentMode = .redraw
         layer.masksToBounds = false
 
         dimContainer.lineFragmentPadding = 0
@@ -273,24 +435,25 @@ public final class SweptLyricUIView: UIView {
 
     override public func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil && bounds.width > 20 {
+            rebuildLayersIfNeeded(forTotalWidth: bounds.width)
+        }
         updateDisplayLinkState()
-        if window != nil && isActive {
-            syncClockImmediately()
-            setNeedsDisplay()
+        if window != nil {
+            if isActive {
+                syncClockImmediately()
+            } else {
+                currentPreciseDrawMs = isPast ? Double(Int64.max / 2) : 0
+            }
+            applyCurrentVisualState()
         }
     }
 
     override public func layoutSubviews() {
         super.layoutSubviews()
-        let usableWidth = max(40, bounds.width - contentInsets.left - contentInsets.right)
-        if abs(dimContainer.size.width - usableWidth) > 0.5 {
-            let size = CGSize(width: usableWidth, height: CGFloat.greatestFiniteMagnitude)
-            dimContainer.size = size
-            litContainer.size = size
-            dimLayout.ensureLayout(for: dimContainer)
-            litLayout.ensureLayout(for: litContainer)
-            setNeedsDisplay()
-        }
+        guard bounds.width > 20 else { return }
+        rebuildLayersIfNeeded(forTotalWidth: bounds.width)
+        applyCurrentVisualState()
     }
 
     func measuredSize(forTotalWidth totalWidth: CGFloat) -> CGSize {
@@ -350,6 +513,9 @@ public final class SweptLyricUIView: UIView {
         self.reduceMotion = reduceMotion
 
         rebuildTextIfNeeded(lineChanged: lineChanged)
+        if bounds.width > 20 {
+            rebuildLayersIfNeeded(forTotalWidth: bounds.width)
+        }
         updateDisplayLinkState()
 
         if lineChanged || stateChanged {
@@ -358,24 +524,29 @@ public final class SweptLyricUIView: UIView {
             } else {
                 currentPreciseDrawMs = isPast ? Double(Int64.max / 2) : 0
             }
-            setNeedsDisplay()
+            applyCurrentVisualState()
         }
     }
 
-    private func rebuildTextIfNeeded(lineChanged: Bool) {
+    private func colorSignature(_ color: UIColor) -> String {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        textColor.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let colorKey = "\(Int(r * 255))-\(Int(g * 255))-\(Int(b * 255))-\(Int(a * 255))"
-        let signature = "\(line.text)|\(Int(fontSize * 10))|\(textAlignment.rawValue)|\(colorKey)"
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return "\(Int(r * 255))-\(Int(g * 255))-\(Int(b * 255))-\(Int(a * 255))"
+    }
+
+    private func rebuildTextIfNeeded(lineChanged: Bool) {
+        let signature = "\(line.text)|\(Int(fontSize * 10))|\(textAlignment.rawValue)|\(colorSignature(textColor))|\(colorSignature(accentGlow))"
 
         if lineChanged {
             wordRanges = line.wordUTF16Ranges()
             slices = Self.buildSlices(totalUTF16: line.text.utf16.count, wordRanges: wordRanges)
             isRTLText = Self.startsWithStrongRTL(line.text)
+            lastBuiltLayerSignature = ""
         }
 
         guard signature != lastTextConfigSignature else { return }
         lastTextConfigSignature = signature
+        lastBuiltLayerSignature = ""
         cachedMeasuredWidth = -1
 
         let paragraph = NSMutableParagraphStyle()
@@ -411,6 +582,251 @@ public final class SweptLyricUIView: UIView {
         dimLayout.ensureLayout(for: dimContainer)
         litLayout.ensureLayout(for: litContainer)
         invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    private func clearAllSlotLayers() {
+        for slot in wordSlots {
+            slot.container.removeFromSuperlayer()
+        }
+        wordSlots.removeAll(keepingCapacity: true)
+        for p in punctuationSlots {
+            p.dimLayer.removeFromSuperlayer()
+            p.litLayer.removeFromSuperlayer()
+        }
+        punctuationSlots.removeAll(keepingCapacity: true)
+        fallbackDimLayer?.removeFromSuperlayer()
+        fallbackDimLayer = nil
+        fallbackLitLayer?.removeFromSuperlayer()
+        fallbackLitLayer = nil
+    }
+
+    private func rebuildLayersIfNeeded(forTotalWidth totalWidth: CGFloat) {
+        let usableWidth = max(40, totalWidth - contentInsets.left - contentInsets.right)
+        let scale = max(window?.screen.scale ?? traitCollection.displayScale, 2.0)
+        let buildSig = "\(lastTextConfigSignature)|\(Int(usableWidth.rounded()))|\(Int(scale * 10))"
+        guard buildSig != lastBuiltLayerSignature else { return }
+        lastBuiltLayerSignature = buildSig
+
+        let targetSize = CGSize(width: usableWidth, height: CGFloat.greatestFiniteMagnitude)
+        dimContainer.size = targetSize
+        litContainer.size = targetSize
+        dimLayout.ensureLayout(for: dimContainer)
+        litLayout.ensureLayout(for: litContainer)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        clearAllSlotLayers()
+
+        let fullGlyphRange = dimLayout.glyphRange(for: dimContainer)
+        guard fullGlyphRange.length > 0 else { return }
+
+        let fmt = UIGraphicsImageRendererFormat.default()
+        fmt.scale = scale
+        fmt.opaque = false
+
+        if !line.isWordSynced || slices.isEmpty {
+            let used = dimLayout.usedRect(for: dimContainer)
+            let renderSize = CGSize(width: ceil(usableWidth + wordPadX * 2), height: ceil(used.height + wordPadY * 2))
+            let frame = CGRect(x: contentInsets.left - wordPadX, y: contentInsets.top - wordPadY, width: renderSize.width, height: renderSize.height)
+            let drawAt = CGPoint(x: wordPadX, y: wordPadY)
+
+            let dimImg = UIGraphicsImageRenderer(size: renderSize, format: fmt).image { _ in
+                dimLayout.drawGlyphs(forGlyphRange: fullGlyphRange, at: drawAt)
+            }
+            let litImg = UIGraphicsImageRenderer(size: renderSize, format: fmt).image { _ in
+                litLayout.drawGlyphs(forGlyphRange: fullGlyphRange, at: drawAt)
+            }
+
+            let dLayer = CALayer()
+            dLayer.frame = frame
+            dLayer.contentsScale = scale
+            dLayer.contents = dimImg.cgImage
+            layer.addSublayer(dLayer)
+            fallbackDimLayer = dLayer
+
+            let lLayer = CALayer()
+            lLayer.frame = frame
+            lLayer.contentsScale = scale
+            lLayer.contents = litImg.cgImage
+            layer.addSublayer(lLayer)
+            fallbackLitLayer = lLayer
+            return
+        }
+
+        let nsText = line.text as NSString
+        for slice in slices {
+            let sliceGlyphRange = dimLayout.glyphRange(forCharacterRange: slice.utf16Range, actualCharacterRange: nil)
+            guard sliceGlyphRange.length > 0 else { continue }
+
+            guard let wordIdx = slice.wordIndex, wordIdx < line.words.count else {
+                let rawSub = nsText.substring(with: slice.utf16Range)
+                if rawSub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+
+                var pRect = CGRect.null
+                dimLayout.enumerateEnclosingRects(
+                    forGlyphRange: sliceGlyphRange,
+                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                    in: dimContainer
+                ) { rect, _ in
+                    pRect = pRect.union(rect)
+                }
+                guard !pRect.isNull, pRect.width > 0.5, pRect.height > 0.5 else { continue }
+
+                let slotW = ceil(pRect.width + wordPadX * 2)
+                let slotH = ceil(pRect.height + wordPadY * 2)
+                let slotSize = CGSize(width: slotW, height: slotH)
+                let frame = CGRect(
+                    x: contentInsets.left + pRect.minX - wordPadX,
+                    y: contentInsets.top + pRect.minY - wordPadY,
+                    width: slotW,
+                    height: slotH
+                )
+                let drawAt = CGPoint(x: -pRect.minX + wordPadX, y: -pRect.minY + wordPadY)
+
+                let dImg = UIGraphicsImageRenderer(size: slotSize, format: fmt).image { _ in
+                    dimLayout.drawGlyphs(forGlyphRange: sliceGlyphRange, at: drawAt)
+                }
+                let lImg = UIGraphicsImageRenderer(size: slotSize, format: fmt).image { _ in
+                    litLayout.drawGlyphs(forGlyphRange: sliceGlyphRange, at: drawAt)
+                }
+
+                let dLayer = CALayer()
+                dLayer.frame = frame
+                dLayer.contentsScale = scale
+                dLayer.contents = dImg.cgImage
+                layer.addSublayer(dLayer)
+
+                let lLayer = CALayer()
+                lLayer.frame = frame
+                lLayer.contentsScale = scale
+                lLayer.contents = lImg.cgImage
+                layer.addSublayer(lLayer)
+
+                punctuationSlots.append(PunctuationLayerSlot(
+                    endUTF16: slice.utf16Range.location + slice.utf16Range.length,
+                    dimLayer: dLayer,
+                    litLayer: lLayer
+                ))
+                continue
+            }
+
+            let word = line.words[wordIdx]
+            let isHeld = (word.endMs - word.startMs) >= 900
+
+            var rects: [CGRect] = []
+            dimLayout.enumerateEnclosingRects(
+                forGlyphRange: sliceGlyphRange,
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: dimContainer
+            ) { rect, _ in
+                if rect.width > 0.5 && rect.height > 0.5 {
+                    rects.append(rect)
+                }
+            }
+            guard !rects.isEmpty else { continue }
+
+            let totalFragWidth = max(1.0, rects.reduce(CGFloat(0)) { $0 + $1.width })
+            var cursorWidth: CGFloat = 0
+
+            for fragRect in rects {
+                let startFrac = Double(cursorWidth / totalFragWidth)
+                cursorWidth += fragRect.width
+                let endFrac = Double(cursorWidth / totalFragWidth)
+
+                let fragGlyphRange: NSRange
+                if rects.count == 1 {
+                    fragGlyphRange = sliceGlyphRange
+                } else {
+                    let hit = dimLayout.glyphRange(forBoundingRect: fragRect, in: dimContainer)
+                    let inter = NSIntersectionRange(sliceGlyphRange, hit)
+                    fragGlyphRange = inter.length > 0 ? inter : sliceGlyphRange
+                }
+
+                let slotW = ceil(fragRect.width + wordPadX * 2)
+                let slotH = ceil(fragRect.height + wordPadY * 2)
+                let slotSize = CGSize(width: slotW, height: slotH)
+                let slotBounds = CGRect(origin: .zero, size: slotSize)
+
+                let container = CALayer()
+                container.frame = CGRect(
+                    x: contentInsets.left + fragRect.minX - wordPadX,
+                    y: contentInsets.top + fragRect.minY - wordPadY,
+                    width: slotW,
+                    height: slotH
+                )
+                container.masksToBounds = false
+                layer.addSublayer(container)
+
+                let drawAt = CGPoint(x: -fragRect.minX + wordPadX, y: -fragRect.minY + wordPadY)
+
+                let dimImg = UIGraphicsImageRenderer(size: slotSize, format: fmt).image { _ in
+                    dimLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: drawAt)
+                }
+                let litImg = UIGraphicsImageRenderer(size: slotSize, format: fmt).image { _ in
+                    litLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: drawAt)
+                }
+
+                var glowLayer: CALayer?
+                if isHeld {
+                    let gSize = CGSize(width: slotW + glowPad * 2, height: slotH + glowPad * 2)
+                    let gDrawAt = CGPoint(x: drawAt.x + glowPad, y: drawAt.y + glowPad)
+                    let glowColor = accentGlow.withAlphaComponent(0.92).cgColor
+                    let gImg = UIGraphicsImageRenderer(size: gSize, format: fmt).image { ctx in
+                        ctx.cgContext.setShadow(offset: .zero, blur: 7, color: glowColor)
+                        litLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: gDrawAt)
+                    }
+                    let gLayer = CALayer()
+                    gLayer.frame = CGRect(x: -glowPad, y: -glowPad, width: gSize.width, height: gSize.height)
+                    gLayer.contentsScale = scale
+                    gLayer.contents = gImg.cgImage
+                    gLayer.opacity = 0
+                    container.addSublayer(gLayer)
+                    glowLayer = gLayer
+                }
+
+                let dimLayer = CALayer()
+                dimLayer.frame = slotBounds
+                dimLayer.contentsScale = scale
+                dimLayer.contents = dimImg.cgImage
+                container.addSublayer(dimLayer)
+
+                let litLayer = CALayer()
+                litLayer.frame = slotBounds
+                litLayer.contentsScale = scale
+                litLayer.contents = litImg.cgImage
+                container.addSublayer(litLayer)
+
+                let maskLayer = CAGradientLayer()
+                maskLayer.frame = slotBounds
+                maskLayer.colors = [
+                    UIColor.white.cgColor,
+                    UIColor.white.cgColor,
+                    UIColor.clear.cgColor
+                ]
+                maskLayer.startPoint = isRTLText ? CGPoint(x: 1, y: 0.5) : CGPoint(x: 0, y: 0.5)
+                maskLayer.endPoint = isRTLText ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 1, y: 0.5)
+                maskLayer.locations = [0.0, 0.0, 0.0]
+
+                let featherPx = min(30.0, max(10.0, fragRect.width * 0.28))
+                wordSlots.append(WordFragmentLayerSlot(
+                    wordIndex: wordIdx,
+                    fragStartFrac: startFrac,
+                    fragEndFrac: endFrac,
+                    inkStartNorm: Double(wordPadX / slotW),
+                    inkSpanNorm: Double(fragRect.width / slotW),
+                    featherNorm: Double(featherPx / slotW),
+                    isHeldWord: isHeld,
+                    container: container,
+                    dimLayer: dimLayer,
+                    litLayer: litLayer,
+                    glowLayer: glowLayer,
+                    maskLayer: maskLayer
+                ))
+            }
+        }
     }
 
     private func updateDisplayLinkState() {
@@ -435,7 +851,6 @@ public final class SweptLyricUIView: UIView {
             ? (player?.livePositionMs() ?? pausedPositionMs)
             : pausedPositionMs
         let discontinuity = player?.discontinuityCount ?? 0
-        lastAppliedDiscontinuity = discontinuity
         clock.reset(toMs: reportedMs, discontinuity: discontinuity)
         currentPreciseDrawMs = Double(reportedMs + offsetMs)
     }
@@ -454,20 +869,30 @@ public final class SweptLyricUIView: UIView {
             discontinuity: discontinuity
         )
         currentPreciseDrawMs = clock.currentPreciseMs + Double(offsetMs)
-        setNeedsDisplay()
+        applyCurrentVisualState()
     }
 
-    override public func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let origin = CGPoint(x: contentInsets.left, y: contentInsets.top)
-        let fullGlyphRange = dimLayout.glyphRange(for: dimContainer)
-        guard fullGlyphRange.length > 0 else { return }
+    private func applyCurrentVisualState() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
 
-        if !isActive || !line.isWordSynced || slices.isEmpty {
-            if isPast || (isActive && Int64(currentPreciseDrawMs) >= line.timeMs) {
-                litLayout.drawGlyphs(forGlyphRange: fullGlyphRange, at: origin)
-            } else {
-                dimLayout.drawGlyphs(forGlyphRange: fullGlyphRange, at: origin)
+        if let fLit = fallbackLitLayer {
+            let showLit = isPast || (isActive && Int64(currentPreciseDrawMs) >= line.timeMs)
+            fLit.isHidden = !showLit
+            return
+        }
+
+        if !isActive || !line.isWordSynced {
+            let showLit = isPast
+            for p in punctuationSlots {
+                p.litLayer.isHidden = !showLit
+            }
+            for slot in wordSlots {
+                slot.litLayer.isHidden = !showLit
+                slot.litLayer.mask = nil
+                slot.container.transform = CATransform3DIdentity
+                slot.glowLayer?.opacity = 0
             }
             return
         }
@@ -477,116 +902,64 @@ public final class SweptLyricUIView: UIView {
         let ceilMs = Int64(ceil(preciseMs))
         let frac = max(0.0, min(1.0, preciseMs - Double(floorMs)))
 
-        for slice in slices {
-            let glyphRange = dimLayout.glyphRange(forCharacterRange: slice.utf16Range, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { continue }
+        let revealed = line.revealedUTF16Position(at: floorMs, wordRanges: wordRanges)
+        for p in punctuationSlots {
+            p.litLayer.isHidden = revealed < Double(p.endUTF16)
+        }
 
-            guard let wordIdx = slice.wordIndex, wordIdx < line.words.count else {
-                let sliceEnd = slice.utf16Range.location + slice.utf16Range.length
-                let litDone = line.revealedUTF16Position(at: floorMs, wordRanges: wordRanges) >= Double(sliceEnd)
-                if litDone {
-                    litLayout.drawGlyphs(forGlyphRange: glyphRange, at: origin)
+        for slot in wordSlots {
+            guard slot.wordIndex < line.words.count else { continue }
+            let p0 = Double(line.wordProgress(index: slot.wordIndex, positionMs: floorMs))
+            let p1 = Double(line.wordProgress(index: slot.wordIndex, positionMs: ceilMs))
+            let wordProgress = max(0.0, min(1.0, p0 + (p1 - p0) * frac))
+
+            let l0 = Double(line.wordLift(index: slot.wordIndex, positionMs: floorMs))
+            let l1 = Double(line.wordLift(index: slot.wordIndex, positionMs: ceilMs))
+            let lift = reduceMotion ? 0.0 : (l0 + (l1 - l0) * frac)
+
+            let fragSpan = max(0.0001, slot.fragEndFrac - slot.fragStartFrac)
+            let localProgress = max(0.0, min(1.0, (wordProgress - slot.fragStartFrac) / fragSpan))
+
+            if localProgress <= 0.001 {
+                slot.litLayer.isHidden = true
+                slot.litLayer.mask = nil
+            } else if localProgress >= 0.999 {
+                slot.litLayer.isHidden = false
+                slot.litLayer.mask = nil
+            } else {
+                slot.litLayer.isHidden = false
+                if reduceMotion {
+                    slot.litLayer.mask = slot.maskLayer
+                    let edge = min(1.0, slot.inkStartNorm + localProgress * slot.inkSpanNorm)
+                    slot.maskLayer.locations = [0.0, NSNumber(value: edge), NSNumber(value: edge)]
                 } else {
-                    dimLayout.drawGlyphs(forGlyphRange: glyphRange, at: origin)
+                    slot.litLayer.mask = slot.maskLayer
+                    let head = slot.inkStartNorm + localProgress * (slot.inkSpanNorm + slot.featherNorm)
+                    let tail = max(0.0, head - slot.featherNorm)
+                    let stop1 = min(max(tail, 0.0), 1.0)
+                    let stop2 = min(max(head, stop1), 1.0)
+                    slot.maskLayer.locations = [0.0, NSNumber(value: stop1), NSNumber(value: stop2)]
                 }
-                continue
             }
 
-            let word = line.words[wordIdx]
-            let p0 = Double(line.wordProgress(index: wordIdx, positionMs: floorMs))
-            let p1 = Double(line.wordProgress(index: wordIdx, positionMs: ceilMs))
-            let progress = CGFloat(p0 + (p1 - p0) * frac)
-
-            let l0 = Double(line.wordLift(index: wordIdx, positionMs: floorMs))
-            let l1 = Double(line.wordLift(index: wordIdx, positionMs: ceilMs))
-            let lift = reduceMotion ? 0 : CGFloat(l0 + (l1 - l0) * frac)
-            let yShift = -lift * 2.2
-            let wordOrigin = CGPoint(x: origin.x, y: origin.y + yShift)
-
-            if progress <= 0.001 {
-                dimLayout.drawGlyphs(forGlyphRange: glyphRange, at: wordOrigin)
-                continue
+            if !reduceMotion && lift > 0.002 {
+                var tx = CATransform3DMakeTranslation(0, CGFloat(-lift * 2.2), 0)
+                if slot.isHeldWord {
+                    let s = 1.0 + CGFloat(lift) * 0.055
+                    tx = CATransform3DScale(tx, s, s, 1.0)
+                }
+                slot.container.transform = tx
+            } else {
+                slot.container.transform = CATransform3DIdentity
             }
 
-            if progress >= 0.999 {
-                let isPostHeld = lift > 0.05 && (word.endMs - word.startMs) >= 950
-                if isPostHeld {
-                    ctx.saveGState()
-                    ctx.setShadow(offset: .zero, blur: 6 * lift, color: accentGlow.withAlphaComponent(0.55).cgColor)
-                    litLayout.drawGlyphs(forGlyphRange: glyphRange, at: wordOrigin)
-                    ctx.restoreGState()
+            if let glowLayer = slot.glowLayer {
+                if !reduceMotion && lift > 0.01 && wordProgress > 0.01 {
+                    let easeIn = min(1.0, wordProgress / 0.25)
+                    glowLayer.opacity = Float(min(0.62, lift * easeIn * 0.62))
                 } else {
-                    litLayout.drawGlyphs(forGlyphRange: glyphRange, at: wordOrigin)
+                    glowLayer.opacity = 0
                 }
-                continue
-            }
-
-            // Active partially-sung word: draw dim base first, then swept lit overlay with feather + held glow.
-            dimLayout.drawGlyphs(forGlyphRange: glyphRange, at: wordOrigin)
-
-            var enclosingRects: [CGRect] = []
-            dimLayout.enumerateEnclosingRects(
-                forGlyphRange: glyphRange,
-                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                in: dimContainer
-            ) { fragmentRect, _ in
-                var shifted = fragmentRect.offsetBy(dx: wordOrigin.x, dy: wordOrigin.y)
-                shifted = shifted.insetBy(dx: -4, dy: -6)
-                enclosingRects.append(shifted)
-            }
-            guard !enclosingRects.isEmpty else {
-                litLayout.drawGlyphs(forGlyphRange: glyphRange, at: wordOrigin)
-                continue
-            }
-
-            let isHeld = (word.endMs - word.startMs) >= 950
-            for fragRect in enclosingRects {
-                let layerRect = fragRect.insetBy(dx: -10, dy: -10)
-                ctx.saveGState()
-                ctx.clip(to: layerRect)
-                ctx.beginTransparencyLayer(in: layerRect, auxiliaryInfo: nil)
-
-                if isHeld {
-                    ctx.setShadow(offset: .zero, blur: 6, color: accentGlow.withAlphaComponent(0.62).cgColor)
-                }
-                litLayout.drawGlyphs(forGlyphRange: glyphRange, at: wordOrigin)
-
-                let spanW = max(1, fragRect.width - 8)
-                let sweepStart = fragRect.minX + 4
-                let sweepEnd = fragRect.maxX - 4
-                let feather: CGFloat = reduceMotion ? 0 : min(30, max(10, spanW * 0.28))
-
-                if feather < 1 || Self.featherGradient == nil {
-                    let clipW = spanW * progress
-                    let clipX = isRTLText ? (sweepEnd - clipW) : sweepStart
-                    ctx.setBlendMode(.destinationIn)
-                    ctx.setFillColor(UIColor.white.cgColor)
-                    ctx.fill(CGRect(x: clipX, y: layerRect.minY, width: clipW, height: layerRect.height))
-                } else if let gradient = Self.featherGradient {
-                    ctx.setBlendMode(.destinationIn)
-                    if isRTLText {
-                        let headX = sweepEnd - progress * (spanW + feather)
-                        let tailX = headX + feather
-                        ctx.drawLinearGradient(
-                            gradient,
-                            start: CGPoint(x: tailX, y: layerRect.midY),
-                            end: CGPoint(x: headX, y: layerRect.midY),
-                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-                        )
-                    } else {
-                        let headX = sweepStart + progress * (spanW + feather)
-                        let tailX = headX - feather
-                        ctx.drawLinearGradient(
-                            gradient,
-                            start: CGPoint(x: tailX, y: layerRect.midY),
-                            end: CGPoint(x: headX, y: layerRect.midY),
-                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-                        )
-                    }
-                }
-
-                ctx.endTransparencyLayer()
-                ctx.restoreGState()
             }
         }
     }

@@ -578,7 +578,9 @@ public final class LibraryViewModel: ObservableObject {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            libraryPage = try await YtMusicRepository.shared.libraryPage()
+            let page = try await YtMusicRepository.shared.libraryPage()
+            libraryPage = page
+            FavoriteSongsStore.shared.mergeSyncedLikes(page.likedSongs)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -634,7 +636,8 @@ public struct BrowseDetailView: View {
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
-                reduceAnimation: theme.reduceAnimation
+                reduceAnimation: theme.reduceAnimation,
+                isPlaying: false
             )
 
             ScrollView {
@@ -920,7 +923,8 @@ public struct ArtistDetailView: View {
                 palette: palette,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
-                reduceAnimation: theme.reduceAnimation
+                reduceAnimation: theme.reduceAnimation,
+                isPlaying: false
             )
 
             ScrollView {

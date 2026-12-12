@@ -13,7 +13,9 @@ public struct TrackDownloadButton: View {
     public var year: Int?
     public var tint: Color = .accentColor
 
-    @ObservedObject private var manager = DownloadManager.shared
+    private let manager = DownloadManager.shared
+    @State private var isDownloaded = false
+    @State private var downloadState: DownloadProgressState?
 
     public init(
         song: Song,
@@ -32,19 +34,16 @@ public struct TrackDownloadButton: View {
     }
 
     public var body: some View {
-        let downloaded = manager.isDownloaded(song.videoId)
-        let state = manager.activeState(for: song.videoId)
-
         Button {
-            if downloaded {
+            if isDownloaded {
                 // Already downloaded
-            } else if case .failed = state {
+            } else if case .failed = downloadState {
                 manager.retry(videoId: song.videoId)
-            } else if case .running = state {
+            } else if case .running = downloadState {
                 manager.cancel(videoId: song.videoId)
-            } else if case .queued = state {
+            } else if case .queued = downloadState {
                 manager.cancel(videoId: song.videoId)
-            } else if case .retrying = state {
+            } else if case .retrying = downloadState {
                 manager.cancel(videoId: song.videoId)
             } else {
                 manager.enqueue(
@@ -55,13 +54,14 @@ public struct TrackDownloadButton: View {
                     year: year
                 )
             }
+            syncState()
         } label: {
             Group {
-                if downloaded {
+                if isDownloaded {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 } else {
-                    switch state {
+                    switch downloadState {
                     case .running(let fraction):
                         ZStack {
                             Circle()
@@ -91,7 +91,21 @@ public struct TrackDownloadButton: View {
             .frame(width: 30, height: 30)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(downloaded ? "Descargado" : "Descargar canción")
+        .accessibilityLabel(isDownloaded ? "Descargado" : "Descargar canción")
+        .onAppear { syncState() }
+        .onChange(of: song.videoId) { _ in syncState() }
+        .onReceive(manager.stateChangeSubject) { changedId in
+            if changedId == song.videoId || changedId == "*" {
+                syncState()
+            }
+        }
+    }
+
+    private func syncState() {
+        let nextDownloaded = manager.isDownloaded(song.videoId)
+        let nextState = manager.activeState(for: song.videoId)
+        if nextDownloaded != isDownloaded { isDownloaded = nextDownloaded }
+        if nextState != downloadState { downloadState = nextState }
     }
 }
 

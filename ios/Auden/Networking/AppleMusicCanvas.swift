@@ -41,7 +41,7 @@ public actor AppleMusicCanvas {
     private static let compilationMarkers = ["playlist", "set list", "essentials", "dj mix", "mixed", "apple music", "today's hits", "session"]
 
     private let session: URLSession
-    private var cache: [String: CanvasArtwork?] = [:]
+    private var cache: [String: (artwork: CanvasArtwork?, expiresAt: Date)] = [:]
     private var cachedToken: String?
     private var tokenExpiresAt: Date = .distantPast
     private var retryTokenAfter: Date = .distantPast
@@ -64,17 +64,42 @@ public actor AppleMusicCanvas {
 
     public func search(title: String, artist: String, album: String?) async -> CanvasArtwork? {
         let key = "\(title.lowercased())|\(artist.lowercased())|\(album?.lowercased() ?? "")"
-        if let cached = cache[key] {
-            return cached
+        let now = Date()
+        if let cached = cache[key], cached.expiresAt > now {
+            return cached.artwork
         }
-        let result = await performSearch(title: title, artist: artist, album: album)
-        cache[key] = result
+        guard let bearer = await token() else {
+            return nil
+        }
+        let primaryStorefront = storefront
+        var result = await performSearch(
+            title: title,
+            artist: artist,
+            album: album,
+            storefront: primaryStorefront,
+            bearer: bearer
+        )
+        if result == nil && primaryStorefront != "us" {
+            result = await performSearch(
+                title: title,
+                artist: artist,
+                album: album,
+                storefront: "us",
+                bearer: bearer
+            )
+        }
+        let ttl: TimeInterval = (result != nil) ? 43_200 : 300
+        cache[key] = (result, now.addingTimeInterval(ttl))
         return result
     }
 
-    private func performSearch(title: String, artist: String, album: String?) async -> CanvasArtwork? {
-        guard let bearer = await token() else { return nil }
-
+    private func performSearch(
+        title: String,
+        artist: String,
+        album: String?,
+        storefront: String,
+        bearer: String
+    ) async -> CanvasArtwork? {
         var termParts: [String] = []
         if !artist.isEmpty && !title.localizedCaseInsensitiveContains(artist) {
             termParts.append(artist)
@@ -127,14 +152,14 @@ public actor AppleMusicCanvas {
             }
 
             if let aid = albumId(from: song),
-               let artwork = await fetchAlbum(albumId: aid, bearer: bearer, songTitle: songName, songArtist: songArtist) {
+               let artwork = await fetchAlbum(albumId: aid, storefront: storefront, bearer: bearer, songTitle: songName, songArtist: songArtist) {
                 return artwork
             }
         }
         return nil
     }
 
-    private func fetchAlbum(albumId: String, bearer: String, songTitle: String?, songArtist: String?) async -> CanvasArtwork? {
+    private func fetchAlbum(albumId: String, storefront: String, bearer: String, songTitle: String?, songArtist: String?) async -> CanvasArtwork? {
         guard var comps = URLComponents(string: "\(Self.ampBase)/\(storefront)/albums/\(albumId)") else { return nil }
         comps.queryItems = [URLQueryItem(name: "extend", value: "editorialVideo")]
         guard let url = comps.url,
@@ -262,7 +287,11 @@ public actor AppleMusicCanvas {
             return nil
         }
         let bundleRegex = try? NSRegularExpression(pattern: #"/assets/index(?:-legacy)?[~-][A-Za-z0-9_-]+\.js"#)
-        let matches = bundleRegex?.matches(in: html, range: NSRange(html.startIndex..., in: html)) ?? []
+        let fallbackRegex = try? NSRegularExpression(pattern: #"/assets/[^"'\s<>]+\.js"#)
+        var matches = bundleRegex?.matches(in: html, range: NSRange(html.startIndex..., in: html)) ?? []
+        if matches.isEmpty {
+            matches = fallbackRegex?.matches(in: html, range: NSRange(html.startIndex..., in: html)) ?? []
+        }
         var paths: [String] = []
         for m in matches {
             if let r = Range(m.range, in: html) {

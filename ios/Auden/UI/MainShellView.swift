@@ -15,7 +15,6 @@ public struct MainShellView: View {
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
     @EnvironmentObject private var authStore: YtMusicAuthStore
-    @EnvironmentObject private var player: AudioPlayerEngine
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glassNamespace
@@ -37,7 +36,7 @@ public struct MainShellView: View {
                     .environmentObject(authStore)
             }
             .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
-                NowPlayingSheetView(player: player)
+                NowPlayingSheetView(player: AudioPlayerEngine.shared)
                     .environmentObject(router)
                     .environmentObject(theme)
                     .environmentObject(artworkController)
@@ -82,7 +81,10 @@ public struct MainShellView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory {
-            NativeMiniPlayerAccessory(player: player)
+            NativeMiniPlayerAccessory(player: AudioPlayerEngine.shared)
+                .environmentObject(router)
+                .environmentObject(theme)
+                .environmentObject(artworkController)
         }
     }
 
@@ -148,10 +150,8 @@ public struct MainShellView: View {
         }
     }
 
-    private var activeSong: Song? { player.currentSong ?? router.activeSong }
-
     private var miniPlayerBar: some View {
-        MiniPlayerPill(player: player, colors: colors) {
+        MiniPlayerPill(player: AudioPlayerEngine.shared, colors: colors) {
             router.isNowPlayingPresented = true
         }
     }
@@ -192,6 +192,7 @@ public struct MainShellView: View {
 private struct MiniPlayerContent: View {
     @ObservedObject var player: AudioPlayerEngine
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var artworkController: ArtworkController
     let colors: AppThemeColors
     let compact: Bool
     let open: () -> Void
@@ -266,6 +267,10 @@ private struct MiniPlayerContent: View {
             }
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.84), value: song?.videoId)
+        .onAppear { syncArtwork() }
+        .onChange(of: song?.videoId) { _ in syncArtwork() }
+        .onReceive(player.$timeline) { _ in syncArtwork() }
+        .onReceive(player.$currentIndex) { _ in syncArtwork() }
         .gesture(
             DragGesture(minimumDistance: 18)
                 .onEnded { value in
@@ -282,6 +287,14 @@ private struct MiniPlayerContent: View {
                     }
                 }
         )
+    }
+
+    private func syncArtwork() {
+        if let song,
+           let urlStr = song.artworkAt(Song.cardArtPx) ?? song.thumbnailUrl,
+           let url = URL(string: urlStr) {
+            artworkController.load(source: .remote(url))
+        }
     }
 
     @ViewBuilder

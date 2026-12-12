@@ -2,6 +2,7 @@
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
 import AVFoundation
+import Combine
 import Foundation
 import GRDB
 import Network
@@ -111,12 +112,16 @@ public final class DownloadManager: ObservableObject {
     @Published public private(set) var isWifiConnected: Bool = true
     @Published public private(set) var hasUnseenCompletion: Bool = false
 
+    public let stateChangeSubject = PassthroughSubject<String, Never>()
+
     private let db: AudenDb
     private let settings: DownloadSettings
     private let fileManager = FileManager.default
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    private var downloadedIds: Set<String> = []
+    private var lastProgressEmit: [String: TimeInterval] = [:]
     private var runningTasks: [String: Task<Void, Never>] = [:]
     private var retryTasks: [String: Task<Void, Never>] = [:]
     private var sequenceCounter: Int64 = 0
@@ -152,9 +157,7 @@ public final class DownloadManager: ObservableObject {
     // MARK: - Public Queries
 
     public func isDownloaded(_ videoId: String) -> Bool {
-        guard let rec = downloadedTracks.first(where: { $0.videoId == videoId }) else { return false }
-        let url = Self.downloadsRootURL.appendingPathComponent(rec.relativePath)
-        return fileManager.fileExists(atPath: url.path)
+        downloadedIds.contains(videoId)
     }
 
     public func localFileURL(forVideoId videoId: String) -> URL? {
@@ -315,6 +318,7 @@ public final class DownloadManager: ObservableObject {
         }
         queueItems.removeAll { $0.state.isSettled }
         hasUnseenCompletion = false
+        stateChangeSubject.send("*")
         if !settledFailedIds.isEmpty {
             try? db.dbQueue.write { db in
                 _ = try DownloadQueueRecord.filter(settledFailedIds.contains(Column("videoId"))).deleteAll(db)
@@ -342,9 +346,12 @@ public final class DownloadManager: ObservableObject {
         }
 
         downloadedTracks.remove(at: idx)
+        downloadedIds.remove(videoId)
         try? db.dbQueue.write { db in
             _ = try DownloadedTrackRecord.deleteOne(db, key: videoId)
         }
+        stateChangeSubject.send(videoId)
+        LibraryIndexer.shared.reloadFromDb()
     }
 
     public func relocateExistingToTemplate() {
@@ -501,7 +508,7 @@ public final class DownloadManager: ObservableObject {
                 updateState(videoId: song.videoId, state: .running(fraction: 0.9))
             } else {
                 try await downloadChunkedStream(
-                    videoId: song.videoId,
+                    song: song,
                     initialStream: &resolved,
                     maxKbps: maxKbps,
                     to: tempFile
@@ -663,8 +670,11 @@ public final class DownloadManager: ObservableObject {
 
             downloadedTracks.removeAll { $0.videoId == song.videoId }
             downloadedTracks.insert(downloadedRec, at: 0)
+            downloadedIds.insert(song.videoId)
             updateState(videoId: song.videoId, state: .done)
             hasUnseenCompletion = true
+            stateChangeSubject.send(song.videoId)
+            LibraryIndexer.shared.reloadFromDb()
         } catch is CancellationException {
             // Ignored
         } catch {
@@ -702,7 +712,7 @@ public final class DownloadManager: ObservableObject {
     }
 
     private func downloadChunkedStream(
-        videoId: String,
+        song: Song,
         initialStream stream: inout ResolvedStream,
         maxKbps: Int,
         to destinationFile: URL,
@@ -733,7 +743,8 @@ public final class DownloadManager: ObservableObject {
 
         while position < total {
             try Task.checkCancellation()
-            let endByte = min(total - 1, position + Self.chunkBytes - 1)
+            let chunkBytes = StreamResolver.recommendedChunkBytes(for: stream.url)
+            let endByte = min(total - 1, position + chunkBytes - 1)
             var req = URLRequest(url: stream.url)
             for (k, v) in stream.headers { req.setValue(v, forHTTPHeaderField: k) }
             req.setValue("bytes=\(position)-\(endByte)", forHTTPHeaderField: "Range")
@@ -744,7 +755,7 @@ public final class DownloadManager: ObservableObject {
             if (code == 403 || code == 410), !reresolved {
                 reresolved = true
                 await StreamResolver.shared.forgetResolved()
-                stream = try await StreamResolver.shared.resolve(videoId: videoId, maxKbps: maxKbps, requireM4a: false)
+                stream = try await resolveDownloadStream(for: song, maxKbps: maxKbps)
                 continue
             }
 
@@ -830,7 +841,21 @@ public final class DownloadManager: ObservableObject {
 
     private func updateState(videoId: String, state: DownloadProgressState) {
         guard let idx = queueItems.firstIndex(where: { $0.videoId == videoId }) else { return }
+        if case .running(let fraction) = state {
+            let now = ProcessInfo.processInfo.systemUptime
+            if fraction < 0.99,
+               let prev = lastProgressEmit[videoId],
+               (now - prev) < 0.04,
+               case .running(let prevFraction) = queueItems[idx].state,
+               abs(fraction - prevFraction) < 0.04 {
+                return
+            }
+            lastProgressEmit[videoId] = now
+        } else {
+            lastProgressEmit.removeValue(forKey: videoId)
+        }
         queueItems[idx].state = state
+        stateChangeSubject.send(videoId)
     }
 
     private func restoreFromDatabase() {
@@ -863,6 +888,8 @@ public final class DownloadManager: ObservableObject {
         downloadedTracks = completedRows.filter { rec in
             fileManager.fileExists(atPath: Self.downloadsRootURL.appendingPathComponent(rec.relativePath).path)
         }
+        downloadedIds = Set(downloadedTracks.map(\.videoId))
+        stateChangeSubject.send("*")
         pumpQueue()
     }
 
@@ -900,10 +927,11 @@ public final class DownloadManager: ObservableObject {
 
     private static func extensionFromMime(_ mime: String) -> String {
         let lower = mime.lowercased()
-        if lower.contains("mp4") || lower.contains("m4a") { return "m4a" }
+        if lower.contains("mp4") || lower.contains("m4a") || lower.contains("aac") { return "m4a" }
         if lower.contains("mpeg") || lower.contains("mp3") { return "mp3" }
         if lower.contains("wav") { return "wav" }
         if lower.contains("flac") { return "flac" }
+        if lower.contains("webm") || lower.contains("opus") { return "webm" }
         return "m4a"
     }
 

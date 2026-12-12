@@ -62,4 +62,63 @@ final class StreamResolverTests: XCTestCase {
         )
         XCTAssertEqual(best?.url.absoluteString, "https://example.com/aac256.m4a")
     }
+
+    func testExtractStreamRejectsWebmOnlyAndFallsBackToHls() {
+        let withHls: [String: Any] = [
+            "playabilityStatus": ["status": "OK"],
+            "streamingData": [
+                "expiresInSeconds": "3600",
+                "hlsManifestUrl": "https://example.com/hls.m3u8",
+                "adaptiveFormats": [
+                    [
+                        "itag": 251,
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 160000,
+                        "url": "https://example.com/opus.webm"
+                    ]
+                ]
+            ]
+        ]
+
+        let resolvedStrict = StreamResolver.extractStream(from: withHls, videoId: "xyz", profile: .webRemix, requireM4a: true)
+        XCTAssertEqual(resolvedStrict?.url.absoluteString, "https://example.com/hls.m3u8")
+
+        let resolvedRelaxed = StreamResolver.extractStream(from: withHls, videoId: "xyz", profile: .webRemix, requireM4a: false)
+        XCTAssertEqual(resolvedRelaxed?.url.absoluteString, "https://example.com/hls.m3u8")
+
+        let webmOnly: [String: Any] = [
+            "playabilityStatus": ["status": "OK"],
+            "streamingData": [
+                "expiresInSeconds": "3600",
+                "adaptiveFormats": [
+                    [
+                        "itag": 251,
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 160000,
+                        "url": "https://example.com/opus.webm"
+                    ]
+                ]
+            ]
+        ]
+        XCTAssertNil(StreamResolver.extractStream(from: webmOnly, videoId: "xyz", profile: .webRemix, requireM4a: false))
+    }
+
+    func testRecommendedChunkBytesRespectsClientLimits() {
+        XCTAssertEqual(
+            StreamResolver.recommendedChunkBytes(for: URL(string: "https://rr1---sn.googlevideo.com/videoplayback?c=ANDROID_VR")!),
+            512 * 1024
+        )
+        XCTAssertEqual(
+            StreamResolver.recommendedChunkBytes(for: URL(string: "https://rr1---sn.googlevideo.com/videoplayback?c=TVHTML5_SIMPLY")!),
+            512 * 1024
+        )
+        XCTAssertEqual(
+            StreamResolver.recommendedChunkBytes(for: URL(string: "https://rr1---sn.googlevideo.com/videoplayback?c=IOS")!),
+            1024 * 1024
+        )
+        XCTAssertEqual(
+            StreamResolver.recommendedChunkBytes(for: URL(string: "https://cdn.example.com/track.m4a")!),
+            2 * 1024 * 1024
+        )
+    }
 }

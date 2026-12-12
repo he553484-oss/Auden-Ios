@@ -320,4 +320,41 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(line.revealedUTF16Position(at: 2500, wordRanges: ranges), 10.5, accuracy: 0.001)
         XCTAssertEqual(line.revealedUTF16Position(at: 3500, wordRanges: ranges), Double("Canción 👋 solo".utf16.count), accuracy: 0.001)
     }
+
+    @MainActor
+    func testFavoriteSongsStoreToggleAndPersistence() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AudenFavTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let jsonURL = dir.appendingPathComponent("favorites.json")
+        let suiteName = "AudenFavTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let song = Song(videoId: "fav-01", title: "Estrella", artist: "Auden")
+        let store = FavoriteSongsStore(fileURL: jsonURL, defaults: defaults)
+        XCTAssertFalse(store.contains("fav-01"))
+
+        XCTAssertTrue(store.toggle(song))
+        XCTAssertTrue(store.contains("fav-01"))
+        XCTAssertEqual(store.songs.count, 1)
+
+        let reloaded = FavoriteSongsStore(fileURL: jsonURL, defaults: defaults)
+        XCTAssertTrue(reloaded.contains("fav-01"))
+        XCTAssertEqual(reloaded.songs.first?.title, "Estrella")
+
+        let synced = Song(videoId: "fav-02", title: "Remota", artist: "YTM")
+        reloaded.mergeSyncedLikes([synced])
+        XCTAssertEqual(reloaded.songs.count, 2)
+        XCTAssertTrue(reloaded.contains("fav-02"))
+
+        XCTAssertFalse(reloaded.toggle(song))
+        XCTAssertFalse(reloaded.contains("fav-01"))
+
+        let finalReload = FavoriteSongsStore(fileURL: jsonURL, defaults: defaults)
+        XCTAssertFalse(finalReload.contains("fav-01"))
+        XCTAssertTrue(finalReload.contains("fav-02"))
+    }
 }

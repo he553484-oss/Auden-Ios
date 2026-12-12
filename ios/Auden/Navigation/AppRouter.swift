@@ -58,6 +58,7 @@ public enum AppRoute: Hashable, Sendable {
     case shelfShowAll(HomeShelf)
     case localLibrary(LocalLibraryTab)
     case localPlaylist(id: String)
+    case favorites
 
     public var title: String {
         switch self {
@@ -80,6 +81,7 @@ public enum AppRoute: Hashable, Sendable {
         case .shelfShowAll(let shelf): return shelf.title
         case .localLibrary(let tab): return tab.rawValue
         case .localPlaylist: return "Playlist local"
+        case .favorites: return "Favoritos"
         }
     }
 }

@@ -4,33 +4,6 @@
 import MediaPlayer
 import SwiftUI
 
-@MainActor
-private final class FavoriteSongsStore: ObservableObject {
-    static let shared = FavoriteSongsStore()
-    private static let key = "auden.favorites.videoIds"
-    @Published private(set) var ids: Set<String>
-
-    private init() {
-        let saved = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
-        self.ids = Set(saved)
-    }
-
-    func contains(_ videoId: String) -> Bool { ids.contains(videoId) }
-
-    func toggle(_ videoId: String) -> Bool {
-        let nowLiked: Bool
-        if ids.contains(videoId) {
-            ids.remove(videoId)
-            nowLiked = false
-        } else {
-            ids.insert(videoId)
-            nowLiked = true
-        }
-        UserDefaults.standard.set(Array(ids), forKey: Self.key)
-        return nowLiked
-    }
-}
-
 private enum PlayerPanelMode: Equatable {
     case artwork
     case lyrics
@@ -55,6 +28,7 @@ public struct NowPlayingSheetView: View {
     @State private var skipDirection: Int = 1
     @State private var coverDragX: CGFloat = 0
     @State private var activeCanvas: CanvasArtwork?
+    @State private var actionNotice: String?
     @Namespace private var coverNamespace
     @ObservedObject private var lyricsController = ActiveLyricsController.shared
     @ObservedObject private var lyricsPreferences = LyricsPreferences.shared
@@ -90,7 +64,7 @@ public struct NowPlayingSheetView: View {
                     topBandLuminance: artworkController.seed?.topBandLuminance,
                     isDark: isDark,
                     reduceAnimation: effectiveReduceMotion,
-                    isPlaying: player.isPlaying
+                    isPlaying: player.isPlaying && panelMode == .artwork
                 )
                 .ignoresSafeArea()
 
@@ -236,6 +210,22 @@ public struct NowPlayingSheetView: View {
                         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
                     }
 
+                    if let notice = actionNotice {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundStyle(.white.opacity(0.9))
+                            Text(notice)
+                                .audenFont(.labelSmall)
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(2)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                        .transition(.opacity)
+                    }
+
                     PlayerScrubberView(
                         player: player,
                         isScrubbing: $isScrubbing,
@@ -274,6 +264,7 @@ public struct NowPlayingSheetView: View {
             )
         }
         .ignoresSafeArea()
+        .onAppear { syncArtwork() }
         .task(id: "\(activeSong?.videoId ?? "")-\(theme.animatedCoverArt)") {
             activeCanvas = nil
             guard theme.animatedCoverArt,
@@ -310,11 +301,15 @@ public struct NowPlayingSheetView: View {
             .environmentObject(theme)
         }
         .onChange(of: player.currentSong?.videoId) { _ in
-            if let song = player.currentSong,
-               let urlStr = song.artworkAt(Song.cardArtPx),
-               let url = URL(string: urlStr) {
-                artworkController.load(source: .remote(url))
-            }
+            syncArtwork()
+        }
+    }
+
+    private func syncArtwork() {
+        if let song = activeSong,
+           let urlStr = song.artworkAt(Song.cardArtPx) ?? song.thumbnailUrl,
+           let url = URL(string: urlStr) {
+            artworkController.load(source: .remote(url))
         }
     }
 
@@ -340,17 +335,27 @@ public struct NowPlayingSheetView: View {
                     let isLiked = favorites.contains(song.videoId)
                     Button {
                         AudenHaptics.light()
-                        let nowLiked = favorites.toggle(song.videoId)
+                        let nowLiked = favorites.toggle(song)
                         Task {
-                            try? await YtMusicRepository.shared.rate(
-                                videoId: song.videoId,
-                                status: nowLiked ? .like : .indifferent
-                            )
+                            guard await InnertubeClient.shared.isSignedIn() else { return }
+                            do {
+                                try await YtMusicRepository.shared.rate(
+                                    videoId: song.videoId,
+                                    status: nowLiked ? .like : .indifferent
+                                )
+                            } catch {
+                                let msg = "No se pudo sincronizar con YouTube Music (guardado en local)"
+                                await MainActor.run { actionNotice = msg }
+                                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                await MainActor.run {
+                                    if actionNotice == msg { actionNotice = nil }
+                                }
+                            }
                         }
                     } label: {
                         Image(systemName: isLiked ? "star.fill" : "star")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(isLiked ? Color.white : Color.white.opacity(0.9))
+                            .foregroundStyle(isLiked ? Color(rgb: 0xFFD60A) : Color.white.opacity(0.9))
                             .frame(width: 30, height: 30)
                             .background(
                                 isLiked ? Color.white.opacity(0.28) : Color.white.opacity(0.14),
@@ -442,14 +447,17 @@ public struct NowPlayingSheetView: View {
 
     @ViewBuilder
     private func fullBleedArtworkLayer(width: CGFloat, totalHeight: CGFloat) -> some View {
-        let heroHeight = min(totalHeight * 0.64, max(width * 1.18, totalHeight * 0.56))
+        let heroHeight = min(totalHeight * 0.68, max(width * 1.18, totalHeight * 0.58))
         ZStack {
             if let song = activeSong {
+                let artUrl = song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl
+                let needsBarCrop = artUrl?.contains("ytimg.com") == true
                 RemoteArtworkView(
-                    urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
+                    urlString: artUrl,
                     px: Song.playerArtPx,
                     cornerRadius: 0
                 )
+                .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
                 .frame(width: width, height: heroHeight)
                 .clipped()
             } else {
@@ -482,15 +490,15 @@ public struct NowPlayingSheetView: View {
         }
         .frame(width: width, height: heroHeight, alignment: .top)
         .clipped()
-        .scaleEffect(player.isPlaying ? 1.0 : 0.97, anchor: .center)
+        .scaleEffect(player.isPlaying ? 1.03 : 1.0, anchor: .top)
         .animation(effectiveReduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.78), value: player.isPlaying)
         .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeCanvas?.url)
         .mask(
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.56),
-                    .init(color: .white.opacity(0.42), location: 0.80),
+                    .init(color: .white, location: 0.54),
+                    .init(color: .white.opacity(0.45), location: 0.80),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -1018,7 +1026,7 @@ public struct QueueSheetView: View {
                     topBandLuminance: artworkController.seed?.topBandLuminance,
                     isDark: true,
                     reduceAnimation: theme.reduceAnimation,
-                    isPlaying: player.isPlaying
+                    isPlaying: false
                 )
 
                 List {

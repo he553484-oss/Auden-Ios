@@ -35,10 +35,10 @@ public struct SyncedLyricsPanelView: View {
     @State private var userPausedAutoScroll = false
     @State private var autoResumeTask: Task<Void, Never>?
     @State private var lastScrolledLineId: Int?
-    @State private var activeRows: [Int] = []
-    @State private var scrollTarget: Int?
     @State private var isPlaying: Bool = false
     @State private var pausedPositionMs: Int64 = 0
+    @State private var lastSubjectPosMs: Int64 = -1
+    @StateObject private var focusDriver = LyricFocusDriver()
 
     @MainActor
     public init(
@@ -86,12 +86,15 @@ public struct SyncedLyricsPanelView: View {
             controlsBar
         }
         .onAppear {
-            isPlaying = player.isPlaying
+            let nowPlaying = player.isPlaying
+            isPlaying = nowPlaying
             pausedPositionMs = player.livePositionMs()
-            recomputeActiveRows()
+            lastSubjectPosMs = pausedPositionMs
+            syncFocusDriver(isPlaying: nowPlaying, visible: true)
         }
         .onDisappear {
             autoResumeTask?.cancel()
+            focusDriver.stop()
         }
         .onReceive(player.$playbackState) { state in
             let nowPlaying = (state == .playing)
@@ -101,21 +104,26 @@ public struct SyncedLyricsPanelView: View {
             if !nowPlaying {
                 pausedPositionMs = player.livePositionMs()
             }
+            syncFocusDriver(isPlaying: nowPlaying, visible: true)
         }
-        .onReceive(player.positionSubject) { _ in
+        .onReceive(player.positionSubject) { time in
+            let ms = Int64((time * 1000.0).rounded())
             if !isPlaying {
-                pausedPositionMs = player.livePositionMs()
+                pausedPositionMs = ms
+                focusDriver.syncNow()
+            } else if abs(ms - lastSubjectPosMs) > 600 {
+                focusDriver.syncNow()
             }
-            recomputeActiveRows()
+            lastSubjectPosMs = ms
         }
         .onReceive(lyrics.$lines) { incomingLines in
             pausedPositionMs = player.livePositionMs()
             lastScrolledLineId = nil
-            recomputeActiveRows(using: incomingLines)
+            syncFocusDriver(isPlaying: isPlaying, visible: true, overrideLines: incomingLines)
         }
         .onChange(of: lyrics.effectiveOffsetMs) { _ in
             pausedPositionMs = player.livePositionMs()
-            recomputeActiveRows()
+            syncFocusDriver(isPlaying: isPlaying, visible: true)
         }
         .sheet(isPresented: $showProviders) {
             LyricsProviderSheet(lyrics: lyrics, preferences: preferences)
@@ -133,18 +141,14 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
-    private func recomputeActiveRows(using overrideLines: [LyricLine]? = nil) {
-        let lines = overrideLines ?? lyrics.lines
-        guard lines.contains(where: { $0.timeMs > 0 }) else {
-            if !activeRows.isEmpty { activeRows = [] }
-            if scrollTarget != nil { scrollTarget = nil }
-            return
-        }
-        let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
-        let nextActive = activeLyricRows(in: lines, at: pos)
-        let nextScroll = activeLyricRows(in: lines, at: pos + 350).first ?? nextActive.first
-        if nextActive != activeRows { activeRows = nextActive }
-        if nextScroll != scrollTarget { scrollTarget = nextScroll }
+    private func syncFocusDriver(isPlaying: Bool, visible: Bool, overrideLines: [LyricLine]? = nil) {
+        focusDriver.configure(
+            player: player,
+            lines: overrideLines ?? lyrics.lines,
+            offsetMs: Int64(lyrics.effectiveOffsetMs),
+            isPlaying: isPlaying,
+            isVisible: visible
+        )
     }
 
     private func scheduleAutoScrollResume() {
@@ -177,14 +181,9 @@ public struct SyncedLyricsPanelView: View {
     @ViewBuilder
     private var contentBody: some View {
         if lyrics.isLoading && lyrics.lines.isEmpty {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .tint(palette.onBackground)
-                Text("Buscando letras sincronizadas...")
-                    .audenFont(.bodyMedium)
-                    .foregroundStyle(palette.onBackgroundVariant)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            LyricsSkeletonView(baseColor: palette.onBackground, reduceMotion: reduceMotion)
+                .mask(edgeFadeMask)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if lyrics.lines.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "quote.bubble")
@@ -213,7 +212,9 @@ public struct SyncedLyricsPanelView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasSyncedTiming {
             let lines = lyrics.lines
+            let activeRows = focusDriver.activeRows
             let focusIndex = activeRows.first
+            let hasDuet = lines.contains { $0.alignment == .end }
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
@@ -232,13 +233,15 @@ public struct SyncedLyricsPanelView: View {
                                 let targetMs = max(Int64(0), line.timeMs - Int64(lyrics.effectiveOffsetMs))
                                 player.seek(to: Double(targetMs) / 1000.0)
                                 pausedPositionMs = targetMs
+                                focusDriver.syncNow()
                             } label: {
                                 syncedLineRow(
                                     line: line,
                                     allLines: lines,
                                     isActive: isActive,
                                     isPast: isPast,
-                                    distance: distance
+                                    distance: distance,
+                                    hasDuet: hasDuet
                                 )
                                 .contentShape(Rectangle())
                             }
@@ -262,7 +265,7 @@ public struct SyncedLyricsPanelView: View {
                             scheduleAutoScrollResume()
                         }
                 )
-                .onChange(of: scrollTarget) { target in
+                .onChange(of: focusDriver.scrollTarget) { target in
                     guard let target, !userPausedAutoScroll, lastScrolledLineId != target else { return }
                     lastScrolledLineId = target
                     withAnimation(reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.42)) {
@@ -270,18 +273,15 @@ public struct SyncedLyricsPanelView: View {
                     }
                 }
                 .onChange(of: userPausedAutoScroll) { paused in
-                    guard !paused, let target = scrollTarget else { return }
+                    guard !paused, let target = focusDriver.scrollTarget else { return }
                     lastScrolledLineId = target
                     withAnimation(reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.42)) {
                         proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: 0.30))
                     }
                 }
                 .onAppear {
-                    let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
-                    activeRows = activeLyricRows(in: lines, at: pos)
-                    let initial = activeLyricRows(in: lines, at: pos + 350).first ?? activeRows.first
-                    scrollTarget = initial
-                    if let initial {
+                    if let initial = focusDriver.scrollTarget {
+                        lastScrolledLineId = initial
                         proxy.scrollTo(initial, anchor: UnitPoint(x: 0.5, y: 0.30))
                     }
                 }
@@ -314,7 +314,7 @@ public struct SyncedLyricsPanelView: View {
     }
 
     private static let falloffAlphaPhone: [Double] = [1.0, 0.74, 0.60, 0.48, 0.40, 0.34]
-    private static let falloffBlur: [CGFloat] = [0.0, 3.0, 4.8, 7.0, 9.5]
+    private static let falloffBlur: [CGFloat] = [0.0, 1.5, 2.8, 4.0]
 
     @ViewBuilder
     private func syncedLineRow(
@@ -322,7 +322,8 @@ public struct SyncedLyricsPanelView: View {
         allLines: [LyricLine],
         isActive: Bool,
         isPast: Bool,
-        distance: Int
+        distance: Int,
+        hasDuet: Bool
     ) -> some View {
         let isRight = line.alignment == .end
         let hAlign: HorizontalAlignment = isRight ? .trailing : .leading
@@ -357,9 +358,12 @@ public struct SyncedLyricsPanelView: View {
                 line: line,
                 isActive: isActive,
                 isPast: isPast,
+                distance: distance,
                 hAlign: hAlign,
                 isRight: isRight
             )
+            .padding(.leading, (hasDuet && isRight) ? 44 : 0)
+            .padding(.trailing, (hasDuet && !isRight) ? 44 : 0)
             .frame(maxWidth: .infinity, alignment: frameAlign)
             .opacity(rowAlpha)
             .scaleEffect(rowScale, anchor: isRight ? .trailing : .leading)
@@ -374,12 +378,15 @@ public struct SyncedLyricsPanelView: View {
         line: LyricLine,
         isActive: Bool,
         isPast: Bool,
+        distance: Int,
         hAlign: HorizontalAlignment,
         isRight: Bool
     ) -> some View {
         let offset = Int64(lyrics.effectiveOffsetMs)
+        let mountCanvas = line.isWordSynced && (isActive || distance <= 1)
+
         VStack(alignment: hAlign, spacing: 6) {
-            if line.isWordSynced {
+            if mountCanvas {
                 SweptLyricCanvasView(
                     line: line,
                     player: player,
@@ -403,11 +410,12 @@ public struct SyncedLyricsPanelView: View {
                     .multilineTextAlignment(isRight ? .trailing : .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
             }
 
             if let bg = line.background {
-                if bg.isWordSynced {
+                let mountBgCanvas = bg.isWordSynced && (isActive || distance <= 1)
+                if mountBgCanvas {
                     SweptLyricCanvasView(
                         line: bg,
                         player: player,
@@ -427,22 +435,11 @@ public struct SyncedLyricsPanelView: View {
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(palette.onBackground.opacity((isActive || isPast) ? 0.72 : 0.42))
                         .multilineTextAlignment(isRight ? .trailing : .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
                 }
             }
-        }
-    }
-
-    /// Ported from `LyricFocus.kt`: keeps every unfinished vocal visible, including overlaps.
-    private func activeLyricRows(in lines: [LyricLine], at positionMs: Int64) -> [Int] {
-        guard let latest = lines.lastIndex(where: { $0.timeMs <= positionMs }) else {
-            return []
-        }
-        return (0...latest).filter { idx in
-            let line = lines[idx]
-            return idx == latest || (!line.isGap &&
-                (line.hasKnownEnd || line.background?.hasKnownEnd == true) &&
-                line.timeMs <= positionMs && positionMs < line.endMs)
         }
     }
 
@@ -559,6 +556,54 @@ private struct InstrumentalDotsView: View {
                     .frame(width: 10, height: 10)
                     .scaleEffect(0.85 + CGFloat(pulse) * 0.35)
             }
+        }
+    }
+}
+
+private struct LyricsSkeletonView: View {
+    let baseColor: Color
+    let reduceMotion: Bool
+
+    @State private var pulse = false
+
+    private static let blocks: [[CGFloat]] = [
+        [0.97, 0.54],
+        [0.92, 0.99, 0.41],
+        [0.68],
+        [0.95, 0.73],
+        [0.89, 0.96, 0.37]
+    ]
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 28) {
+                ForEach(Array(Self.blocks.enumerated()), id: \.offset) { blockIdx, lines in
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { lineIdx, widthFraction in
+                            GeometryReader { geo in
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(baseColor.opacity(reduceMotion ? 0.16 : (pulse ? 0.24 : 0.11)))
+                                    .frame(width: max(48, geo.size.width * widthFraction), height: 26)
+                            }
+                            .frame(height: 26)
+                            .animation(
+                                reduceMotion
+                                    ? nil
+                                    : .easeInOut(duration: 1.05)
+                                        .repeatForever(autoreverses: true)
+                                        .delay(Double(blockIdx * 3 + lineIdx) * 0.055),
+                                value: pulse
+                            )
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 36)
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            pulse = true
         }
     }
 }

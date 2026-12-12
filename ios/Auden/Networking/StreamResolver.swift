@@ -76,15 +76,21 @@ public actor StreamResolver {
         let attempts: [(profile: PlayerClientProfile, anonymous: Bool)] = signedIn
             ? [
                 (.androidVR, true),
+                (.androidVRLegacy, true),
                 (.androidMusic, false),
-                (.tvHTML5, false),
                 (.ios, true),
+                (.iosRecent, true),
+                (.tvHTML5, false),
+                (.android, true),
                 (.webRemix, false)
             ]
             : [
                 (.androidVR, true),
-                (.androidMusic, true),
+                (.androidVRLegacy, true),
                 (.ios, true),
+                (.iosRecent, true),
+                (.android, true),
+                (.androidMusic, true),
                 (.tvHTML5, true),
                 (.webRemix, true)
             ]
@@ -123,6 +129,37 @@ public actor StreamResolver {
         throw StreamResolveError.noPlayableAudioStream
     }
 
+    /// Largest safe HTTP Range chunk for googlevideo URLs matching Android `PlayerClient.rangeBytesFor`.
+    public nonisolated static func recommendedChunkBytes(for url: URL) -> Int64 {
+        guard let host = url.host?.lowercased(), host.hasSuffix("googlevideo.com") else {
+            return 2 * 1024 * 1024
+        }
+        let clientParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == "c" })?
+            .value?
+            .uppercased()
+        if clientParam == "ANDROID_VR" || clientParam?.hasPrefix("TVHTML5_SIMPLY") == true {
+            return 512 * 1024
+        }
+        return 1024 * 1024
+    }
+
+    private nonisolated static func isPlayableAudioMime(_ mime: String) -> Bool {
+        let lower = mime.lowercased()
+        guard lower.hasPrefix("audio/") else { return false }
+        if lower.contains("webm") || lower.contains("opus") { return false }
+        return lower.contains("mp4")
+            || lower.contains("m4a")
+            || lower.contains("mp4a")
+            || lower.contains("aac")
+            || lower.contains("mpeg")
+            || lower.contains("mp3")
+            || lower.contains("flac")
+            || lower.contains("wav")
+            || lower.contains("alac")
+    }
+
     public nonisolated static func extractStream(
         from response: [String: Any],
         videoId: String,
@@ -151,19 +188,18 @@ public actor StreamResolver {
             guard let rawUrl = fmt["url"] as? String,
                   let url = URL(string: rawUrl),
                   let mime = fmt["mimeType"] as? String,
-                  mime.hasPrefix("audio/") || !requireM4a else {
+                  Self.isPlayableAudioMime(mime) else {
                 return nil
             }
-            let isAudio = mime.hasPrefix("audio/")
-            guard isAudio else { return nil }
+            let lower = mime.lowercased()
             let bitrate = (fmt["bitrate"] as? NSNumber)?.intValue ?? 0
             let kbps = max(1, bitrate / 1000)
-            let isM4a = mime.contains("audio/mp4") || mime.contains("mp4a")
+            let isM4a = lower.contains("audio/mp4") || lower.contains("mp4a") || lower.contains("m4a") || lower.contains("aac")
             return (url, kbps, mime, isM4a)
         }
 
         let m4aCandidates = candidates.filter(\.isM4a)
-        let pool = (requireM4a && !m4aCandidates.isEmpty) ? m4aCandidates : candidates
+        let pool = requireM4a ? m4aCandidates : candidates
         if let picked = pool.filter({ $0.kbps <= maxKbps }).max(by: { $0.kbps < $1.kbps })
             ?? pool.min(by: { $0.kbps < $1.kbps }) {
             return ResolvedStream(

@@ -1134,11 +1134,17 @@ public enum YouTubeLyricsProvider {
         guard let next = try? await InnertubeClient.shared.next(videoId: videoId, anonymous: true) else { return nil }
 
         let tabs = objectsNamed("tabRenderer", in: next)
+        let localizedLabels: Set<String> = [
+            "lyrics", "letras", "letra", "paroles", "songtext", "testo", "歌詞", "가사"
+        ]
         let lyricsTab = tabs.first { tab in
-            youtubeStrings(in: tab).contains { str in
-                let lower = str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                return lower == "lyrics" || lower == "letras" || lower == "letra" || lower == "paroles"
+            let matchesTitle = youtubeStrings(in: tab).contains { str in
+                localizedLabels.contains(str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
             }
+            let matchesBrowsePrefix = objectsNamed("browseEndpoint", in: tab).contains { ep in
+                (ep["browseId"] as? String)?.hasPrefix("MPLYt") == true
+            }
+            return matchesTitle || matchesBrowsePrefix
         } ?? (tabs.count > 1 ? tabs[1] : nil)
 
         guard let tab = lyricsTab,
