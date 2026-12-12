@@ -80,13 +80,13 @@ public actor BotGuardPoTokenService {
             return cached.tokens
         }
 
-        return await withTimeoutOrNil(seconds: 8.0) { [self] in
-            if let minted = await self.mintTokensInternal(visitorData: visitorData, videoId: videoId, forceRecreate: false) {
-                self.tokenCache[cacheKey] = (minted, Date().addingTimeInterval(300))
-                return minted
-            }
-            return nil
+        if let minted = await withTimeoutOrNil(seconds: 8.0, operation: {
+            await self.mintTokensInternal(visitorData: visitorData, videoId: videoId, forceRecreate: false)
+        }) {
+            tokenCache[cacheKey] = (minted, Date().addingTimeInterval(300))
+            return minted
         }
+        return nil
     }
 
     public func reset() async {
