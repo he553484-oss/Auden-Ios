@@ -19,6 +19,7 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 9 · Extras | ✅ Hecho | Import/export M3U8/XSPF/JSON de Auden, backup/restauración GRDB + ajustes, scrobbling Last.fm/Libre.fm/ListenBrainz con cola de reintento, Listen Together WS (`backend/`), ajustes completos |
 | Fase 10 · Pulido y entrega | ✅ Hecho | Accesibilidad VoiceOver, iconos `AppIcon.png` + `LaunchBackground` con `Logo.png`, estados vacíos/reintentos y tests finales (`PolishTests`) |
 | Fase 11 · Fidelidad visual + Liquid Glass | ✅ Hecho | `AudenGlass` (iOS 26+ nativo + fallback material/sólido), `TabView` nativo + `tabViewBottomAccessory`, tipografía + Dynamic Type Android, paridad pantalla por pantalla (`docs/IOS_UI_PARITY.md`) |
+| Fase 12 · Streaming YT, AutoMix IA, Letras y Paridad Apple Music | ✅ Hecho | `ZemerCipherService` + `BotGuardPoTokenService` + `ChunkedStreamResourceLoader`, descarga/inferencia ONNX AutoMix (`AutomixEngine` + `AutomixAnalyzer`), letras con glow `GrowingWord` + alineador de audio `AudioLyricsAligner` + hoja compartir (`LyricsShareSheetView`), paridad Apple Music iOS 26 (`IMG_1373`–`IMG_1378`) |
 
 ## Checklist detallado
 
@@ -37,22 +38,24 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 
 ### Fase 2 — Streaming YouTube Music
 - [x] `MusicModels.swift` (`Song`, `HomeShelf`, `SearchResult`, `ArtistPageData`, `LibraryPageData`, `AccountChannel`)
-- [x] `InnertubeClient.swift` (SAPISIDHASH, `visitorData`, `SessionScope`, browse, search, library, account, player)
+- [x] `InnertubeClient.swift` (SAPISIDHASH, `visitorData` POST `/youtubei/v1/visitor_id`, `visionOS`/`ANDROID_VR`/`TVHTML5_SIMPLY`/`TVHTML5_DOWNGRADED`/`WEB_CREATOR`/`WEB_REMIX`)
+- [x] `ZemerCipherService.swift` + `BotGuardPoTokenService.swift` (`player_configs.json` + `base.js` en `JavaScriptCore` sin JIT, `WKWebView` offscreen BotGuard `PoToken`)
 - [x] `InnertubeParser.swift` (Home, Moods & Genres, Search + filtros, Álbumes, Playlists, Artistas, Cuenta)
-- [x] `StreamResolver.swift` (resolución nativa `/youtubei/v1/player` priorizando M4A/AAC para AVFoundation)
+- [x] `StreamResolver.swift` + `ChunkedStreamResourceLoader.swift` (caché de rechazos 10 min, sonda acotada 32KB/cola 8KB, streaming por fragmentos `512KB/1MB`, HLS audio)
 - [x] `YtMusicRepository.swift` + `HomeComposer.swift` (Home híbrido + paginación + fusión de playlist en álbumes)
 - [x] `YtMusicAuthStore.swift` (sesión en sandbox + login `WKWebView` + selector de canal de marca)
 - [x] UI de Inicio, Explorar, Biblioteca, Buscar, Álbum/Playlist y Artista con backdrop blur por portada
 - [x] Tests unitarios (`InnertubeParserTests`, `HomeComposerTests`, `StreamResolverTests`)
 
-### Fase 3 — Reproductor
-- [x] `AudioPlayerEngine.swift` (doble deck `AVAudioEngine`, gapless, crossfade potencia constante, velocidad `0.5x–2.0x`, saltar silencios por RMS, caché M4A + fallback `AVPlayer`)
+### Fase 3 — Reproductor y AutoMix
+- [x] `AudioPlayerEngine.swift` (doble `AVAudioEngine` + doble deck, gapless, crossfade potencia constante, AutoMix con igualación de tempo en saliente y mezcla por pulso/vocales, velocidad `0.5x–2.0x`, saltar silencios por RMS, reordenación de cola `moveQueueItem`)
+- [x] `AutomixEngine.swift` + `AutomixAnalyzer.swift` + `AutomixEngineAlertView.swift` (descarga reanudable SHA-256 de modelos `beat_this_final0_q8.onnx` + `vocals_umxhq_int8.onnx` de `Yahel0506/Auden`, Slaney Mel + Open-Unmix DSP en `Accelerate/vDSP` + `OnnxRuntimeBindings` con respaldo pure-vDSP)
 - [x] `QueueTimeline.swift` (cola 3 niveles `USER_QUEUE`/`CONTEXT`/`AUTOPLAY`, saltos, shuffle, repetición, AutoPlay)
 - [x] `EqualizerEngine.swift` + `EqualizerView` (10 slots paramétricos/shelves, 17 preajustes, modo Tono 2D, balance L/R, `PeakLimiter`, preamp)
 - [x] `SleepTimerManager.swift` + `SleepTimerSheetView` (15/30/45/60 min, slider 5–720 min, tras canción actual, fade-out 30s)
 - [x] `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` (controles y carátula en pantalla de bloqueo)
 - [x] `AudioOutputMonitor.swift` + `AVRoutePickerView` (indicador de salida y selector AirPlay/Bluetooth/Cable/USB)
-- [x] Tests unitarios (`EqualizerEngineTests`, `QueueTimelineTests`, `SleepTimerTests`)
+- [x] Tests unitarios (`EqualizerEngineTests`, `QueueTimelineTests`, `SleepTimerTests`, `AutomixTests`)
 
 ### Fase 4 — Biblioteca local
 - [x] `AudenDb.swift` (GRDB SQLite con tablas `track`, `playlist`, `playlist_origin`, `playlist_entry`, `followed_artist`, `lyrics_variant`, `song_lyrics_pref`, `play_event`, `spotify_match`, `unlinked_pair`)
@@ -63,18 +66,19 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] Tests unitarios (`AudenDbTests`, `TrackIdentifierTests`)
 
 ### Fase 5 — Letras
-- [x] `LyricsModels.swift` + `LyricsParsers.swift` (LRC, Enhanced A2 con entidades HTML y `<R>`, TTML sílabas/coros `x-bg`/duetos `ttm:agent`, Karaoke QRC/YRC)
+- [x] `LyricsModels.swift` + `LyricsParsers.swift` + `LyricsTimingSynthesizer` (silabeador ES/EN con prosodia, LRC, Enhanced A2, TTML sílabas/coros/duetos, QRC/YRC)
+- [x] `AudioLyricsAligner.swift` (extractor de envolvente vocal `300–3500 Hz` y flujo espectral en `vDSP`, alineación automática de letras sin sincronizar a islas vocales y ajuste palabra por palabra a onsets)
 - [x] `LyricsProviders.swift` (`lrc.red`, `BiniLyrics` ISRC, `BetterLyrics` + `Portato`, `LyricsPlus` race 6 espejos, `SimpMusic`, `Unison`, `YouTube Captions`, `YouTube Music`, `Megalobiz`, `KuGou`, `LRCLIB`, `Genius`)
 - [x] `EmbeddedLyricsReader.swift` (sidecars `.lrc`/`.ttml` + tags MP4 `©lyr`/`BITCHORD_LYRICS`, MP3 `USLT`, FLAC VorbisComment, Matroska/WebM)
-- [x] `LyricsRepository.swift` + `LyricsStore.swift` (caché GRDB por proveedor, preferencia y offset por canción, búsqueda en lote `LyricsBatchManager`, importación `.lrc`/`.ttml`)
-- [x] `LyricsViews.swift` + integración en `NowPlayingSheetView` y Ajustes (animación palabra/sílaba estilo Apple Music, selector de proveedor, offset, prioridad arrastrable)
+- [x] `LyricsRepository.swift` + `LyricsStore.swift` (caché GRDB por proveedor, preferencia y offset por canción, re-sincronización por audio, búsqueda en lote `LyricsBatchManager`, importación `.lrc`/`.ttml`)
+- [x] `LyricCanvasEngine.swift` + `LyricsViews.swift` + `LyricsShareSheetView.swift` (tipografía 32pt, glow por nota sostenida `GrowingWord`, blur gradual suave, selección múltiple por pulsación larga para compartir tarjeta de letra)
 - [x] Tests unitarios (`LyricsTests`)
 
 ### Fase 6 — Descargas
 - [x] `DownloadLayout.swift` (plantillas de carpeta y archivo, sanitización, detección/resolución de colisiones)
 - [x] `Mp4MediaTagger.swift` (atoms iTunes `©nam`/`©ART`/`©alb`/`aART`/`trkn`/`disk`/`©day`/`©cmt`/`©lyr`/`covr`/`BITCHORD_LYRICS`, parcheo `stco`/`co64`, remux `AVAssetExportSession`)
 - [x] `AudenDb.swift` (`v2_downloads` con tablas `download_queue` y `downloaded_track`)
-- [x] `DownloadManager.swift` (cola persistente con reintentos y backoff exponencial `5s/15s/45s`, pausa/reanudar, concurrencia `1...6`, solo Wi-Fi con `NWPathMonitor`, `cover.jpg` y sidecars `.lrc`/`.ttml` en `Documents/Auden/Downloads/`)
+- [x] `DownloadManager.swift` (cola persistente con reintentos y backoff exponencial, sonda acotada 32KB sin `HEAD` en `googlevideo.com`, reinicio limpio al cambiar `contentLength`, remux nativo HLS `.m4a`, `cover.jpg` y sidecars en `Documents/Auden/Downloads/`)
 - [x] `DownloadViews.swift` + hooks en `AudioPlayerEngine`, `LyricsStore`, `CatalogViews` y `RootPagesView`
 - [x] Tests unitarios (`DownloadTests`)
 
@@ -108,7 +112,7 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
-- Sin JIT; toda la lógica y el DSP de ecualización corren nativos en Swift/Accelerate/AVFoundation.
+- Sin JIT; toda la lógica (`ZemerCipherService` vía `JavaScriptCore`), `OnnxRuntimeBindings` (`1.24.2`), DSP vocal/beats en `Accelerate/vDSP` y ecualización corren sin JIT.
 - `AVAudioSession` `.playback` puede verse limitada por el host de LiveContainer en segundo plano; la app captura errores de sesión (`AudioSessionHelper`) y sigue operando en primer plano.
 - Descargas sin FFmpeg nativo usan `Mp4MediaTagger` + `AVAssetExportSession`/AVFoundation (limitado a contenedores nativos Apple como M4A/MP4/WAV/MP3 según origen).
 - `FISH_API_KEY` (Auden DJ voz) y credenciales Last.fm/ListenBrainz deben configurarse en Ajustes (o como secretos en `build-ipa.yml` para `FISH_API_KEY`); sin clave, Auden DJ muestra el guion en pantalla sin bloquear la reproducción.

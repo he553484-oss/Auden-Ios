@@ -335,6 +335,7 @@ private struct WordFragmentLayerSlot {
     let inkSpanNorm: Double
     let featherNorm: Double
     let isHeldWord: Bool
+    let growingWord: GrowingWord?
     let container: CALayer
     let dimLayer: CALayer
     let litLayer: CALayer
@@ -714,7 +715,8 @@ public final class SweptLyricUIView: UIView {
             }
 
             let word = line.words[wordIdx]
-            let isHeld = (word.endMs - word.startMs) >= 900
+            let growing = GrowingWord(index: wordIdx, word: word)
+            let isHeld = (growing != nil) || (word.endMs - word.startMs) >= 750
 
             var rects: [CGRect] = []
             dimLayout.enumerateEnclosingRects(
@@ -773,9 +775,10 @@ public final class SweptLyricUIView: UIView {
                 if isHeld {
                     let gSize = CGSize(width: slotW + glowPad * 2, height: slotH + glowPad * 2)
                     let gDrawAt = CGPoint(x: drawAt.x + glowPad, y: drawAt.y + glowPad)
-                    let glowColor = accentGlow.withAlphaComponent(0.92).cgColor
+                    // Apple Music warm-white luminous bloom behind held notes
+                    let glowColor = UIColor(white: 1.0, alpha: 0.94).cgColor
                     let gImg = UIGraphicsImageRenderer(size: gSize, format: fmt).image { ctx in
-                        ctx.cgContext.setShadow(offset: .zero, blur: 7, color: glowColor)
+                        ctx.cgContext.setShadow(offset: .zero, blur: 9, color: glowColor)
                         litLayout.drawGlyphs(forGlyphRange: fragGlyphRange, at: gDrawAt)
                     }
                     let gLayer = CALayer()
@@ -810,7 +813,7 @@ public final class SweptLyricUIView: UIView {
                 maskLayer.endPoint = isRTLText ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 1, y: 0.5)
                 maskLayer.locations = [0.0, 0.0, 0.0]
 
-                let featherPx = min(30.0, max(10.0, fragRect.width * 0.28))
+                let featherPx = min(34.0, max(12.0, fragRect.width * 0.34))
                 wordSlots.append(WordFragmentLayerSlot(
                     wordIndex: wordIdx,
                     fragStartFrac: startFrac,
@@ -819,6 +822,7 @@ public final class SweptLyricUIView: UIView {
                     inkSpanNorm: Double(fragRect.width / slotW),
                     featherNorm: Double(featherPx / slotW),
                     isHeldWord: isHeld,
+                    growingWord: growing,
                     container: container,
                     dimLayer: dimLayer,
                     litLayer: litLayer,
@@ -942,24 +946,34 @@ public final class SweptLyricUIView: UIView {
                 }
             }
 
-            if !reduceMotion && lift > 0.002 {
-                var tx = CATransform3DMakeTranslation(0, CGFloat(-lift * 2.2), 0)
+            if let gw = slot.growingWord, !reduceMotion {
+                let midIdx = max(0, gw.charCount / 2)
+                let growth = gw.sample(charIndex: midIdx, positionMs: floorMs)
+                let scale = CGFloat(growth.scale)
+                let riseY = CGFloat(-max(Double(growth.rise), lift) * 2.5)
+                var tx = CATransform3DMakeTranslation(0, riseY, 0)
+                if scale > 1.001 {
+                    tx = CATransform3DScale(tx, scale, scale, 1.0)
+                }
+                slot.container.transform = tx
+                if let glowLayer = slot.glowLayer {
+                    let peakBloom = min(0.75, max(0.0, growth.bloom * 0.72))
+                    glowLayer.opacity = wordProgress > 0.01 ? peakBloom : 0
+                }
+            } else if !reduceMotion && lift > 0.002 {
+                var tx = CATransform3DMakeTranslation(0, CGFloat(-lift * 2.4), 0)
                 if slot.isHeldWord {
-                    let s = 1.0 + CGFloat(lift) * 0.055
+                    let s = 1.0 + CGFloat(lift) * 0.06
                     tx = CATransform3DScale(tx, s, s, 1.0)
                 }
                 slot.container.transform = tx
+                if let glowLayer = slot.glowLayer {
+                    let easeIn = min(1.0, wordProgress / 0.25)
+                    glowLayer.opacity = Float(min(0.65, lift * easeIn * 0.65))
+                }
             } else {
                 slot.container.transform = CATransform3DIdentity
-            }
-
-            if let glowLayer = slot.glowLayer {
-                if !reduceMotion && lift > 0.01 && wordProgress > 0.01 {
-                    let easeIn = min(1.0, wordProgress / 0.25)
-                    glowLayer.opacity = Float(min(0.62, lift * easeIn * 0.62))
-                } else {
-                    glowLayer.opacity = 0
-                }
+                slot.glowLayer?.opacity = 0
             }
         }
     }

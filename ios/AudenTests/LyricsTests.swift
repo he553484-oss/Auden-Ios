@@ -357,4 +357,98 @@ final class LyricsTests: XCTestCase {
         XCTAssertFalse(finalReload.contains("fav-01"))
         XCTAssertTrue(finalReload.contains("fav-02"))
     }
+
+    func testSpanishAndEnglishSyllableSplitter() {
+        XCTAssertEqual(LyricsTimingSynthesizer.syllableCount(of: "corazón"), 3)
+        XCTAssertEqual(LyricsTimingSynthesizer.syllableCount(of: "canción"), 2)
+        XCTAssertEqual(LyricsTimingSynthesizer.syllableCount(of: "poeta"), 3)
+        XCTAssertEqual(LyricsTimingSynthesizer.syllableCount(of: "beautiful"), 3)
+
+        let parts = LyricsTimingSynthesizer.splitIntoSyllables("corazón")
+        XCTAssertEqual(parts.joined(), "corazón")
+        XCTAssertEqual(parts.count, 3)
+    }
+
+    func testSynthesizeWordsPopulatesMonotonicSyllables() throws {
+        let words = LyricsTimingSynthesizer.synthesizeWords(
+            text: "Mi corazón canta",
+            startMs: 1_000,
+            sungUntilMs: 4_000,
+            nextLineTimeMs: 4_500
+        )
+        XCTAssertEqual(words.count, 3)
+
+        for word in words {
+            XCTAssertGreaterThan(word.endMs, word.startMs)
+            XCTAssertFalse(word.syllables.isEmpty)
+            var prevEnd = word.startMs
+            for syl in word.syllables {
+                XCTAssertGreaterThanOrEqual(syl.startMs, prevEnd)
+                XCTAssertGreaterThan(syl.endMs, syl.startMs)
+                prevEnd = syl.endMs
+            }
+            XCTAssertEqual(word.syllables.last?.endMs, word.endMs)
+        }
+    }
+
+    func testGrowingWordHeldNoteCurve() {
+        let shortWord = LyricWord(startMs: 1_000, endMs: 1_220, text: "yo")
+        XCTAssertFalse(GrowingWord.shouldGrowWord(shortWord))
+        XCTAssertNil(GrowingWord(word: shortWord))
+
+        let heldWord = LyricWord(startMs: 1_000, endMs: 2_800, text: "Mí")
+        XCTAssertTrue(GrowingWord.shouldGrowWord(heldWord))
+        XCTAssertNotNil(GrowingWord(word: heldWord))
+
+        let midGrowth = GrowingWord.computeCharGrowth(word: heldWord, charIndex: 1, currentTimeMs: 1_750)
+        XCTAssertGreaterThan(midGrowth.scale, 1.0)
+        XCTAssertGreaterThan(midGrowth.bloom, 0.0)
+    }
+
+    func testAudioLyricsAlignerAlignsPlainAndLineSyncedLyrics() throws {
+        let frames = 1_000 // 20s @ 50fps
+        var energy = [Float](repeating: 0.01, count: frames)
+        var onsets = [Float](repeating: 0.0, count: frames)
+
+        // Island 1: 2.0s..7.0s (frames 100..<350), onset at frame 100
+        for f in 100..<350 { energy[f] = 0.85 }
+        onsets[100] = 1.0
+
+        // Island 2: 10.0s..16.0s (frames 500..<800), onset at frame 500 and word onset at frame 620
+        for f in 500..<800 { energy[f] = 0.88 }
+        onsets[500] = 1.0
+        onsets[620] = 0.9
+
+        let envelope = VocalEnvelope(
+            frameRate: 50.0,
+            durationMs: 20_000,
+            vocalEnergy: energy,
+            onsetStrength: onsets
+        )
+
+        let plainLines = [
+            LyricLine(id: 0, timeMs: 0, text: "Primera frase cantada"),
+            LyricLine(id: 1, timeMs: 0, text: "Segunda frase aquí")
+        ]
+        let alignedPlain = AudioLyricsAligner.alignPlainLyrics(plainLines, envelope: envelope)
+        XCTAssertEqual(alignedPlain.count, 2)
+        XCTAssertGreaterThanOrEqual(alignedPlain[0].timeMs, 1_500)
+        XCTAssertLessThan(alignedPlain[0].timeMs, alignedPlain[1].timeMs)
+        XCTAssertGreaterThanOrEqual(alignedPlain[1].timeMs, 8_500)
+        XCTAssertTrue(alignedPlain.allSatisfy { !$0.words.isEmpty })
+
+        let lineSynced = [
+            LyricLine(id: 0, timeMs: 10_000, text: "Segunda frase aquí"),
+            LyricLine(id: 1, timeMs: 17_000, text: "Final")
+        ]
+        let alignedWords = AudioLyricsAligner.alignLineWords(lineSynced, envelope: envelope)
+        let firstWords = try XCTUnwrap(alignedWords.first?.words)
+        XCTAssertEqual(firstWords.count, 3)
+        var prevEnd = alignedWords[0].timeMs
+        for w in firstWords {
+            XCTAssertGreaterThanOrEqual(w.startMs, prevEnd)
+            XCTAssertGreaterThan(w.endMs, w.startMs)
+            prevEnd = w.endMs
+        }
+    }
 }

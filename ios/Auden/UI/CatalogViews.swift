@@ -599,6 +599,8 @@ public struct BrowseDetailView: View {
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var favorites = FavoriteSongsStore.shared
+    @ObservedObject private var downloadManager = DownloadManager.shared
 
     @State private var page: SongPage?
     @State private var songs: [Song] = []
@@ -608,6 +610,7 @@ public struct BrowseDetailView: View {
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
     @State private var streamProbeText: String?
+    @State private var isDescriptionExpanded = false
 
     public init(browseId: String, initialTitle: String, initialSubtitle: String, initialThumbnail: String?) {
         self.browseId = browseId
@@ -628,169 +631,359 @@ public struct BrowseDetailView: View {
     private var displaySubtitle: String { page?.header?.subtitle ?? initialSubtitle }
     private var displayThumb: String? { page?.header?.thumbnailUrl ?? initialThumbnail }
 
+    private var allDownloaded: Bool {
+        let remote = songs.filter { !$0.videoId.hasPrefix("local:") && !$0.videoId.hasPrefix("file:") }
+        return !remote.isEmpty && remote.allSatisfy { downloadManager.isDownloaded($0.videoId) }
+    }
+
+    private var shareURL: URL {
+        if browseId.hasPrefix("VL"),
+           let u = URL(string: "https://music.youtube.com/playlist?list=\(browseId.dropFirst(2))") {
+            return u
+        }
+        return URL(string: "https://music.youtube.com/browse/\(browseId)")
+            ?? URL(string: "https://music.youtube.com")!
+    }
+
+    private var primaryArtistId: String? {
+        songs.first(where: { $0.artistId != nil })?.artistId
+    }
+
     public var body: some View {
-        ZStack {
-            FullCoverBlurredBackdrop(
-                image: artworkController.image,
-                blurredImage: artworkController.blurredImage,
-                palette: palette,
-                topBandLuminance: artworkController.seed?.topBandLuminance,
-                isDark: isDark,
-                reduceAnimation: theme.reduceAnimation,
-                isPlaying: false
-            )
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                GeometryReader { geo in
+                    let minY = geo.frame(in: .global).minY
+                    let stretch = max(0, minY)
+                    let baseHeight: CGFloat = 420
+                    ZStack(alignment: .bottom) {
+                        RemoteArtworkView(
+                            urlString: displayThumb,
+                            px: Song.headerArtPx,
+                            cornerRadius: 0
+                        )
+                        .frame(width: geo.size.width, height: baseHeight + stretch)
+                        .clipped()
 
-            ScrollView {
-                VStack(spacing: 18) {
-                    RemoteArtworkView(urlString: displayThumb, px: Song.headerArtPx, cornerRadius: 12)
-                        .frame(width: 268, height: 268)
-                        .shadow(color: .black.opacity(0.42), radius: 18, y: 10)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.28),
+                                .init(color: palette.background.opacity(0.65), location: 0.68),
+                                .init(color: palette.background, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
 
-                    VStack(spacing: 4) {
-                        Text(displayTitle)
-                            .audenFont(.headlineMedium)
-                            .foregroundStyle(palette.onBackground)
-                            .multilineTextAlignment(.center)
-                        if !displaySubtitle.isEmpty {
-                            Text(displaySubtitle)
-                                .audenFont(.bodyMedium)
-                                .foregroundStyle(palette.onBackgroundVariant)
-                                .multilineTextAlignment(.center)
-                        }
-                    }
+                        VStack(spacing: 14) {
+                            VStack(spacing: 4) {
+                                Text(displayTitle)
+                                    .font(.system(size: 26, weight: .bold))
+                                    .foregroundStyle(palette.onBackground)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
 
-                    HStack(spacing: 12) {
-                        Button {
-                            AudenHaptics.medium()
-                            if let first = songs.first {
-                                selectAndProbe(first)
-                            }
-                        } label: {
-                            Label("Reproducir", systemImage: "play.fill")
-                                .audenFont(.titleMedium)
-                                .foregroundStyle(palette.onBackground)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 48)
-                                .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: palette.elevated)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(songs.isEmpty)
-
-                        Button {
-                            AudenHaptics.medium()
-                            if !AudioPlayerEngine.shared.shuffleEnabled {
-                                AudioPlayerEngine.shared.toggleShuffle()
-                            }
-                            if let pick = songs.randomElement() {
-                                selectAndProbe(pick)
-                            }
-                        } label: {
-                            Label("Aleatorio", systemImage: "shuffle")
-                                .audenFont(.titleMedium)
-                                .foregroundStyle(palette.onBackground)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 48)
-                                .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: palette.elevated)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(songs.isEmpty)
-                    }
-                    .frame(maxWidth: 420)
-
-                    LyricsBatchProgressBanner()
-
-                    if let streamProbeText {
-                        Text(streamProbeText)
-                            .audenFont(.labelMedium)
-                            .foregroundStyle(palette.accent)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    if isLoading {
-                        ProgressView().tint(palette.onBackground).padding(.top, 24)
-                    } else if let errorMessage {
-                        VStack(spacing: 10) {
-                            Text(errorMessage)
-                                .audenFont(.bodyMedium)
-                                .foregroundStyle(palette.onBackgroundVariant)
-                                .multilineTextAlignment(.center)
-                            Button("Reintentar") {
-                                AudenHaptics.light()
-                                Task { await loadPage() }
-                            }
-                            .audenGlassButtonStyle()
-                        }
-                        .padding()
-                    } else if songs.isEmpty {
-                        Text("No hay canciones disponibles en esta colección.")
-                            .audenFont(.bodyMedium)
-                            .foregroundStyle(palette.onBackgroundVariant)
-                            .padding(.top, 24)
-                    } else {
-                        LazyVStack(spacing: 12) {
-                            ForEach(songs) { song in
-                                SongRowView(
-                                    song: song,
-                                    isPlaying: router.activeSong?.videoId == song.videoId,
-                                    colors: AppThemeColors(
-                                        primary: palette.onBackground,
-                                        onPrimary: palette.background,
-                                        background: palette.background,
-                                        onBackground: palette.onBackground,
-                                        surface: palette.elevated,
-                                        onSurface: palette.onBackground,
-                                        surfaceVariant: palette.elevated,
-                                        onSurfaceVariant: palette.onBackgroundVariant,
-                                        outline: palette.divider,
-                                        accentRed: AppThemeColors.dark.accentRed
-                                    ),
-                                    accent: palette.accent
-                                ) {
-                                    selectAndProbe(song)
-                                }
-                            }
-
-                            if continuation != nil {
-                                Button {
-                                    Task { await loadMore() }
-                                } label: {
-                                    if isLoadingMore {
-                                        ProgressView().tint(palette.onBackground)
+                                if !displaySubtitle.isEmpty {
+                                    if let artistId = primaryArtistId {
+                                        Button {
+                                            AudenHaptics.light()
+                                            router.push(.artistDetail(
+                                                browseId: artistId,
+                                                name: displaySubtitle,
+                                                thumbnailUrl: nil
+                                            ))
+                                        } label: {
+                                            Text(displaySubtitle)
+                                                .font(.system(size: 17, weight: .regular))
+                                                .foregroundStyle(palette.onBackground.opacity(0.88))
+                                                .multilineTextAlignment(.center)
+                                        }
+                                        .buttonStyle(.plain)
                                     } else {
-                                        Text("Cargar más canciones")
-                                            .audenFont(.labelMedium)
-                                            .foregroundStyle(palette.accent)
+                                        Text(displaySubtitle)
+                                            .font(.system(size: 17, weight: .regular))
+                                            .foregroundStyle(palette.onBackground.opacity(0.88))
+                                            .multilineTextAlignment(.center)
                                     }
                                 }
-                                .padding(.vertical, 10)
+
+                                if !songs.isEmpty {
+                                    Text("\(songs.count) canciones")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(palette.onBackgroundVariant)
+                                }
+                            }
+                            .padding(.horizontal, 24)
+
+                            AudenGlassContainer(spacing: 18) {
+                                HStack(spacing: 18) {
+                                    Button {
+                                        AudenHaptics.medium()
+                                        if !AudioPlayerEngine.shared.shuffleEnabled {
+                                            AudioPlayerEngine.shared.toggleShuffle()
+                                        }
+                                        if let pick = songs.randomElement() {
+                                            selectAndProbe(pick)
+                                        }
+                                    } label: {
+                                        Image(systemName: "shuffle")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(palette.onBackground)
+                                            .frame(width: 46, height: 46)
+                                            .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(songs.isEmpty)
+                                    .accessibilityLabel("Aleatorio")
+
+                                    Button {
+                                        AudenHaptics.medium()
+                                        if let first = songs.first {
+                                            selectAndProbe(first)
+                                        }
+                                    } label: {
+                                        Label("Reproducir", systemImage: "play.fill")
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundStyle(isDark ? .black : .white)
+                                            .padding(.horizontal, 28)
+                                            .frame(height: 50)
+                                            .background(
+                                                Capsule()
+                                                    .fill(isDark ? Color.white : accent)
+                                            )
+                                            .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(songs.isEmpty)
+                                    .accessibilityLabel("Reproducir")
+
+                                    Button {
+                                        AudenHaptics.light()
+                                        DownloadManager.shared.enqueueAll(
+                                            songs,
+                                            collectionTitle: displayTitle,
+                                            albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle
+                                        )
+                                    } label: {
+                                        Image(systemName: allDownloaded ? "checkmark" : "arrow.down")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(palette.onBackground)
+                                            .frame(width: 46, height: 46)
+                                            .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(songs.isEmpty)
+                                    .accessibilityLabel("Descargar todo")
+                                }
                             }
                         }
+                        .padding(.bottom, 10)
                     }
+                    .frame(width: geo.size.width, height: baseHeight + stretch)
+                    .offset(y: -stretch)
+                }
+                .frame(height: 420)
 
-                    if let desc = page?.description, !desc.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Acerca de")
-                                .audenFont(.titleMedium)
-                                .foregroundStyle(palette.onBackground)
-                            Text(desc)
-                                .audenFont(.bodyMedium)
-                                .foregroundStyle(palette.onBackgroundVariant)
+                if let desc = page?.description, !desc.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(desc)
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(palette.onBackground.opacity(0.84))
+                            .lineLimit(isDescriptionExpanded ? nil : 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        HStack {
+                            Spacer()
+                            Button(isDescriptionExpanded ? "MENOS" : "MÁS") {
+                                AudenHaptics.selection()
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                    isDescriptionExpanded.toggle()
+                                }
+                            }
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(palette.onBackground)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(palette.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .padding(.horizontal, 18)
+                }
+
+                LyricsBatchProgressBanner()
+                    .padding(.horizontal, 18)
+
+                if let streamProbeText {
+                    Text(streamProbeText)
+                        .audenFont(.labelMedium)
+                        .foregroundStyle(palette.accent)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                }
+
+                if isLoading {
+                    ProgressView().tint(palette.onBackground).padding(.top, 24)
+                } else if let errorMessage {
+                    VStack(spacing: 10) {
+                        Text(errorMessage)
+                            .audenFont(.bodyMedium)
+                            .foregroundStyle(palette.onBackgroundVariant)
+                            .multilineTextAlignment(.center)
+                        Button("Reintentar") {
+                            AudenHaptics.light()
+                            Task { await loadPage() }
+                        }
+                        .audenGlassButtonStyle()
+                    }
+                    .padding()
+                } else if songs.isEmpty {
+                    Text("No hay canciones disponibles en esta colección.")
+                        .audenFont(.bodyMedium)
+                        .foregroundStyle(palette.onBackgroundVariant)
+                        .padding(.top, 24)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(songs.enumerated()), id: \.offset) { idx, song in
+                            let isPlayingSong = router.activeSong?.videoId == song.videoId
+                            let isLiked = favorites.contains(song.videoId)
+                            let isLocalSong = song.videoId.hasPrefix("local:") || song.videoId.hasPrefix("file:")
+
+                            VStack(spacing: 0) {
+                                HStack(spacing: 10) {
+                                    Button {
+                                        AudenHaptics.light()
+                                        selectAndProbe(song)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                                .foregroundStyle(palette.onBackground.opacity(0.80))
+                                                .opacity(isLiked ? 1 : 0)
+                                                .frame(width: 12)
+
+                                            Text("\(song.trackNumber ?? (idx + 1))")
+                                                .font(.system(size: 15, weight: .medium).monospacedDigit())
+                                                .foregroundStyle(isPlayingSong ? palette.accent : palette.onBackgroundVariant)
+                                                .frame(width: 24, alignment: .center)
+
+                                            HStack(spacing: 6) {
+                                                Text(song.title)
+                                                    .font(.system(size: 16, weight: .medium))
+                                                    .foregroundStyle(isPlayingSong ? palette.accent : palette.onBackground)
+                                                    .lineLimit(1)
+                                                if song.isExplicit == true {
+                                                    Text("E")
+                                                        .font(.system(size: 9.5, weight: .bold))
+                                                        .foregroundStyle(palette.onBackground.opacity(0.82))
+                                                        .frame(width: 15, height: 15)
+                                                        .background(
+                                                            palette.onBackground.opacity(0.20),
+                                                            in: RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                        )
+                                                }
+                                            }
+
+                                            Spacer(minLength: 8)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if downloadManager.isDownloaded(song.videoId) {
+                                        Image(systemName: "arrow.down.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(palette.onBackgroundVariant)
+                                    }
+
+                                    Menu {
+                                        Button {
+                                            AudioPlayerEngine.shared.enqueue(song, playNext: true)
+                                        } label: {
+                                            Label("Reproducir a continuación", systemImage: "text.insert")
+                                        }
+                                        Button {
+                                            AudioPlayerEngine.shared.enqueue(song, playNext: false)
+                                        } label: {
+                                            Label("Agregar a la cola", systemImage: "text.append")
+                                        }
+                                        Button {
+                                            _ = favorites.toggle(song)
+                                        } label: {
+                                            Label(
+                                                isLiked ? "Quitar de favoritos" : "Favorito",
+                                                systemImage: isLiked ? "star.slash" : "star"
+                                            )
+                                        }
+                                        if !isLocalSong {
+                                            Button {
+                                                downloadManager.enqueue(
+                                                    song,
+                                                    fromCollection: displayTitle,
+                                                    albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle,
+                                                    trackNumber: song.trackNumber ?? (idx + 1)
+                                                )
+                                            } label: {
+                                                Label("Descargar", systemImage: "arrow.down.circle")
+                                            }
+                                        }
+                                        if let artistId = song.artistId {
+                                            Button {
+                                                router.push(.artistDetail(
+                                                    browseId: artistId,
+                                                    name: song.artist,
+                                                    thumbnailUrl: nil
+                                                ))
+                                            } label: {
+                                                Label("Ir al artista", systemImage: "person.wave.2")
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(palette.onBackground.opacity(0.75))
+                                            .frame(width: 32, height: 32)
+                                    }
+                                    .accessibilityLabel("Más opciones de \(song.title)")
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+
+                                if idx < songs.count - 1 {
+                                    Divider()
+                                        .overlay(palette.divider.opacity(0.65))
+                                        .padding(.leading, 56)
+                                }
+                            }
+                        }
+
+                        if continuation != nil {
+                            Button {
+                                Task { await loadMore() }
+                            } label: {
+                                if isLoadingMore {
+                                    ProgressView().tint(palette.onBackground)
+                                } else {
+                                    Text("Cargar más canciones")
+                                        .audenFont(.labelMedium)
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                            .padding(.vertical, 14)
+                        }
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, AudenLayout.bottomScrollPadding)
             }
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
-        .navigationTitle(displayTitle)
+        .background(palette.background.ignoresSafeArea())
+        .ignoresSafeArea(edges: .top)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .audenSoftScrollEdge()
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                ShareLink(item: shareURL) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("Compartir")
+
                 if let lib = libraryState {
                     Button {
                         AudenHaptics.selection()
@@ -820,7 +1013,7 @@ public struct BrowseDetailView: View {
                             Label("Buscar letras en lote", systemImage: "text.quote")
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("Más opciones de colección")
                 }
@@ -895,11 +1088,14 @@ public struct ArtistDetailView: View {
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var favorites = FavoriteSongsStore.shared
+    @ObservedObject private var downloadManager = DownloadManager.shared
 
     @State private var artistPage: ArtistPageData?
     @State private var subscription: SubscriptionState?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var showBioSheet = false
 
     public init(browseId: String, initialName: String, initialThumbnail: String?) {
         self.browseId = browseId
@@ -915,64 +1111,119 @@ public struct ArtistDetailView: View {
             : ArtworkPalette.fallback(isDark: isDark, accent: accent)
     }
 
+    private var displayName: String { artistPage?.name ?? initialName }
+    private var heroImageURL: String? { artistPage?.thumbnailUrl ?? initialThumbnail }
+    private var shareURL: URL {
+        URL(string: "https://music.youtube.com/channel/\(browseId)")
+            ?? URL(string: "https://music.youtube.com")!
+    }
+
+    private var featuredRelease: (item: ShelfItem, badge: String)? {
+        guard let sections = artistPage?.sections else { return nil }
+        for shelf in sections {
+            let lower = shelf.title.lowercased()
+            if lower.contains("lanzamiento") || lower.contains("release") || lower.contains("álbum") || lower.contains("album") || lower.contains("sencillo") || lower.contains("single") {
+                if let first = shelf.items.first {
+                    return (first, shelf.title)
+                }
+            }
+        }
+        if let firstShelf = sections.first(where: { !$0.items.isEmpty && !($0.items.first?.isArtist ?? false) }),
+           let first = firstShelf.items.first {
+            return (first, firstShelf.title)
+        }
+        return nil
+    }
+
+    private var baseSurface: Color {
+        isDark ? Color(rgb: 0x0A0A0C) : palette.background
+    }
+
     public var body: some View {
-        ZStack {
-            FullCoverBlurredBackdrop(
-                image: artworkController.image,
-                blurredImage: artworkController.blurredImage,
-                palette: palette,
-                topBandLuminance: artworkController.seed?.topBandLuminance,
-                isDark: isDark,
-                reduceAnimation: theme.reduceAnimation,
-                isPlaying: false
-            )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(spacing: 12) {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                GeometryReader { geo in
+                    let minY = geo.frame(in: .global).minY
+                    let stretch = max(0, minY)
+                    let baseHeight: CGFloat = 390
+                    ZStack(alignment: .bottom) {
                         RemoteArtworkView(
-                            urlString: artistPage?.thumbnailUrl ?? initialThumbnail,
+                            urlString: heroImageURL,
                             px: Song.headerArtPx,
-                            cornerRadius: 100,
-                            isCircle: true
+                            cornerRadius: 0
                         )
-                        .frame(width: 184, height: 184)
-                        .shadow(color: .black.opacity(0.38), radius: 20, y: 10)
+                        .frame(width: geo.size.width, height: baseHeight + stretch)
+                        .clipped()
 
-                        Text(artistPage?.name ?? initialName)
-                            .audenFont(.displayLarge)
-                            .foregroundStyle(palette.onBackground)
-                            .multilineTextAlignment(.center)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.25),
+                                .init(color: baseSurface.opacity(0.65), location: 0.68),
+                                .init(color: baseSurface, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
 
-                        if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText {
-                            Text(stats)
-                                .audenFont(.bodyMedium)
-                                .foregroundStyle(palette.onBackgroundVariant)
-                        }
+                        VStack(spacing: 14) {
+                            VStack(spacing: 4) {
+                                Text(displayName)
+                                    .font(.system(size: 32, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
 
-                        AudenGlassContainer(spacing: 18) {
-                            HStack(spacing: 18) {
-                                if let topSongs = artistPage?.songs, !topSongs.isEmpty {
+                                if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText,
+                                   !stats.isEmpty {
+                                    Text(stats)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.68))
+                                }
+                            }
+                            .padding(.horizontal, 20)
+
+                            AudenGlassContainer(spacing: 22) {
+                                HStack(spacing: 22) {
+                                    Button {
+                                        AudenHaptics.light()
+                                        showBioSheet = true
+                                    } label: {
+                                        Image(systemName: "info")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 46, height: 46)
+                                            .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled((artistPage?.description ?? "").isEmpty && (artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText ?? "").isEmpty)
+                                    .opacity((artistPage?.description ?? "").isEmpty && (artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText ?? "").isEmpty ? 0.45 : 1.0)
+                                    .accessibilityLabel("Información del artista")
+
                                     Button {
                                         AudenHaptics.medium()
-                                        router.playContext(
-                                            songs: topSongs,
-                                            startIndex: 0,
-                                            artworkController: artworkController,
-                                            source: QueueSource(title: artistPage?.name ?? initialName, type: .browse, id: browseId)
-                                        )
+                                        if let topSongs = artistPage?.songs, !topSongs.isEmpty {
+                                            router.playContext(
+                                                songs: topSongs,
+                                                startIndex: 0,
+                                                artworkController: artworkController,
+                                                source: QueueSource(title: displayName, type: .browse, id: browseId)
+                                            )
+                                        }
                                     } label: {
                                         Image(systemName: "play.fill")
-                                            .font(.system(size: 26, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 70, height: 70)
-                                            .audenGlass(in: Circle(), interactive: true, tint: palette.accent, solidFill: palette.accent)
+                                            .font(.system(size: 25, weight: .bold))
+                                            .foregroundStyle(.black)
+                                            .frame(width: 66, height: 66)
+                                            .background(Circle().fill(Color.white))
+                                            .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                                     }
+                                    .buttonStyle(.plain)
+                                    .disabled((artistPage?.songs ?? []).isEmpty)
+                                    .opacity((artistPage?.songs ?? []).isEmpty ? 0.55 : 1.0)
                                     .accessibilityLabel("Reproducir artista")
-                                }
 
-                                if let sub = subscription {
                                     Button {
+                                        guard let sub = subscription else { return }
                                         AudenHaptics.selection()
                                         let next = !sub.subscribed
                                         subscription = SubscriptionState(channelId: sub.channelId, subscribed: next)
@@ -982,109 +1233,336 @@ public struct ArtistDetailView: View {
                                             }
                                         }
                                     } label: {
-                                        Text(sub.subscribed ? "Suscrito" : "Suscribirse")
-                                            .audenFont(.titleMedium)
-                                            .foregroundStyle(palette.onBackground)
-                                            .padding(.horizontal, 22)
-                                            .frame(height: 52)
-                                            .audenGlass(
-                                                in: Capsule(),
-                                                interactive: true,
-                                                tint: sub.subscribed ? nil : palette.accent.opacity(0.45),
-                                                solidFill: palette.elevated
-                                            )
+                                        Image(systemName: subscription?.subscribed == true ? "star.fill" : "star")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(subscription?.subscribed == true ? Color(rgb: 0xFFD60A) : .white)
+                                            .frame(width: 46, height: 46)
+                                            .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
                                     }
                                     .buttonStyle(.plain)
+                                    .disabled(subscription == nil)
+                                    .opacity(subscription == nil ? 0.45 : 1.0)
+                                    .accessibilityLabel(subscription?.subscribed == true ? "Siguiendo al artista" : "Seguir artista")
                                 }
                             }
                         }
+                        .padding(.bottom, 10)
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(width: geo.size.width, height: baseHeight + stretch)
+                    .offset(y: -stretch)
+                }
+                .frame(height: 390)
 
-                    if isLoading {
-                        ProgressView().tint(palette.onBackground).frame(maxWidth: .infinity)
-                    } else if let errorMessage {
-                        Text(errorMessage).foregroundStyle(palette.onBackgroundVariant)
-                    } else if let artistPage {
-                        if !artistPage.songs.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Canciones populares")
-                                    .audenFont(.headlineMedium)
-                                    .foregroundStyle(palette.onBackground)
+                if let featured = featuredRelease {
+                    Button {
+                        AudenHaptics.light()
+                        router.openShelfItem(featured.item, artworkController: artworkController)
+                    } label: {
+                        HStack(spacing: 14) {
+                            RemoteArtworkView(
+                                urlString: featured.item.thumbnailUrl,
+                                px: Song.cardArtPx,
+                                cornerRadius: 12
+                            )
+                            .frame(width: 84, height: 84)
 
-                                let rowColors = AppThemeColors(
-                                    primary: palette.onBackground,
-                                    onPrimary: palette.background,
-                                    background: palette.background,
-                                    onBackground: palette.onBackground,
-                                    surface: palette.elevated,
-                                    onSurface: palette.onBackground,
-                                    surfaceVariant: palette.elevated,
-                                    onSurfaceVariant: palette.onBackgroundVariant,
-                                    outline: palette.divider,
-                                    accentRed: AppThemeColors.dark.accentRed
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(featured.badge.uppercased())
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.60))
+                                    .lineLimit(1)
+                                Text(featured.item.title)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                if !featured.item.subtitle.isEmpty {
+                                    Text(featured.item.subtitle)
+                                        .font(.system(size: 13, weight: .regular))
+                                        .foregroundStyle(.white.opacity(0.68))
+                                        .lineLimit(1)
+                                }
+                            }
+
+                            Spacer(minLength: 6)
+
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.15), in: Circle())
+                        }
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
                                 )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                }
 
-                                ForEach(artistPage.songs.prefix(10)) { song in
-                                    SongRowView(
-                                        song: song,
-                                        isPlaying: router.activeSong?.videoId == song.videoId,
-                                        colors: rowColors,
-                                        accent: palette.accent
-                                    ) {
-                                        router.selectSong(song, artworkController: artworkController)
+                if isLoading {
+                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 20)
+                } else if let errorMessage {
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.70))
+                        .padding(.horizontal, 18)
+                } else if let artistPage {
+                    if !artistPage.songs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button {
+                                AudenHaptics.light()
+                                if let moreId = artistPage.moreSongsBrowseId {
+                                    router.push(.browseDetail(
+                                        browseId: moreId,
+                                        title: "Top canciones — \(displayName)",
+                                        subtitle: displayName,
+                                        thumbnailUrl: heroImageURL
+                                    ))
+                                } else {
+                                    let shelf = HomeShelf(
+                                        title: "Top canciones",
+                                        items: artistPage.songs.map { s in
+                                            ShelfItem(
+                                                title: s.title,
+                                                subtitle: s.artist,
+                                                thumbnailUrl: s.thumbnailUrl,
+                                                videoId: s.videoId,
+                                                browseId: nil
+                                            )
+                                        }
+                                    )
+                                    router.push(.shelfShowAll(shelf))
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("Top canciones")
+                                        .font(.system(size: 21, weight: .bold))
+                                        .foregroundStyle(.white)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 18)
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(artistPage.songs.prefix(6).enumerated()), id: \.offset) { idx, song in
+                                    let isPlayingSong = router.activeSong?.videoId == song.videoId
+                                    let isLiked = favorites.contains(song.videoId)
+                                    HStack(spacing: 12) {
+                                        Button {
+                                            AudenHaptics.light()
+                                            router.playContext(
+                                                songs: artistPage.songs,
+                                                startIndex: idx,
+                                                artworkController: artworkController,
+                                                source: QueueSource(title: displayName, type: .browse, id: browseId)
+                                            )
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                RemoteArtworkView(
+                                                    urlString: song.thumbnailUrl,
+                                                    px: Song.rowArtPx,
+                                                    cornerRadius: 7
+                                                )
+                                                .frame(width: 50, height: 50)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                        .strokeBorder(isPlayingSong ? palette.accent : .clear, lineWidth: 2)
+                                                )
+
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    HStack(spacing: 5) {
+                                                        Text(song.title)
+                                                            .font(.system(size: 16, weight: .medium))
+                                                            .foregroundStyle(isPlayingSong ? palette.accent : .white)
+                                                            .lineLimit(1)
+                                                        if song.isExplicit == true {
+                                                            Text("E")
+                                                                .font(.system(size: 9.5, weight: .bold))
+                                                                .foregroundStyle(.white.opacity(0.82))
+                                                                .frame(width: 15, height: 15)
+                                                                .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 3))
+                                                        }
+                                                    }
+                                                    Text(song.albumName ?? song.artist)
+                                                        .font(.system(size: 13.5, weight: .regular))
+                                                        .foregroundStyle(.white.opacity(0.62))
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer(minLength: 8)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if isLiked {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.white.opacity(0.75))
+                                        }
+
+                                        if downloadManager.isDownloaded(song.videoId) {
+                                            Image(systemName: "arrow.down.circle.fill")
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(.white.opacity(0.65))
+                                        }
+
+                                        Menu {
+                                            Button {
+                                                AudioPlayerEngine.shared.enqueue(song, playNext: true)
+                                            } label: {
+                                                Label("Reproducir a continuación", systemImage: "text.insert")
+                                            }
+                                            Button {
+                                                AudioPlayerEngine.shared.enqueue(song, playNext: false)
+                                            } label: {
+                                                Label("Agregar a la cola", systemImage: "text.append")
+                                            }
+                                            Button {
+                                                _ = favorites.toggle(song)
+                                            } label: {
+                                                Label(isLiked ? "Quitar de favoritos" : "Favorito", systemImage: isLiked ? "star.slash" : "star")
+                                            }
+                                            if !song.videoId.hasPrefix("local:") && !song.videoId.hasPrefix("file:") {
+                                                Button {
+                                                    downloadManager.enqueue(song, fromCollection: song.albumName ?? displayName, albumArtist: displayName)
+                                                } label: {
+                                                    Label("Descargar", systemImage: "arrow.down.circle")
+                                                }
+                                            }
+                                        } label: {
+                                            Image(systemName: "ellipsis")
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(.white.opacity(0.72))
+                                                .frame(width: 30, height: 30)
+                                        }
+                                    }
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 6)
+
+                                    if idx < min(5, artistPage.songs.count - 1) {
+                                        Divider()
+                                            .overlay(Color.white.opacity(0.10))
+                                            .padding(.leading, 80)
                                     }
                                 }
                             }
                         }
+                    }
 
-                        let sectionColors = AppThemeColors(
-                            primary: palette.onBackground,
-                            onPrimary: palette.background,
-                            background: palette.background,
-                            onBackground: palette.onBackground,
-                            surface: palette.elevated,
-                            onSurface: palette.onBackground,
-                            surfaceVariant: palette.elevated,
-                            onSurfaceVariant: palette.onBackgroundVariant,
-                            outline: palette.divider,
-                            accentRed: AppThemeColors.dark.accentRed
+                    let sectionColors = AppThemeColors(
+                        primary: .white,
+                        onPrimary: baseSurface,
+                        background: baseSurface,
+                        onBackground: .white,
+                        surface: Color.white.opacity(0.09),
+                        onSurface: .white,
+                        surfaceVariant: Color.white.opacity(0.12),
+                        onSurfaceVariant: .white.opacity(0.68),
+                        outline: Color.white.opacity(0.14),
+                        accentRed: AppThemeColors.dark.accentRed
+                    )
+
+                    ForEach(artistPage.sections) { shelf in
+                        HomeShelfSectionView(
+                            shelf: shelf,
+                            colors: sectionColors,
+                            accent: palette.accent,
+                            onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
+                            onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
-
-                        ForEach(artistPage.sections) { shelf in
-                            HomeShelfSectionView(
-                                shelf: shelf,
-                                colors: sectionColors,
-                                accent: palette.accent,
-                                onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
-                                onShowAll: { router.push(.shelfShowAll(shelf)) }
-                            )
-                        }
-
-                        if let desc = artistPage.description, !desc.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Acerca del artista")
-                                    .audenFont(.titleMedium)
-                                    .foregroundStyle(palette.onBackground)
-                                Text(desc)
-                                    .audenFont(.bodyMedium)
-                                    .foregroundStyle(palette.onBackgroundVariant)
-                            }
-                            .padding(14)
-                            .background(palette.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
-                        }
+                        .padding(.horizontal, 18)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, AudenLayout.bottomScrollPadding)
+            }
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
+        }
+        .background(baseSurface.ignoresSafeArea())
+        .ignoresSafeArea(edges: .top)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ShareLink(item: shareURL) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("Compartir artista")
+
+                Menu {
+                    if let radio = artistPage?.radio {
+                        Button {
+                            let pseudo = ShelfItem(
+                                title: "Radio de \(displayName)",
+                                subtitle: displayName,
+                                thumbnailUrl: heroImageURL,
+                                videoId: radio.videoId,
+                                browseId: radio.playlistId
+                            )
+                            router.openShelfItem(pseudo, artworkController: artworkController)
+                        } label: {
+                            Label("Iniciar radio", systemImage: "dot.radiowaves.left.and.right")
+                        }
+                    }
+                    if let songs = artistPage?.songs, !songs.isEmpty {
+                        Button {
+                            downloadManager.enqueueAll(songs, collectionTitle: displayName, albumArtist: displayName)
+                        } label: {
+                            Label("Descargar canciones populares", systemImage: "arrow.down.circle")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel("Más opciones de artista")
             }
         }
-        .navigationTitle(artistPage?.name ?? initialName)
-        .navigationBarTitleDisplayMode(.inline)
-        .audenSoftScrollEdge()
+        .sheet(isPresented: $showBioSheet) {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        RemoteArtworkView(urlString: heroImageURL, px: Song.cardArtPx, cornerRadius: 90, isCircle: true)
+                            .frame(width: 140, height: 140)
+                        Text(displayName)
+                            .font(.title2.bold())
+                        if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText {
+                            Text(stats)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let desc = artistPage?.description, !desc.isEmpty {
+                            Text(desc)
+                                .font(.body)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text("No hay biografía disponible para este artista.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(20)
+                }
+                .navigationTitle("Información")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cerrar") { showBioSheet = false }
+                    }
+                }
+            }
+        }
         .task(id: browseId) {
             isLoading = true
+            errorMessage = nil
             do {
                 async let pageTask = YtMusicRepository.shared.artistPage(browseId: browseId)
                 async let applePhotoTask = AppleArtistPhotos.shared.photoURL(for: initialName, px: Song.headerArtPx)

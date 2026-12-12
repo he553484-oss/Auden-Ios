@@ -239,11 +239,13 @@ public final class ActiveLyricsController: ObservableObject {
     @Published public private(set) var statusError: String?
     @Published public private(set) var isNativeWordSynced = false
     @Published public private(set) var isAutoEstimated = false
+    @Published public private(set) var isAudioAligned = false
 
     private var rawActiveResult: LyricsResult?
     private weak var boundPlayer: AudioPlayerEngine?
     private var cachedResults: [LyricsSource: LyricsResult] = [:]
     private var activeTask: Task<Void, Never>?
+    private var audioAlignTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private let preferences: LyricsPreferences
     private let store: LyricsStore
@@ -289,6 +291,7 @@ public final class ActiveLyricsController: ObservableObject {
 
     public func onSongChanged(_ song: Song?) {
         activeTask?.cancel()
+        audioAlignTask?.cancel()
         cachedResults.removeAll()
         providerStates.removeAll()
         downloadingProviders.removeAll()
@@ -296,6 +299,7 @@ public final class ActiveLyricsController: ObservableObject {
         rawActiveResult = nil
         isNativeWordSynced = false
         isAutoEstimated = false
+        isAudioAligned = false
 
         guard let song else {
             currentKey = nil
@@ -325,6 +329,7 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     private func applyDisplayResult(_ raw: LyricsResult, durationOverrideMs: Int64? = nil) {
+        audioAlignTask?.cancel()
         rawActiveResult = raw
         let trackDurationMs = max(durationOverrideMs ?? 0, currentTrackDurationMs())
         let display = LyricsRepository.enrichForDisplay(raw, trackDurationMs: trackDurationMs)
@@ -332,6 +337,43 @@ public final class ActiveLyricsController: ObservableObject {
         currentSource = display.source
         isNativeWordSynced = display.isNativeWordSynced
         isAutoEstimated = display.isAutoEstimated
+        isAudioAligned = display.isAudioAligned
+
+        if !display.isNativeWordSynced && !display.isAudioAligned {
+            resyncWithAudio()
+        }
+    }
+
+    /// Runs audio-driven vDSP vocal-energy & spectral-flux alignment asynchronously when local/cached audio is present.
+    public func resyncWithAudio() {
+        audioAlignTask?.cancel()
+        let player = boundPlayer ?? AudioPlayerEngine.shared
+        guard let raw = rawActiveResult,
+              !raw.isNativeWordSynced,
+              let song = player.currentSong else {
+            return
+        }
+        let key = currentKey ?? LyricsStore.key(for: song)
+        let audioURL = player.activeAudioFileURL(for: song.videoId)
+            ?? (song.localPath ?? song.localUri).flatMap { resolveLocalFileURL($0) }
+            ?? DownloadManager.shared.localFileURL(forVideoId: song.videoId)
+        guard let audioURL else { return }
+
+        audioAlignTask = Task { [weak self] in
+            guard let aligned = await AudioLyricsAligner.shared.align(
+                result: raw,
+                videoId: song.videoId,
+                audioURL: audioURL
+            ) else {
+                return
+            }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled, self.currentKey == key else { return }
+                self.lines = aligned.lines
+                self.isAutoEstimated = aligned.isAutoEstimated
+                self.isAudioAligned = true
+            }
+        }
     }
 
     private func onTrackDurationUpdated(_ durationMs: Int64) {

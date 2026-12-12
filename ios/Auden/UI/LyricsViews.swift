@@ -27,11 +27,15 @@ public struct SyncedLyricsPanelView: View {
     @ObservedObject var preferences: LyricsPreferences
     let palette: ArtworkPalette
     let reduceMotion: Bool
+    let artworkImage: UIImage?
+    let blurredImage: UIImage?
 
     @State private var showProviders = false
     @State private var showOffset = false
     @State private var showSourcesSettings = false
     @State private var showFileImporter = false
+    @State private var showShareSheet = false
+    @State private var shareInitialLineIndex: Int?
     @State private var userPausedAutoScroll = false
     @State private var autoResumeTask: Task<Void, Never>?
     @State private var lastScrolledLineId: Int?
@@ -46,13 +50,17 @@ public struct SyncedLyricsPanelView: View {
         lyrics: ActiveLyricsController? = nil,
         preferences: LyricsPreferences? = nil,
         palette: ArtworkPalette,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        artworkImage: UIImage? = nil,
+        blurredImage: UIImage? = nil
     ) {
         self.player = player ?? AudioPlayerEngine.shared
         self.lyrics = lyrics ?? ActiveLyricsController.shared
         self.preferences = preferences ?? LyricsPreferences.shared
         self.palette = palette
         self.reduceMotion = reduceMotion
+        self.artworkImage = artworkImage
+        self.blurredImage = blurredImage
     }
 
     private var hasSyncedTiming: Bool {
@@ -60,10 +68,10 @@ public struct SyncedLyricsPanelView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 10) {
-            ZStack(alignment: .bottomTrailing) {
-                contentBody
+        ZStack(alignment: .bottomTrailing) {
+            contentBody
 
+            HStack(spacing: 10) {
                 if userPausedAutoScroll && hasSyncedTiming {
                     Button {
                         AudenHaptics.light()
@@ -73,17 +81,18 @@ public struct SyncedLyricsPanelView: View {
                     } label: {
                         Label("Sincronizar", systemImage: "arrow.up.arrow.down.circle.fill")
                             .audenFont(.labelMedium)
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(palette.accent, in: Capsule())
-                            .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                            .padding(.vertical, 9)
+                            .audenGlass(in: Capsule(), interactive: true, solidFill: Color.white.opacity(0.18))
                     }
-                    .padding(12)
+                    .buttonStyle(.plain)
                 }
-            }
 
-            controlsBar
+                floatingControlsMenuButton
+            }
+            .padding(.trailing, 8)
+            .padding(.bottom, 8)
         }
         .onAppear {
             let nowPlaying = player.isPlaying
@@ -137,6 +146,18 @@ public struct SyncedLyricsPanelView: View {
         .sheet(isPresented: $showFileImporter) {
             LyricsFilePicker { url in
                 lyrics.importLyricsFile(url: url)
+            }
+        }
+        .sheet(isPresented: $showShareSheet) {
+            if let song = player.currentSong {
+                LyricsShareSheetView(
+                    song: song,
+                    lines: lyrics.lines,
+                    initialLineIndex: shareInitialLineIndex,
+                    palette: palette,
+                    artworkImage: artworkImage,
+                    blurredImage: blurredImage
+                )
             }
         }
     }
@@ -218,8 +239,8 @@ public struct SyncedLyricsPanelView: View {
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        Color.clear.frame(height: 24)
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        Color.clear.frame(height: 22)
                         ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
                             let isActive = activeRows.contains(idx)
                             let isPast = focusIndex.map { idx < $0 } ?? false
@@ -246,9 +267,17 @@ public struct SyncedLyricsPanelView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(LyricRowPressStyle(reduceMotion: reduceMotion))
+                            .simultaneousGesture(
+                                LongPressGesture(minimumDuration: 0.45)
+                                    .onEnded { _ in
+                                        AudenHaptics.medium()
+                                        shareInitialLineIndex = idx
+                                        showShareSheet = true
+                                    }
+                            )
                             .id(idx)
                         }
-                        Color.clear.frame(height: 150)
+                        Color.clear.frame(height: 140)
                     }
                     .padding(.horizontal, 2)
                 }
@@ -288,8 +317,8 @@ public struct SyncedLyricsPanelView: View {
             }
         } else {
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { _, line in
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { idx, line in
                         if line.isGap {
                             Color.clear.frame(height: 10)
                         } else if isGeniusSectionHeader(line.text) {
@@ -299,10 +328,16 @@ public struct SyncedLyricsPanelView: View {
                                 .padding(.top, 8)
                         } else {
                             Text(line.text)
-                                .font(.system(size: 30, weight: .bold))
-                                .lineSpacing(3)
+                                .font(.system(size: 32, weight: .bold))
+                                .lineSpacing(4)
                                 .foregroundStyle(palette.onBackground.opacity(0.92))
                                 .fixedSize(horizontal: false, vertical: true)
+                                .contentShape(Rectangle())
+                                .onLongPressGesture(minimumDuration: 0.45) {
+                                    AudenHaptics.medium()
+                                    shareInitialLineIndex = idx
+                                    showShareSheet = true
+                                }
                         }
                     }
                 }
@@ -313,8 +348,8 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
-    private static let falloffAlphaPhone: [Double] = [1.0, 0.74, 0.60, 0.48, 0.40, 0.34]
-    private static let falloffBlur: [CGFloat] = [0.0, 1.5, 2.8, 4.0]
+    private static let falloffAlphaPhone: [Double] = [1.0, 0.65, 0.50, 0.38, 0.30, 0.25]
+    private static let falloffBlur: [CGFloat] = [0.0, 2.2, 3.4, 4.5]
 
     @ViewBuilder
     private func syncedLineRow(
@@ -393,7 +428,7 @@ public struct SyncedLyricsPanelView: View {
                     textColor: palette.onBackground,
                     accentGlow: palette.accent,
                     alignment: hAlign,
-                    fontSize: 33,
+                    fontSize: 32,
                     offsetMs: offset,
                     isActive: isActive,
                     isPast: isPast,
@@ -402,9 +437,9 @@ public struct SyncedLyricsPanelView: View {
                     reduceMotion: reduceMotion
                 )
             } else {
-                let litAlpha: Double = (isActive || isPast) ? 1.0 : 0.45
+                let litAlpha: Double = (isActive || isPast) ? 1.0 : 0.44
                 Text(line.text)
-                    .font(.system(size: 33, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .lineSpacing(4)
                     .foregroundStyle(palette.onBackground.opacity(litAlpha))
                     .multilineTextAlignment(isRight ? .trailing : .leading)
@@ -446,97 +481,81 @@ public struct SyncedLyricsPanelView: View {
     private var syncBadgeInfo: (label: String, icon: String, tint: Color)? {
         guard hasSyncedTiming else { return nil }
         if lyrics.isNativeWordSynced {
-            return ("Sílaba", "waveform.path.ecg", palette.accent)
+            return ("Sincronía: Sílaba", "waveform.path.ecg", palette.accent)
+        } else if lyrics.isAudioAligned {
+            return ("Sincronía: Auto · Audio", "waveform.badge.magnifyingglass", .green)
         } else if lyrics.isAutoEstimated {
-            return ("Auto", "sparkles", .orange)
+            return ("Sincronía: Auto · Ritmo", "sparkles", .orange)
         } else {
-            return ("Línea", "text.alignleft", palette.onBackgroundVariant)
+            return ("Sincronía: Línea", "text.alignleft", palette.onBackgroundVariant)
         }
     }
 
-    private var controlsBar: some View {
-        AudenGlassContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    AudenHaptics.light()
-                    showProviders = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "text.bubble")
-                        Text(lyrics.currentSource?.label ?? "Proveedor")
-                            .lineLimit(1)
-                    }
-                    .audenFont(.labelMedium)
-                    .foregroundStyle(palette.onBackground)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .audenGlass(in: Capsule(), interactive: true, solidFill: palette.elevated)
-                }
-                .buttonStyle(.plain)
-
-                if let badge = syncBadgeInfo {
-                    HStack(spacing: 4) {
-                        Image(systemName: badge.icon)
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(badge.label)
-                            .audenFont(.labelSmall)
-                            .fontWeight(.semibold)
-                    }
-                    .foregroundStyle(badge.tint)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(badge.tint.opacity(0.16), in: Capsule())
-                }
-
-                Button {
-                    AudenHaptics.light()
-                    showOffset = true
-                } label: {
-                    let sec = Double(lyrics.effectiveOffsetMs) / 1000.0
-                    let label = lyrics.effectiveOffsetMs == 0 ? "Sincronía" : String(format: "%+.1fs", sec)
-                    Label(label, systemImage: "timer")
-                        .audenFont(.labelMedium).monospacedDigit()
-                        .foregroundStyle(lyrics.effectiveOffsetMs != 0 ? palette.accent : palette.onBackground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .audenGlass(
-                            in: Capsule(),
-                            interactive: true,
-                            tint: lyrics.effectiveOffsetMs != 0 ? palette.accent.opacity(0.25) : nil,
-                            solidFill: palette.elevated
-                        )
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 4)
-
-                Button {
-                    AudenHaptics.light()
-                    showFileImporter = true
-                } label: {
-                    Image(systemName: "doc.badge.plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.onBackground)
-                        .frame(width: 36, height: 36)
-                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Importar archivo .lrc o .ttml")
-
-                Button {
-                    AudenHaptics.light()
-                    showSourcesSettings = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.onBackground)
-                        .frame(width: 36, height: 36)
-                        .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Configurar fuentes de letras")
+    /// Single compact floating circular glass controls button (IMG_1373) replacing cluttered bottom bar over lyrics.
+    private var floatingControlsMenuButton: some View {
+        Menu {
+            if let badge = syncBadgeInfo {
+                Label(badge.label, systemImage: badge.icon)
             }
+            Divider()
+            Button {
+                AudenHaptics.light()
+                showProviders = true
+            } label: {
+                Label("Proveedor: \(lyrics.currentSource?.label ?? "Auto")", systemImage: "text.bubble")
+            }
+
+            let offsetSec = Double(lyrics.effectiveOffsetMs) / 1000.0
+            let offsetLabel = lyrics.effectiveOffsetMs == 0 ? "Sincronía (0.0 s)" : String(format: "Sincronía (%+.1f s)", offsetSec)
+            Button {
+                AudenHaptics.light()
+                showOffset = true
+            } label: {
+                Label(offsetLabel, systemImage: "timer")
+            }
+
+            if !lyrics.isNativeWordSynced && player.currentSong != nil {
+                Button {
+                    AudenHaptics.light()
+                    lyrics.resyncWithAudio()
+                } label: {
+                    Label("Re-sincronizar con audio", systemImage: "waveform.and.magnifyingglass")
+                }
+            }
+
+            if !lyrics.lines.isEmpty && player.currentSong != nil {
+                Button {
+                    AudenHaptics.light()
+                    shareInitialLineIndex = focusDriver.activeRows.first
+                    showShareSheet = true
+                } label: {
+                    Label("Compartir letra", systemImage: "square.and.arrow.up")
+                }
+            }
+
+            Divider()
+
+            Button {
+                AudenHaptics.light()
+                showFileImporter = true
+            } label: {
+                Label("Importar .lrc / .ttml", systemImage: "doc.badge.plus")
+            }
+
+            Button {
+                AudenHaptics.light()
+                showSourcesSettings = true
+            } label: {
+                Label("Configurar fuentes de letras", systemImage: "slider.horizontal.3")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.18))
         }
+        .accessibilityLabel("Controles de letras")
     }
 }
 
