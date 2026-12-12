@@ -948,6 +948,8 @@ public enum LyricsTimingSynthesizer {
             return [trimmed]
         }
 
+        let hasSpanishDiacritic = lower.contains { spanishDiacritics.contains($0) }
+
         // Group adjacent vowels into nuclei using Spanish diphthong vs hiatus rules
         var nuclei: [(start: Int, end: Int)] = []
         var i = lo
@@ -956,6 +958,12 @@ public enum LyricsTimingSynthesizer {
                 let start = i
                 var end = i
                 while end + 1 <= hi && allVowels.contains(lower[end + 1]) {
+                    if !hasSpanishDiacritic,
+                       end + 2 <= hi,
+                       lower[end] == "e", lower[end + 1] == "a", lower[end + 2] == "u" {
+                        end += 2
+                        continue
+                    }
                     let prev = lower[end]
                     let next = lower[end + 1]
                     let bothStrong = strongVowels.contains(prev) && strongVowels.contains(next)
@@ -973,7 +981,6 @@ public enum LyricsTimingSynthesizer {
         }
 
         // English trailing silent -e heuristic (avoid mutating Spanish -te/-de/-che/-e when diacritics present)
-        let hasSpanishDiacritic = lower.contains { spanishDiacritics.contains($0) }
         if !hasSpanishDiacritic,
            nuclei.count >= 2,
            let lastNuc = nuclei.last,
@@ -1101,8 +1108,12 @@ public enum LyricsTimingSynthesizer {
         endMs: Int64,
         splitParts: [String]? = nil
     ) -> [LyricSyllable] {
+        guard !wordText.isEmpty, endMs > startMs else { return [] }
         let parts = splitParts ?? splitIntoSyllables(wordText)
-        guard parts.count >= 2, endMs > startMs else { return [] }
+        guard !parts.isEmpty else { return [] }
+        if parts.count == 1 {
+            return [LyricSyllable(startMs: startMs, endMs: endMs, startChar: 0, endChar: wordText.count)]
+        }
         let span = Double(endMs - startMs)
         let weights = parts.map { part -> Double in
             let lower = part.lowercased()
