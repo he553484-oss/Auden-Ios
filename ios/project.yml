@@ -51,8 +51,6 @@ targets:
     dependencies:
       - target: Auden
       - package: GRDB
-      - package: OnnxRuntime
-        product: onnxruntime
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.auden.ios.tests
