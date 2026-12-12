@@ -1,6 +1,7 @@
 // Auden — iOS port of Yahel0506/Auden (fork of BitChord)
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
+import AVFoundation
 import MediaPlayer
 import SwiftUI
 
@@ -57,223 +58,240 @@ public struct NowPlayingSheetView: View {
 
     public var body: some View {
         GeometryReader { screenGeo in
+            let realInsets = AudenDeviceLayout.realSafeAreaInsets(fallback: screenGeo.safeAreaInsets)
             let fullWidth = screenGeo.size.width
-            let fullHeight = screenGeo.size.height + screenGeo.safeAreaInsets.top + screenGeo.safeAreaInsets.bottom
+            let usableHeight = screenGeo.size.height
+            let fullHeight = usableHeight + realInsets.top + realInsets.bottom
+            let horizontalPad = AudenDeviceLayout.playerHorizontalPadding(for: fullWidth)
+            let coverSide = AudenDeviceLayout.playerCoverSide(width: fullWidth, usableHeight: usableHeight)
             let dismissProgress = min(max(dragDismissOffset / 280, 0), 1)
             let isImmersiveLyrics = (panelMode == .lyrics && lyricsChromeHidden)
 
-            ZStack(alignment: .top) {
-                FullCoverBlurredBackdrop(
-                    image: artworkController.image,
-                    blurredImage: artworkController.blurredImage,
-                    palette: palette,
-                    topBandLuminance: artworkController.seed?.topBandLuminance,
-                    isDark: isDark,
-                    reduceAnimation: effectiveReduceMotion,
-                    isPlaying: player.isPlaying
-                )
-                .ignoresSafeArea()
-
-                if isFullBleed {
-                    fullBleedArtworkLayer(width: fullWidth, totalHeight: fullHeight)
-                        .id("fullbleed-\(activeSong?.videoId ?? router.activeCoverPreset.rawValue)")
-                        .transition(effectiveReduceMotion ? .identity : .opacity)
-                        .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeSong?.videoId)
-                        .ignoresSafeArea()
-                        .gesture(artworkSkipGesture)
-                }
-
-                VStack(spacing: panelMode == .artwork ? 16 : 12) {
-                    VStack(spacing: panelMode == .artwork ? 0 : 8) {
-                        Capsule()
-                            .fill(Color.white.opacity(isFullBleed ? 0.56 : 0.38))
-                            .frame(width: 38, height: 5)
-                            .shadow(color: .black.opacity(isFullBleed ? 0.35 : 0), radius: 4, y: 1)
-                            .padding(.top, max(10, screenGeo.safeAreaInsets.top + 4))
-                            .padding(.bottom, panelMode == .artwork ? 0 : 2)
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                AudenHaptics.light()
-                                dismiss()
-                            }
-                            .accessibilityLabel("Cerrar reproductor")
-                            .accessibilityAddTraits(.isButton)
-
-                        if panelMode != .artwork {
-                            HStack(spacing: 12) {
-                                Button {
-                                    AudenHaptics.light()
-                                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
-                                        lyricsChromeHidden = false
-                                        panelMode = .artwork
-                                    }
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        if let song = activeSong {
-                                            RemoteArtworkView(
-                                                urlString: song.artworkAt(120) ?? song.thumbnailUrl,
-                                                px: 120,
-                                                cornerRadius: 8
-                                            )
-                                            .matchedGeometryEffect(id: "playerCover", in: coverNamespace)
-                                            .frame(width: 48, height: 48)
-                                            .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
-                                        }
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 5) {
-                                                MarqueeText(
-                                                    activeSong?.title ?? router.activeCoverPreset.title,
-                                                    style: .titleMedium,
-                                                    color: .white
-                                                )
-                                                if activeSong?.isExplicit == true {
-                                                    Text("E")
-                                                        .font(.system(size: 10, weight: .bold))
-                                                        .foregroundStyle(.black)
-                                                        .padding(.horizontal, 4)
-                                                        .padding(.vertical, 1)
-                                                        .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 3))
-                                                }
-                                            }
-                                            MarqueeText(
-                                                activeSong?.artist ?? router.activeCoverPreset.artist,
-                                                style: .bodyMedium,
-                                                color: .white.opacity(0.72)
-                                            )
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Volver a carátula")
-
-                                trackActionIconsRow
-                            }
-                            .padding(.top, 2)
+            VStack(spacing: panelMode == .artwork ? 14 : 12) {
+                VStack(spacing: panelMode == .artwork ? 0 : 8) {
+                    Capsule()
+                        .fill(Color.white.opacity(isFullBleed ? 0.60 : 0.38))
+                        .frame(width: 38, height: 5)
+                        .shadow(color: .black.opacity(isFullBleed ? 0.35 : 0), radius: 4, y: 1)
+                        .padding(.top, 6)
+                        .padding(.bottom, panelMode == .artwork ? 2 : 2)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            AudenHaptics.light()
+                            dismiss()
                         }
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(sheetHandleDismissGesture)
+                        .accessibilityLabel("Cerrar reproductor")
+                        .accessibilityAddTraits(.isButton)
 
                     if panelMode != .artwork {
-                        if panelMode == .lyrics {
-                            SyncedLyricsPanelView(
-                                player: player,
-                                lyrics: lyricsController,
-                                preferences: lyricsPreferences,
-                                palette: palette,
-                                reduceMotion: effectiveReduceMotion,
-                                artworkImage: artworkController.image,
-                                blurredImage: artworkController.blurredImage,
-                                immersiveChromeHidden: $lyricsChromeHidden
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
-                        } else {
-                            InlineQueuePanelView(
-                                player: player,
-                                palette: palette
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
-                        }
-                    } else if isFullBleed {
-                        Spacer(minLength: screenGeo.size.height * 0.38)
-                        trackHeaderRow
-                    } else {
-                        Spacer(minLength: 4)
-
-                        coverArtwork
-                            .matchedGeometryEffect(id: "playerCover", in: coverNamespace)
-                            .id(activeSong?.videoId ?? router.activeCoverPreset.rawValue)
-                            .transition(
-                                effectiveReduceMotion
-                                    ? .identity
-                                    : .asymmetric(
-                                        insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading)
-                                            .combined(with: .opacity)
-                                            .combined(with: .scale(scale: 0.92)),
-                                        removal: .move(edge: skipDirection >= 0 ? .leading : .trailing)
-                                            .combined(with: .opacity)
-                                            .combined(with: .scale(scale: 0.92))
-                                    )
-                            )
-                            .scaleEffect(player.isPlaying ? 1.0 : 0.84)
-                            .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.45)
-                            .rotation3DEffect(
-                                .degrees(effectiveReduceMotion ? 0 : Double(coverDragX) / 22.0),
-                                axis: (x: 0, y: 1, z: 0),
-                                perspective: 0.65
-                            )
-                            .animation(effectiveReduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.78), value: player.isPlaying)
-                            .animation(effectiveReduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: activeSong?.videoId)
-                            .gesture(artworkSkipGesture)
-
-                        Spacer(minLength: 8)
-
-                        trackHeaderRow
-                    }
-
-                    if case .error(let errMsg) = player.playbackState {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.yellow)
-                            Text(errMsg)
-                                .audenFont(.labelSmall)
-                                .foregroundStyle(.white.opacity(0.9))
-                                .lineLimit(2)
-                            Spacer()
-                            Button("Reintentar") {
+                        HStack(spacing: 12) {
+                            Button {
                                 AudenHaptics.light()
-                                player.togglePlayPause()
+                                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                                    lyricsChromeHidden = false
+                                    panelMode = .artwork
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    if let song = activeSong {
+                                        RemoteArtworkView(
+                                            urlString: song.artworkAt(120) ?? song.thumbnailUrl,
+                                            px: 120,
+                                            cornerRadius: 8
+                                        )
+                                        .matchedGeometryEffect(id: "playerCover", in: coverNamespace)
+                                        .frame(width: 48, height: 48)
+                                        .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            MarqueeText(
+                                                activeSong?.title ?? router.activeCoverPreset.title,
+                                                style: .titleMedium,
+                                                color: .white
+                                            )
+                                            if activeSong?.isExplicit == true {
+                                                Text("E")
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .foregroundStyle(.black)
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 3))
+                                            }
+                                        }
+                                        MarqueeText(
+                                            activeSong?.artist ?? router.activeCoverPreset.artist,
+                                            style: .bodyMedium,
+                                            color: .white.opacity(0.72)
+                                        )
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .audenFont(.labelMedium)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.2), in: Capsule())
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Volver a carátula")
+
+                            trackActionIconsRow
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-                    }
-
-                    if let notice = actionNotice {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle.fill")
-                                .foregroundStyle(.white.opacity(0.9))
-                            Text(notice)
-                                .audenFont(.labelSmall)
-                                .foregroundStyle(.white.opacity(0.92))
-                                .lineLimit(2)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-                        .transition(.opacity)
-                    }
-
-                    if !isImmersiveLyrics {
-                        VStack(spacing: 14) {
-                            PlayerScrubberView(
-                                player: player,
-                                isScrubbing: $isScrubbing,
-                                reduceMotion: effectiveReduceMotion
-                            )
-
-                            transportControls
-
-                            secondaryActionBar
-                        }
-                        .transition(effectiveReduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                        .padding(.top, 2)
                     }
                 }
-                .padding(.horizontal, 26)
-                .padding(.bottom, max(18, screenGeo.safeAreaInsets.bottom + (isImmersiveLyrics ? 2 : 8)))
-                .animation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.88), value: isImmersiveLyrics)
+                .contentShape(Rectangle())
+                .gesture(sheetHandleDismissGesture)
+
+                if panelMode != .artwork {
+                    if panelMode == .lyrics {
+                        SyncedLyricsPanelView(
+                            player: player,
+                            lyrics: lyricsController,
+                            preferences: lyricsPreferences,
+                            palette: palette,
+                            reduceMotion: effectiveReduceMotion,
+                            artworkImage: artworkController.image,
+                            blurredImage: artworkController.blurredImage,
+                            immersiveChromeHidden: $lyricsChromeHidden
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                    } else {
+                        InlineQueuePanelView(
+                            player: player,
+                            palette: palette,
+                            reduceMotion: effectiveReduceMotion
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                    }
+                } else if isFullBleed {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            toggleFavoriteWithBurst()
+                        }
+                        .gesture(artworkSkipGesture)
+                    trackHeaderRow
+                } else {
+                    Spacer(minLength: 4)
+
+                    coverArtwork(side: coverSide)
+                        .matchedGeometryEffect(id: "playerCover", in: coverNamespace)
+                        .id(activeSong?.videoId ?? router.activeCoverPreset.rawValue)
+                        .transition(
+                            effectiveReduceMotion
+                                ? .identity
+                                : .asymmetric(
+                                    insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading)
+                                        .combined(with: .opacity)
+                                        .combined(with: .scale(scale: 0.92)),
+                                    removal: .move(edge: skipDirection >= 0 ? .leading : .trailing)
+                                        .combined(with: .opacity)
+                                        .combined(with: .scale(scale: 0.92))
+                                )
+                        )
+                        .scaleEffect(player.isPlaying ? 1.0 : 0.79)
+                        .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.45)
+                        .rotation3DEffect(
+                            .degrees(effectiveReduceMotion ? 0 : Double(coverDragX) / 22.0),
+                            axis: (x: 0, y: 1, z: 0),
+                            perspective: 0.65
+                        )
+                        .animation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: player.isPlaying)
+                        .animation(effectiveReduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: activeSong?.videoId)
+                        .onTapGesture(count: 2) {
+                            toggleFavoriteWithBurst()
+                        }
+                        .gesture(artworkSkipGesture)
+
+                    Spacer(minLength: 8)
+
+                    trackHeaderRow
+                }
+
+                if case .error(let errMsg) = player.playbackState {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(errMsg)
+                            .audenFont(.labelSmall)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(2)
+                        Spacer()
+                        Button("Reintentar") {
+                            AudenHaptics.light()
+                            player.togglePlayPause()
+                        }
+                        .audenFont(.labelMedium)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.2), in: Capsule())
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                if let notice = actionNotice {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(.white.opacity(0.9))
+                        Text(notice)
+                            .audenFont(.labelSmall)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(2)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                    .transition(.opacity)
+                }
+
+                if !isImmersiveLyrics {
+                    VStack(spacing: 13) {
+                        PlayerScrubberView(
+                            player: player,
+                            isScrubbing: $isScrubbing,
+                            reduceMotion: effectiveReduceMotion
+                        )
+
+                        transportControls
+
+                        secondaryActionBar
+                    }
+                    .transition(effectiveReduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, horizontalPad)
+            .padding(.bottom, isImmersiveLyrics ? 2 : 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.88), value: isImmersiveLyrics)
+            .background {
+                ZStack(alignment: .top) {
+                    FullCoverBlurredBackdrop(
+                        image: artworkController.image,
+                        blurredImage: artworkController.blurredImage,
+                        palette: palette,
+                        topBandLuminance: artworkController.seed?.topBandLuminance,
+                        isDark: isDark,
+                        reduceAnimation: effectiveReduceMotion,
+                        isPlaying: player.isPlaying
+                    )
+                    .ignoresSafeArea()
+
+                    if isFullBleed {
+                        fullBleedArtworkLayer(width: fullWidth, totalHeight: fullHeight)
+                            .id("fullbleed-\(activeSong?.videoId ?? router.activeCoverPreset.rawValue)")
+                            .transition(effectiveReduceMotion ? .identity : .opacity)
+                            .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeSong?.videoId)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .ignoresSafeArea()
+                    }
+                }
+                .ignoresSafeArea()
             }
             .clipShape(RoundedRectangle(cornerRadius: dragDismissOffset > 2 ? 38 : 0, style: .continuous))
             .scaleEffect(1.0 - dismissProgress * 0.06, anchor: .top)
@@ -299,7 +317,6 @@ public struct NowPlayingSheetView: View {
                     }
             )
         }
-        .ignoresSafeArea()
         .onAppear { syncArtwork() }
         .task(id: "\(activeSong?.videoId ?? "")-\(theme.animatedCoverArt)") {
             activeCanvas = nil
@@ -317,15 +334,20 @@ public struct NowPlayingSheetView: View {
         }
         .sheet(isPresented: $automixEngine.promptVisible) {
             AutomixEngineAlertView()
-                .presentationDetents([.medium])
+                .presentationDetents([.fraction(0.56), .large])
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showSleepTimer) {
             SleepTimerSheetView(timer: player.sleepTimer)
                 .environmentObject(theme)
+                .presentationDetents([.medium, .large])
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showAudioOptions) {
             AudioEffectsSheetView(player: player)
                 .environmentObject(theme)
+                .presentationDetents([.medium, .large])
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showEqualizer) {
             NavigationStack {
@@ -339,6 +361,8 @@ public struct NowPlayingSheetView: View {
                 }
             }
             .environmentObject(theme)
+            .tint(accent)
+            .audenSheetStyle()
         }
         .onChange(of: player.currentSong?.videoId) { _ in
             syncArtwork()
@@ -380,6 +404,31 @@ public struct NowPlayingSheetView: View {
            let urlStr = song.artworkAt(Song.cardArtPx) ?? song.thumbnailUrl,
            let url = URL(string: urlStr) {
             artworkController.load(source: .remote(url))
+        }
+    }
+
+    private func toggleFavoriteWithBurst() {
+        guard let song = activeSong else { return }
+        AudenHaptics.light()
+        let nowLiked = favorites.toggle(song)
+        if nowLiked {
+            starBurstTrigger += 1
+        }
+        Task {
+            guard await InnertubeClient.shared.isSignedIn() else { return }
+            do {
+                try await YtMusicRepository.shared.rate(
+                    videoId: song.videoId,
+                    status: nowLiked ? .like : .indifferent
+                )
+            } catch {
+                let msg = "No se pudo sincronizar con YouTube Music (guardado en local)"
+                await MainActor.run { actionNotice = msg }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await MainActor.run {
+                    if actionNotice == msg { actionNotice = nil }
+                }
+            }
         }
     }
 
@@ -433,124 +482,117 @@ public struct NowPlayingSheetView: View {
             if let song = activeSong {
                 let isLiked = favorites.contains(song.videoId)
                 Button {
-                    AudenHaptics.light()
-                    let nowLiked = favorites.toggle(song)
-                    if nowLiked {
-                        starBurstTrigger += 1
-                    }
-                    Task {
-                        guard await InnertubeClient.shared.isSignedIn() else { return }
-                        do {
-                            try await YtMusicRepository.shared.rate(
-                                videoId: song.videoId,
-                                status: nowLiked ? .like : .indifferent
-                            )
-                        } catch {
-                            let msg = "No se pudo sincronizar con YouTube Music (guardado en local)"
-                            await MainActor.run { actionNotice = msg }
-                            try? await Task.sleep(nanoseconds: 3_000_000_000)
-                            await MainActor.run {
-                                if actionNotice == msg { actionNotice = nil }
-                            }
-                        }
-                    }
+                    toggleFavoriteWithBurst()
                 } label: {
                     ZStack {
                         if !effectiveReduceMotion {
                             StarBurstOverlay(trigger: starBurstTrigger)
                         }
                         Image(systemName: isLiked ? "star.fill" : "star")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(isLiked ? Color(rgb: 0xFFD60A) : Color.white.opacity(0.92))
                             .scaleEffect(isLiked ? 1.08 : 1.0)
-                            .animation(.spring(response: 0.30, dampingFraction: 0.56), value: isLiked)
+                            .animation(.audenBouncySpring, value: isLiked)
                     }
                     .frame(width: 32, height: 32)
                     .background(
-                        isLiked ? Color.white.opacity(0.16) : Color.clear,
+                        isLiked ? Color.white.opacity(0.20) : Color.white.opacity(0.14),
                         in: Circle()
                     )
                 }
+                .buttonStyle(AudenCardPressStyle())
                 .accessibilityLabel(isLiked ? "Quitar de favoritos" : "Favorito")
             }
 
             Menu {
-                Button {
-                    player.toggleShuffle()
-                } label: {
-                    Label(player.shuffleEnabled ? "Desactivar aleatorio" : "Aleatorio", systemImage: "shuffle")
-                }
-                Button {
-                    player.repeatMode = player.repeatMode.next
-                } label: {
-                    Label("Repetir: \(player.repeatMode.label)", systemImage: player.repeatMode.systemImage)
-                }
-                Button {
-                    if player.crossfadeMode == .automix {
-                        player.setCrossfadeMode(.off)
-                    } else {
-                        automixEngine.requestOn()
-                    }
-                } label: {
-                    Label(
-                        player.crossfadeMode == .automix ? "Desactivar Automix" : "Automix (transiciones IA)",
-                        systemImage: "waveform.path.ecg"
-                    )
-                }
-                Divider()
-                Button {
-                    AudenHaptics.light()
-                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
-                        theme.fullBleedArtwork.toggle()
-                    }
-                } label: {
-                    Label(
-                        theme.fullBleedArtwork ? "Portada cuadrada" : "Portada completa",
-                        systemImage: theme.fullBleedArtwork ? "square" : "rectangle.expand.vertical"
-                    )
-                }
-                Button { showEqualizer = true } label: {
-                    Label("Ecualizador (10 bandas)", systemImage: "slider.vertical.3")
-                }
-                Button { showAudioOptions = true } label: {
-                    Label("Velocidad, Crossfade y Silencios", systemImage: "gauge.with.dots.needle.67percent")
-                }
-                Button { showSleepTimer = true } label: {
-                    Label("Temporizador de apagado", systemImage: "moon.zzz")
-                }
                 if let song = activeSong {
-                    if let albumId = song.albumId {
-                        Button {
-                            dismiss()
-                            router.push(.browseDetail(
-                                browseId: albumId,
-                                title: song.albumName ?? "Álbum",
-                                subtitle: song.artist,
-                                thumbnailUrl: song.thumbnailUrl
-                            ))
-                        } label: {
-                            Label("Ir al álbum", systemImage: "square.stack")
+                    Section {
+                        if let albumId = song.albumId {
+                            Button {
+                                dismiss()
+                                router.push(.browseDetail(
+                                    browseId: albumId,
+                                    title: song.albumName ?? "Álbum",
+                                    subtitle: song.artist,
+                                    thumbnailUrl: song.thumbnailUrl
+                                ))
+                            } label: {
+                                Label("Ir al álbum", systemImage: "square.stack")
+                            }
+                        }
+                        if let artistId = song.artistId {
+                            Button {
+                                dismiss()
+                                router.push(.artistDetail(
+                                    browseId: artistId,
+                                    name: song.artist,
+                                    thumbnailUrl: nil
+                                ))
+                            } label: {
+                                Label("Ir al artista", systemImage: "person.wave.2")
+                            }
+                        }
+                        if !song.videoId.hasPrefix("local:") {
+                            Button {
+                                DownloadManager.shared.enqueue(song)
+                            } label: {
+                                Label("Descargar canción", systemImage: "arrow.down.circle")
+                            }
                         }
                     }
-                    if let artistId = song.artistId {
-                        Button {
-                            dismiss()
-                            router.push(.artistDetail(
-                                browseId: artistId,
-                                name: song.artist,
-                                thumbnailUrl: nil
-                            ))
-                        } label: {
-                            Label("Ir al artista", systemImage: "person.wave.2")
+                }
+
+                Section {
+                    Button {
+                        AudenHaptics.light()
+                        withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                            theme.fullBleedArtwork.toggle()
                         }
+                    } label: {
+                        Label(
+                            theme.fullBleedArtwork ? "Portada cuadrada" : "Portada completa",
+                            systemImage: theme.fullBleedArtwork ? "square" : "rectangle.expand.vertical"
+                        )
                     }
-                    if !song.videoId.hasPrefix("local:") {
-                        Divider()
-                        Button {
-                            DownloadManager.shared.enqueue(song)
-                        } label: {
-                            Label("Descargar canción", systemImage: "arrow.down.circle")
+                    Button {
+                        AudenHaptics.selection()
+                        player.toggleShuffle()
+                    } label: {
+                        Label(
+                            player.shuffleEnabled ? "Aleatorio activado" : "Aleatorio",
+                            systemImage: player.shuffleEnabled ? "checkmark" : "shuffle"
+                        )
+                    }
+                    Button {
+                        AudenHaptics.selection()
+                        player.repeatMode = player.repeatMode.next
+                    } label: {
+                        Label("Repetir: \(player.repeatMode.label)", systemImage: player.repeatMode.systemImage)
+                    }
+                    Button {
+                        AudenHaptics.selection()
+                        if player.crossfadeMode == .automix {
+                            player.setCrossfadeMode(.off)
+                        } else {
+                            automixEngine.requestOn()
                         }
+                    } label: {
+                        Label(
+                            player.crossfadeMode == .automix ? "Automix activado" : "Automix (transiciones IA)",
+                            systemImage: player.crossfadeMode == .automix ? "checkmark" : "waveform.path.ecg"
+                        )
+                    }
+                }
+
+                Section {
+                    Button { showEqualizer = true } label: {
+                        Label("Ecualizador (10 bandas)", systemImage: "slider.vertical.3")
+                    }
+                    Button { showAudioOptions = true } label: {
+                        Label("Velocidad y Crossfade", systemImage: "gauge.with.dots.needle.67percent")
+                    }
+                    Button { showSleepTimer = true } label: {
+                        Label("Temporizador de apagado", systemImage: "moon.zzz")
                     }
                 }
             } label: {
@@ -558,7 +600,7 @@ public struct NowPlayingSheetView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.white.opacity(0.92))
                     .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.16), in: Circle())
+                    .background(Color.white.opacity(0.14), in: Circle())
             }
             .accessibilityLabel("Más opciones")
         }
@@ -594,7 +636,7 @@ public struct NowPlayingSheetView: View {
 
     @ViewBuilder
     private func fullBleedArtworkLayer(width: CGFloat, totalHeight: CGFloat) -> some View {
-        let heroHeight = min(totalHeight * 0.68, max(width * 1.18, totalHeight * 0.58))
+        let heroHeight = AudenDeviceLayout.fullBleedHeroHeight(width: width, totalHeight: totalHeight)
         ZStack {
             if let song = activeSong {
                 let artUrl = song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl
@@ -654,23 +696,23 @@ public struct NowPlayingSheetView: View {
         )
         .overlay(alignment: .top) {
             LinearGradient(
-                colors: [.black.opacity(0.32), .clear],
+                colors: [.black.opacity(0.38), .clear],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 84)
+            .frame(height: 110)
             .allowsHitTesting(false)
         }
     }
 
     @ViewBuilder
-    private var coverArtwork: some View {
+    private func coverArtwork(side: CGFloat) -> some View {
         if let song = activeSong {
             ZStack {
                 RemoteArtworkView(
                     urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
                     px: Song.playerArtPx,
-                    cornerRadius: 16
+                    cornerRadius: 14
                 )
                 if theme.animatedCoverArt,
                    let canvas = activeCanvas,
@@ -680,15 +722,14 @@ public struct NowPlayingSheetView: View {
                         fallbackURL: canvas.fallbackUrl.flatMap(URL.init(string:)),
                         isPlaying: player.isPlaying && panelMode == .artwork
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .allowsHitTesting(false)
                 }
             }
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 344, maxHeight: 344)
-            .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.25), radius: player.isPlaying ? 28 : 14, y: player.isPlaying ? 16 : 8)
+            .frame(width: side, height: side)
+            .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
         } else {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: router.activeCoverPreset.gradientColors,
@@ -696,20 +737,19 @@ public struct NowPlayingSheetView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 344, maxHeight: 344)
+                .frame(width: side, height: side)
                 .overlay(
                     Image(systemName: "music.note")
                         .font(.system(size: 74, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.88))
                 )
-                .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.25), radius: player.isPlaying ? 28 : 14, y: player.isPlaying ? 16 : 8)
+                .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
         }
     }
 
     private var transportControls: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 38) {
+            HStack(spacing: 48) {
                 Button {
                     AudenHaptics.light()
                     skipDirection = -1
@@ -724,7 +764,7 @@ public struct NowPlayingSheetView: View {
                             Image(systemName: "backward.fill")
                         }
                     }
-                    .font(.system(size: 32, weight: .semibold))
+                    .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(.white)
                 }
                 .buttonStyle(AppleMusicTransportButtonStyle())
@@ -739,16 +779,16 @@ public struct NowPlayingSheetView: View {
                             ProgressView().tint(.white).scaleEffect(1.2)
                         } else if #available(iOS 17, *) {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 46, weight: .semibold))
+                                .font(.system(size: 44, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .contentTransition(.symbolEffect(.replace))
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 46, weight: .semibold))
+                                .font(.system(size: 44, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
                     }
-                    .frame(width: 64, height: 64)
+                    .frame(width: 60, height: 60)
                 }
                 .buttonStyle(AppleMusicTransportButtonStyle())
                 .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
@@ -767,15 +807,15 @@ public struct NowPlayingSheetView: View {
                             Image(systemName: "forward.fill")
                         }
                     }
-                    .font(.system(size: 32, weight: .semibold))
+                    .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(.white)
                 }
                 .buttonStyle(AppleMusicTransportButtonStyle())
                 .accessibilityLabel("Siguiente")
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
 
-            AppleMusicVolumeRow()
+            AppleMusicVolumeRow(reduceMotion: effectiveReduceMotion)
         }
     }
 
@@ -791,14 +831,15 @@ public struct NowPlayingSheetView: View {
             } label: {
                 Image(systemName: "quote.bubble.fill")
                     .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(panelMode == .lyrics ? Color.black.opacity(0.78) : Color.white.opacity(0.68))
+                    .foregroundStyle(panelMode == .lyrics ? Color.black.opacity(0.80) : Color.white.opacity(0.68))
                     .frame(width: 42, height: 42)
                     .background(
                         Circle()
-                            .fill(panelMode == .lyrics ? Color.white.opacity(0.68) : Color.clear)
+                            .fill(panelMode == .lyrics ? Color.white.opacity(0.76) : Color.clear)
                     )
                     .animation(effectiveReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: panelMode)
             }
+            .buttonStyle(AudenCardPressStyle())
             .accessibilityLabel(panelMode == .lyrics ? "Ocultar letras" : "Mostrar letras")
 
             Spacer()
@@ -826,14 +867,15 @@ public struct NowPlayingSheetView: View {
             } label: {
                 Image(systemName: "list.bullet")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(panelMode == .queue ? Color.black.opacity(0.78) : Color.white.opacity(0.68))
+                    .foregroundStyle(panelMode == .queue ? Color.black.opacity(0.80) : Color.white.opacity(0.68))
                     .frame(width: 42, height: 42)
                     .background(
                         Circle()
-                            .fill(panelMode == .queue ? Color.white.opacity(0.68) : Color.clear)
+                            .fill(panelMode == .queue ? Color.white.opacity(0.76) : Color.clear)
                     )
                     .animation(effectiveReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: panelMode)
             }
+            .buttonStyle(AudenCardPressStyle())
             .accessibilityLabel(panelMode == .queue ? "Ocultar cola" : "Cola de reproducción")
 
             Spacer()
@@ -849,6 +891,7 @@ private struct PlayerScrubberView: View {
 
     @State private var scrubPosition: TimeInterval = 0
     @State private var syncedTime: TimeInterval = 0
+    @State private var hitEdge = false
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || isScrubbing)) { _ in
@@ -859,13 +902,13 @@ private struct PlayerScrubberView: View {
             let fraction = min(max(liveTime / total, 0), 1)
             VStack(spacing: 6) {
                 GeometryReader { geo in
-                    let barHeight: CGFloat = isScrubbing ? 10 : 6.5
+                    let barHeight: CGFloat = isScrubbing ? 11.5 : 7
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(Color.white.opacity(0.22))
                             .frame(height: barHeight)
                         Capsule()
-                            .fill(Color.white.opacity(isScrubbing ? 0.96 : 0.62))
+                            .fill(Color.white.opacity(isScrubbing ? 0.96 : 0.72))
                             .frame(width: max(barHeight, geo.size.width * CGFloat(fraction)), height: barHeight)
                             .shadow(color: .white.opacity(isScrubbing ? 0.35 : 0), radius: 6)
                     }
@@ -876,39 +919,48 @@ private struct PlayerScrubberView: View {
                             .onChanged { value in
                                 if !isScrubbing { AudenHaptics.selection() }
                                 isScrubbing = true
-                                let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                let rawPct = value.location.x / max(1, geo.size.width)
+                                let atEdge = rawPct <= 0.004 || rawPct >= 0.996
+                                if atEdge && !hitEdge {
+                                    hitEdge = true
+                                    AudenHaptics.light()
+                                } else if !atEdge {
+                                    hitEdge = false
+                                }
+                                let pct = min(max(rawPct, 0), 1)
                                 scrubPosition = Double(pct) * total
                             }
                             .onEnded { value in
                                 let pct = min(max(value.location.x / max(1, geo.size.width), 0), 1)
                                 let target = Double(pct) * total
                                 isScrubbing = false
+                                hitEdge = false
                                 syncedTime = target
                                 player.seek(to: target)
                             }
                     )
-                    .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
+                    .animation(reduceMotion ? nil : .audenSnappySpring, value: isScrubbing)
                 }
                 .frame(height: 22)
 
                 HStack {
                     Text(Self.formatTime(liveTime))
-                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.48))
+                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.50))
                         .scaleEffect(isScrubbing && !reduceMotion ? 1.06 : 1.0, anchor: .leading)
                     Spacer()
                     if let statusLabel = player.activeTransitionLabel ?? player.activeStreamInfo,
                        player.playbackState != .idle {
                         Text(statusLabel)
                             .lineLimit(1)
-                            .foregroundStyle(player.isAutomixBlending ? Color.white.opacity(0.72) : Color.white.opacity(0.45))
+                            .foregroundStyle(player.isAutomixBlending ? Color.white.opacity(0.76) : Color.white.opacity(0.46))
                         Spacer()
                     }
                     Text("−" + Self.formatTime(max(0, player.duration - liveTime)))
-                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.48))
+                        .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.50))
                         .scaleEffect(isScrubbing && !reduceMotion ? 1.06 : 1.0, anchor: .trailing)
                 }
-                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isScrubbing)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .animation(reduceMotion ? nil : .audenSnappySpring, value: isScrubbing)
             }
         }
         .onAppear {
@@ -965,6 +1017,7 @@ private struct AutoMixGlyph: View {
 private struct InlineQueuePanelView: View {
     @ObservedObject var player: AudioPlayerEngine
     let palette: ArtworkPalette
+    var reduceMotion: Bool = false
     @ObservedObject private var automixEngine = AutomixEngine.shared
 
     var body: some View {
@@ -1022,13 +1075,13 @@ private struct InlineQueuePanelView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 38)
+                    .frame(height: 36)
                     .background(
                         Capsule()
-                            .fill(isAutomixOn ? Color.white.opacity(0.68) : Color.white.opacity(0.14))
+                            .fill(isAutomixOn ? Color.white.opacity(0.76) : Color.white.opacity(0.14))
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AudenCardPressStyle())
                 .accessibilityLabel(isAutomixOn ? "Desactivar AutoMix" : "Activar AutoMix")
             }
 
@@ -1075,91 +1128,103 @@ private struct InlineQueuePanelView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(upcoming) { entry in
-                        HStack(spacing: 12) {
-                            RemoteArtworkView(
-                                urlString: entry.song.thumbnailUrl,
-                                px: Song.rowArtPx,
-                                cornerRadius: 7
-                            )
-                            .frame(width: 48, height: 48)
+                queueList(upcoming: upcoming, offsetBase: offsetBase)
+            }
+        }
+        .animation(reduceMotion ? nil : .audenAppleSpring, value: upcoming.map(\.id))
+    }
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
-                                    Text(entry.song.title)
-                                        .font(.system(size: 15.5, weight: .medium))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    if entry.song.isExplicit == true {
-                                        Text("E")
-                                            .font(.system(size: 9.5, weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.82))
-                                            .frame(width: 15, height: 15)
-                                            .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                                    }
-                                }
-                                Text(entry.song.artist)
-                                    .font(.system(size: 13.5, weight: .regular))
-                                    .foregroundStyle(.white.opacity(0.64))
-                                    .lineLimit(1)
-                            }
+    @ViewBuilder
+    private func queueList(upcoming: [UpcomingQueueEntry], offsetBase: Int) -> some View {
+        let baseList = List {
+            ForEach(upcoming) { entry in
+                HStack(spacing: 12) {
+                    RemoteArtworkView(
+                        urlString: entry.song.thumbnailUrl,
+                        px: Song.rowArtPx,
+                        cornerRadius: 7
+                    )
+                    .frame(width: 48, height: 48)
 
-                            Spacer(minLength: 8)
-
-                            Image(systemName: "line.3.horizontal")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.38))
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            AudenHaptics.light()
-                            player.jumpToQueueItem(at: entry.offset)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                AudenHaptics.light()
-                                player.removeQueueItem(at: entry.offset)
-                            } label: {
-                                Label("Quitar", systemImage: "trash")
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(entry.song.title)
+                                .font(.system(size: 15.5, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if entry.song.isExplicit == true {
+                                Text("E")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.82))
+                                    .frame(width: 15, height: 15)
+                                    .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                             }
                         }
-                        .contextMenu {
-                            Button {
-                                player.jumpToQueueItem(at: entry.offset)
-                            } label: {
-                                Label("Reproducir ahora", systemImage: "play.fill")
-                            }
-                            Button(role: .destructive) {
-                                player.removeQueueItem(at: entry.offset)
-                            } label: {
-                                Label("Quitar de la cola", systemImage: "trash")
-                            }
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+                        Text(entry.song.artist)
+                            .font(.system(size: 13.5, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.64))
+                            .lineLimit(1)
                     }
-                    .onMove { fromOffsets, toOffset in
-                        let shifted = IndexSet(fromOffsets.map { offsetBase + $0 })
-                        player.moveQueueItem(from: shifted, to: offsetBase + toOffset)
+
+                    Spacer(minLength: 8)
+
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.38))
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    AudenHaptics.light()
+                    player.jumpToQueueItem(at: entry.offset)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        AudenHaptics.light()
+                        player.removeQueueItem(at: entry.offset)
+                    } label: {
+                        Label("Quitar", systemImage: "trash")
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.hidden)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.0),
-                            .init(color: .black, location: 0.88),
-                            .init(color: .black.opacity(0.05), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .contextMenu {
+                    Button {
+                        player.jumpToQueueItem(at: entry.offset)
+                    } label: {
+                        Label("Reproducir ahora", systemImage: "play.fill")
+                    }
+                    Button(role: .destructive) {
+                        player.removeQueueItem(at: entry.offset)
+                    } label: {
+                        Label("Quitar de la cola", systemImage: "trash")
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
             }
+            .onMove { fromOffsets, toOffset in
+                let shifted = IndexSet(fromOffsets.map { offsetBase + $0 })
+                player.moveQueueItem(from: shifted, to: offsetBase + toOffset)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0.0),
+                    .init(color: .black, location: 0.88),
+                    .init(color: .black.opacity(0.05), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+
+        if #available(iOS 17, *) {
+            baseList.contentMargins(.top, 0, for: .scrollContent)
+        } else {
+            baseList
         }
     }
 
@@ -1173,13 +1238,13 @@ private struct InlineQueuePanelView: View {
             content()
                 .foregroundStyle(active ? Color.black.opacity(0.82) : Color.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 38)
+                .frame(height: 36)
                 .background(
                     Capsule()
-                        .fill(active ? Color.white.opacity(0.68) : Color.white.opacity(0.14))
+                        .fill(active ? Color.white.opacity(0.76) : Color.white.opacity(0.14))
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenCardPressStyle())
         .accessibilityLabel(label)
     }
 }
@@ -1198,46 +1263,149 @@ private struct AppleMusicTransportButtonStyle: ButtonStyle {
     }
 }
 
-private struct AppleMusicVolumeRow: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "speaker.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
-            SystemVolumeSliderRepresentable()
-                .frame(height: 24)
-            Image(systemName: "speaker.wave.3.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+@MainActor
+private final class SystemVolumeController: ObservableObject {
+    @Published var volume: Float
+    private var observation: NSKeyValueObservation?
+    weak var hiddenSlider: UISlider?
+    var isDragging = false
+
+    init() {
+        let session = AVAudioSession.sharedInstance()
+        self.volume = session.outputVolume
+        self.observation = session.observe(\.outputVolume, options: [.initial, .new]) { [weak self] session, _ in
+            let newVal = session.outputVolume
+            Task { @MainActor [weak self] in
+                guard let self, !self.isDragging else { return }
+                self.volume = newVal
+            }
+        }
+    }
+
+    deinit {
+        observation?.invalidate()
+    }
+
+    func setVolume(_ rawValue: Float) {
+        let clamped = min(max(rawValue, 0), 1)
+        volume = clamped
+        guard let slider = hiddenSlider else { return }
+        slider.value = clamped
+        slider.sendActions(for: .valueChanged)
+    }
+}
+
+private struct HiddenSystemVolumeBridge: UIViewRepresentable {
+    let onSliderReady: (UISlider) -> Void
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let vol = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        vol.showsRouteButton = false
+        DispatchQueue.main.async { [weak vol] in
+            guard let vol else { return }
+            if let slider = vol.subviews.compactMap({ $0 as? UISlider }).first {
+                onSliderReady(slider)
+            }
+        }
+        return vol
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {
+        DispatchQueue.main.async { [weak uiView] in
+            guard let uiView else { return }
+            if let slider = uiView.subviews.compactMap({ $0 as? UISlider }).first {
+                onSliderReady(slider)
+            }
         }
     }
 }
 
-private struct SystemVolumeSliderRepresentable: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView {
-        let container = UIView(frame: .zero)
-        let vol = MPVolumeView(frame: .zero)
-        vol.showsRouteButton = false
-        vol.tintColor = .white
-        vol.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(vol)
-        NSLayoutConstraint.activate([
-            vol.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            vol.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            vol.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            vol.heightAnchor.constraint(equalToConstant: 24)
-        ])
-        for sub in vol.subviews {
-            if let slider = sub as? UISlider {
-                slider.minimumTrackTintColor = UIColor.white.withAlphaComponent(0.85)
-                slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.24)
-                slider.setThumbImage(UIImage(), for: .normal)
-            }
-        }
-        return container
-    }
+private struct AppleMusicVolumeRow: View {
+    let reduceMotion: Bool
+    @StateObject private var controller = SystemVolumeController()
+    @State private var isDragging = false
+    @State private var edgeNudge: CGFloat = 0
+    @State private var hitEdge = false
 
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    var body: some View {
+        ZStack {
+            HiddenSystemVolumeBridge { slider in
+                controller.hiddenSlider = slider
+            }
+            .frame(width: 1, height: 1)
+            .opacity(0.001)
+            .allowsHitTesting(false)
+
+            HStack(spacing: 12) {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isDragging ? 0.92 : 0.58))
+                    .scaleEffect(isDragging && !reduceMotion ? 1.18 : 1.0)
+
+                GeometryReader { geo in
+                    let barHeight: CGFloat = isDragging ? 11.5 : 7
+                    let fraction = CGFloat(min(max(controller.volume, 0), 1))
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.22))
+                            .frame(height: barHeight)
+                        Capsule()
+                            .fill(Color.white.opacity(isDragging ? 0.96 : 0.72))
+                            .frame(width: max(barHeight, geo.size.width * fraction), height: barHeight)
+                            .shadow(color: .white.opacity(isDragging ? 0.35 : 0), radius: 6)
+                    }
+                    .frame(height: 22)
+                    .offset(x: reduceMotion ? 0 : edgeNudge)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if !isDragging {
+                                    isDragging = true
+                                    controller.isDragging = true
+                                    AudenHaptics.selection()
+                                }
+                                let raw = value.location.x / max(1, geo.size.width)
+                                if raw < 0 {
+                                    edgeNudge = max(-4, raw * 14)
+                                    if !hitEdge {
+                                        hitEdge = true
+                                        AudenHaptics.light()
+                                    }
+                                } else if raw > 1 {
+                                    edgeNudge = min(4, (raw - 1) * 14)
+                                    if !hitEdge {
+                                        hitEdge = true
+                                        AudenHaptics.light()
+                                    }
+                                } else {
+                                    edgeNudge = 0
+                                    hitEdge = false
+                                }
+                                controller.setVolume(Float(raw))
+                            }
+                            .onEnded { value in
+                                let raw = value.location.x / max(1, geo.size.width)
+                                controller.setVolume(Float(raw))
+                                isDragging = false
+                                controller.isDragging = false
+                                hitEdge = false
+                                withAnimation(reduceMotion ? nil : .audenSnappySpring) {
+                                    edgeNudge = 0
+                                }
+                            }
+                    )
+                }
+                .frame(height: 22)
+
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isDragging ? 0.92 : 0.58))
+                    .scaleEffect(isDragging && !reduceMotion ? 1.18 : 1.0)
+            }
+            .animation(reduceMotion ? nil : .audenSnappySpring, value: isDragging)
+        }
+    }
 }
 
 public struct QueueSheetView: View {
@@ -1513,6 +1681,8 @@ public struct SleepTimerSheetView: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
+            .audenSoftScrollEdge()
             .navigationTitle("Temporizador")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1539,7 +1709,7 @@ public struct AudioEffectsSheetView: View {
         NavigationStack {
             Form {
                 Section("Velocidad de reproducción") {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("Velocidad")
                             Spacer()
@@ -1549,15 +1719,27 @@ public struct AudioEffectsSheetView: View {
                         }
                         Slider(value: $player.playbackSpeed, in: 0.5...2.0, step: 0.05)
                             .tint(accent)
-                        HStack {
+                        HStack(spacing: 8) {
                             ForEach([Float(0.75), 1.0, 1.25, 1.5], id: \.self) { preset in
-                                Button("\(String(format: "%.2g", preset))x") {
+                                let selected = abs(player.playbackSpeed - preset) < 0.01
+                                Button {
+                                    AudenHaptics.selection()
                                     player.playbackSpeed = preset
+                                } label: {
+                                    Text("\(String(format: "%.2g", preset))x")
+                                        .audenFont(.labelMedium).monospacedDigit()
+                                        .foregroundStyle(selected ? .white : colors.onBackground)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(
+                                            Capsule().fill(selected ? accent : colors.surfaceVariant)
+                                        )
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
                 .listRowBackground(colors.surface)
 
@@ -1623,6 +1805,7 @@ public struct AudioEffectsSheetView: View {
                                     automixEngine.enableWhenReady = true
                                     automixEngine.start()
                                 }
+                                .buttonStyle(.borderless)
                                 .font(.caption.weight(.semibold))
                             }
                         }
@@ -1635,6 +1818,8 @@ public struct AudioEffectsSheetView: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
+            .audenSoftScrollEdge()
             .navigationTitle("Opciones de audio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1682,15 +1867,18 @@ public struct EqualizerView: View {
                         HStack(spacing: 8) {
                             ForEach(EqualizerPreset.allCases.filter { $0 != .custom }) { preset in
                                 let selected = settings.matchingPreset == preset
-                                Button(preset.displayName) {
+                                Button {
+                                    AudenHaptics.selection()
                                     settings.applyPreset(preset)
+                                } label: {
+                                    Text(preset.displayName)
+                                        .audenFont(.labelMedium)
+                                        .foregroundStyle(selected ? .white : colors.onBackground)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(selected ? accent : colors.surfaceVariant, in: Capsule())
                                 }
-                                .audenFont(.labelMedium)
-                                .foregroundStyle(selected ? .white : colors.onBackground)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(selected ? accent : colors.surfaceVariant, in: Capsule())
-                                .buttonStyle(.plain)
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -1742,6 +1930,8 @@ public struct EqualizerView: View {
         }
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
+        .tint(accent)
+        .audenSoftScrollEdge()
         .navigationTitle("Ecualizador")
         .onChange(of: settings.enabled) { _ in onCurveChanged() }
         .onChange(of: settings.tabMode) { _ in onCurveChanged() }

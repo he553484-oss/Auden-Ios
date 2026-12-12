@@ -35,13 +35,16 @@ public struct MainShellView: View {
                     .environmentObject(router)
                     .environmentObject(theme)
                     .environmentObject(authStore)
+                    .audenSheetStyle()
+                    .preferredColorScheme(theme.mode.colorScheme)
             }
             .sheet(isPresented: Binding(
                 get: { automixEngine.promptVisible && !router.isNowPlayingPresented },
                 set: { if !$0 { automixEngine.dismissPrompt() } }
             )) {
                 AutomixEngineAlertView()
-                    .presentationDetents([.medium])
+                    .presentationDetents([.fraction(0.56), .large])
+                    .audenSheetStyle()
             }
             .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
                 NowPlayingSheetView(player: AudioPlayerEngine.shared)
@@ -101,17 +104,6 @@ public struct MainShellView: View {
         NavigationStack(path: router.bindingForStack(of: tab)) {
             root()
                 .navigationDestination(for: AppRoute.self) { RouteDestinationView(route: $0) }
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            AudenHaptics.light()
-                            router.push(.dj)
-                        } label: {
-                            Image(systemName: "waveform.and.mic")
-                        }
-                        .accessibilityLabel("Auden DJ")
-                    }
-                }
                 .audenSoftScrollEdge()
         }
     }
@@ -196,41 +188,64 @@ public struct MainShellView: View {
 
 // MARK: - Mini player (shared content)
 
-/// Android `MiniPlayer.kt`: 40pt art with 8pt corner, title/artist, 40pt glyph slots with 8pt gap.
+/// Android `MiniPlayer.kt`: 40pt art with 8pt corner, title/artist, 40pt glyph slots with 8pt gap;
+/// iOS 26 `.tabViewBottomAccessory` adapts art/slots to Apple Music proportions (`IMG_1382` / `IMG_1376`).
 private struct MiniPlayerContent: View {
     @ObservedObject var player: AudioPlayerEngine
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var artworkController: ArtworkController
     let colors: AppThemeColors
     let compact: Bool
+    var isNativeAccessory: Bool = false
     let open: () -> Void
     @State private var nextBounceCount = 0
+    @State private var skipDirection = 1
 
     private var song: Song? { player.currentSong ?? router.activeSong }
 
+    private var artSide: CGFloat {
+        isNativeAccessory ? (compact ? 30 : 36) : AudenMetrics.miniArt
+    }
+
+    private var artCorner: CGFloat {
+        isNativeAccessory ? 7 : AudenMetrics.miniArtCorner
+    }
+
+    private var glyphSlot: CGFloat {
+        isNativeAccessory ? 34 : AudenMetrics.miniGlyphSlot
+    }
+
+    private var transportGap: CGFloat {
+        isNativeAccessory ? 4 : AudenMetrics.miniTransportGap
+    }
+
+    private var titleGap: CGFloat {
+        isNativeAccessory ? (compact ? 8 : 10) : AudenMetrics.miniTitleGap
+    }
+
     var body: some View {
-        HStack(spacing: AudenMetrics.miniTitleGap) {
+        HStack(spacing: titleGap) {
             Button(action: open) {
-                HStack(spacing: AudenMetrics.miniTitleGap) {
+                HStack(spacing: titleGap) {
                     artwork
                         .id("art-\(song?.videoId ?? router.activeCoverPreset.rawValue)")
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: isNativeAccessory ? 1 : 2) {
                         Text(song?.title ?? router.activeCoverPreset.title)
-                            .audenFont(.titleMedium)
+                            .font(isNativeAccessory ? .system(size: compact ? 13.5 : 14.5, weight: .semibold) : AppTextStyle.titleMedium.font())
                             .foregroundStyle(colors.onBackground)
                             .lineLimit(1)
                         if !compact {
                             Text(song?.artist ?? router.activeCoverPreset.artist)
-                                .audenFont(.labelMedium)
+                                .font(isNativeAccessory ? .system(size: 13, weight: .regular) : AppTextStyle.labelMedium.font())
                                 .foregroundStyle(colors.onSurfaceVariant)
                                 .lineLimit(1)
                         }
                     }
                     .id(song?.videoId ?? router.activeCoverPreset.rawValue)
                     .transition(.asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .move(edge: .leading).combined(with: .opacity)
+                        insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
+                        removal: .move(edge: skipDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
                     ))
                     Spacer(minLength: 0)
                 }
@@ -239,7 +254,7 @@ private struct MiniPlayerContent: View {
             .buttonStyle(MiniPlayerPressStyle())
             .accessibilityLabel("Mini reproductor")
 
-            HStack(spacing: AudenMetrics.miniTransportGap) {
+            HStack(spacing: transportGap) {
                 Button {
                     AudenHaptics.light()
                     player.togglePlayPause()
@@ -249,16 +264,16 @@ private struct MiniPlayerContent: View {
                             ProgressView().controlSize(.small)
                         } else if #available(iOS 17, *) {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: isNativeAccessory ? (compact ? 17 : 19) : 20, weight: .semibold))
                                 .foregroundStyle(colors.onBackground)
                                 .contentTransition(.symbolEffect(.replace))
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: isNativeAccessory ? (compact ? 17 : 19) : 20, weight: .semibold))
                                 .foregroundStyle(colors.onBackground)
                         }
                     }
-                    .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
+                    .frame(width: glyphSlot, height: glyphSlot)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(MiniPlayerPressStyle())
@@ -267,6 +282,7 @@ private struct MiniPlayerContent: View {
                 if !compact {
                     Button {
                         AudenHaptics.light()
+                        skipDirection = 1
                         nextBounceCount += 1
                         player.nextTrack()
                     } label: {
@@ -278,9 +294,9 @@ private struct MiniPlayerContent: View {
                                 Image(systemName: "forward.fill")
                             }
                         }
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: isNativeAccessory ? 16 : 17, weight: .semibold))
                         .foregroundStyle(colors.onBackground)
-                        .frame(width: AudenMetrics.miniGlyphSlot, height: AudenMetrics.miniGlyphSlot)
+                        .frame(width: glyphSlot, height: glyphSlot)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(MiniPlayerPressStyle())
@@ -288,7 +304,7 @@ private struct MiniPlayerContent: View {
                 }
             }
         }
-        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: song?.videoId)
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: song?.videoId)
         .onAppear { syncArtwork() }
         .onChange(of: song?.videoId) { _ in syncArtwork() }
         .onReceive(player.$timeline) { _ in syncArtwork() }
@@ -302,8 +318,11 @@ private struct MiniPlayerContent: View {
                     } else if abs(value.translation.width) > 42 && abs(value.translation.width) > abs(value.translation.height) * 1.3 {
                         AudenHaptics.light()
                         if value.translation.width < 0 {
+                            skipDirection = 1
+                            nextBounceCount += 1
                             player.nextTrack()
                         } else {
+                            skipDirection = -1
                             player.previousTrack()
                         }
                     }
@@ -322,13 +341,14 @@ private struct MiniPlayerContent: View {
     @ViewBuilder
     private var artwork: some View {
         if let song {
-            RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: AudenMetrics.miniArtCorner)
-                .frame(width: AudenMetrics.miniArt, height: AudenMetrics.miniArt)
+            RemoteArtworkView(urlString: song.thumbnailUrl, px: Song.rowArtPx, cornerRadius: artCorner)
+                .frame(width: artSide, height: artSide)
+                .shadow(color: .black.opacity(isNativeAccessory ? 0.22 : 0), radius: 4, y: 2)
         } else {
-            RoundedRectangle(cornerRadius: AudenMetrics.miniArtCorner, style: .continuous)
+            RoundedRectangle(cornerRadius: artCorner, style: .continuous)
                 .fill(LinearGradient(colors: router.activeCoverPreset.gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: AudenMetrics.miniArt, height: AudenMetrics.miniArt)
-                .overlay(Image(systemName: "music.note").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.9)))
+                .frame(width: artSide, height: artSide)
+                .overlay(Image(systemName: "music.note").font(.system(size: isNativeAccessory ? 14 : 16, weight: .semibold)).foregroundStyle(.white.opacity(0.9)))
         }
     }
 }
@@ -336,9 +356,9 @@ private struct MiniPlayerContent: View {
 private struct MiniPlayerPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(.audenSnappySpring, value: configuration.isPressed)
     }
 }
 
@@ -414,11 +434,13 @@ private struct NativeMiniPlayerAccessory: View {
         MiniPlayerContent(
             player: player,
             colors: .resolve(isDark: theme.isDark(systemScheme: colorScheme)),
-            compact: placement == .inline
+            compact: placement == .inline,
+            isNativeAccessory: true
         ) {
+            AudenHaptics.light()
             router.isNowPlayingPresented = true
         }
-        .padding(.horizontal, AudenMetrics.miniPadH)
+        .padding(.horizontal, placement == .inline ? 8 : 12)
     }
 }
 
@@ -488,33 +510,42 @@ private struct AccountSheetView: View {
             List {
                 Section("Sesión de YouTube Music") {
                     if authStore.isSignedIn {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 14) {
                             RemoteArtworkView(
                                 urlString: authStore.account?.thumbnailUrl,
-                                px: 120,
-                                cornerRadius: 24,
+                                px: 160,
+                                cornerRadius: 28,
                                 isCircle: true
                             )
-                            .frame(width: 44, height: 44)
-                            VStack(alignment: .leading, spacing: 2) {
+                            .frame(width: 56, height: 56)
+                            .overlay(Circle().strokeBorder(colors.outline.opacity(0.65), lineWidth: 1))
+
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(authStore.account?.name ?? "Cuenta conectada")
-                                    .audenFont(.titleMedium)
+                                    .audenFont(.titleLarge)
                                     .foregroundStyle(colors.onBackground)
                                 if let email = authStore.account?.email, !email.isEmpty {
                                     Text(email)
                                         .audenFont(.bodyMedium)
                                         .foregroundStyle(colors.onSurfaceVariant)
+                                        .lineLimit(1)
+                                } else {
+                                    Text("YouTube Music conectado")
+                                        .audenFont(.labelMedium)
+                                        .foregroundStyle(accent)
                                 }
                             }
                         }
+                        .padding(.vertical, 4)
 
                         if !authStore.channels.isEmpty {
                             ForEach(authStore.channels) { channel in
                                 Button {
+                                    AudenHaptics.selection()
                                     Task { await authStore.selectChannel(channel) }
                                 } label: {
                                     HStack {
-                                        VStack(alignment: .leading) {
+                                        VStack(alignment: .leading, spacing: 2) {
                                             Text(channel.name)
                                                 .foregroundStyle(colors.onBackground)
                                             if !channel.subtitle.isEmpty {
@@ -525,7 +556,8 @@ private struct AccountSheetView: View {
                                         }
                                         Spacer()
                                         if authStore.selectedChannel?.key == channel.key {
-                                            Image(systemName: "checkmark").foregroundStyle(accent)
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(accent)
                                         }
                                     }
                                 }
@@ -536,40 +568,42 @@ private struct AccountSheetView: View {
                             Task { await authStore.signOut() }
                         }
                     } else {
-                        Button {
-                            showLoginSheet = true
-                        } label: {
-                            Label("Iniciar sesión en YouTube Music", systemImage: "person.badge.key.fill")
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 14) {
+                                Image(systemName: "person.crop.circle.fill")
+                                    .font(.system(size: 48))
+                                    .foregroundStyle(accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Conecta YouTube Music")
+                                        .audenFont(.titleMedium)
+                                        .foregroundStyle(colors.onBackground)
+                                    Text("Sincroniza playlists, Me gusta, historial y recomendaciones.")
+                                        .audenFont(.labelSmall)
+                                        .foregroundStyle(colors.onSurfaceVariant)
+                                }
+                            }
+                            Button {
+                                AudenHaptics.light()
+                                showLoginSheet = true
+                            } label: {
+                                Label("Iniciar sesión", systemImage: "person.badge.key.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .audenGlassButtonStyle(prominent: true)
                         }
+                        .padding(.vertical, 4)
                     }
                 }
                 .listRowBackground(colors.surface)
 
                 Section("Cuenta y Funciones") {
-                    Button {
-                        dismiss()
-                        router.push(.settings)
-                    } label: {
-                        Label("Ajustes", systemImage: "gearshape.fill")
-                    }
-                    Button {
-                        dismiss()
-                        router.push(.settingsSection(.appearance))
-                    } label: {
-                        Label("Tema y color de acento", systemImage: "paintbrush.fill")
-                    }
-                    Button {
-                        dismiss()
-                        router.push(.accountScrobbling)
-                    } label: {
-                        Label("Last.fm y ListenBrainz", systemImage: "antenna.radiowaves.left.and.right")
-                    }
-                    Button {
-                        dismiss()
-                        router.push(.transfer)
-                    } label: {
-                        Label("Transferir desde Spotify", systemImage: "arrow.triangle.2.circlepath")
-                    }
+                    accountNavRow(title: "Ajustes", icon: "gearshape.fill", tileColor: Color(rgb: 0x636366), route: .settings)
+                    accountNavRow(title: "Tema y color de acento", icon: "paintbrush.fill", tileColor: accent, route: .settingsSection(.appearance))
+                    accountNavRow(title: "Auden DJ", icon: "waveform.and.mic", tileColor: Color(rgb: 0x8E44AD), route: .dj)
+                    accountNavRow(title: "Fuentes de música", icon: "server.rack", tileColor: Color(rgb: 0x0A84FF), route: .sources)
+                    accountNavRow(title: "Descargas", icon: "arrow.down.circle.fill", tileColor: Color(rgb: 0x30D158), route: .downloads)
+                    accountNavRow(title: "Last.fm y ListenBrainz", icon: "antenna.radiowaves.left.and.right", tileColor: Color(rgb: 0xFF9F0A), route: .accountScrobbling)
+                    accountNavRow(title: "Transferir desde Spotify", icon: "arrow.triangle.2.circlepath", tileColor: Color(rgb: 0x1DB954), route: .transfer)
                 }
                 .listRowBackground(colors.surface)
             }
@@ -578,6 +612,7 @@ private struct AccountSheetView: View {
             .tint(accent)
             .navigationTitle("Cuenta")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Listo") { dismiss() }
@@ -589,6 +624,29 @@ private struct AccountSheetView: View {
                         await authStore.saveCapturedSession(cookieHeader: cookie, pageChannel: channel)
                     }
                 }
+                .audenSheetStyle()
+            }
+        }
+    }
+
+    private func accountNavRow(title: String, icon: String, tileColor: Color, route: AppRoute) -> some View {
+        Button {
+            AudenHaptics.light()
+            dismiss()
+            router.push(route)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(tileColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Text(title)
+                    .foregroundStyle(colors.onBackground)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(colors.onSurfaceVariant.opacity(0.6))
             }
         }
     }

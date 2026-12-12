@@ -111,7 +111,14 @@ public struct AudenCardPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.955 : 1.0)
             .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.spring(response: 0.26, dampingFraction: 0.78), value: configuration.isPressed)
+            .animation(.audenSnappySpring, value: configuration.isPressed)
+    }
+}
+
+private struct HeroNavCollapsePreferenceKey: PreferenceKey {
+    static var defaultValue: Bool = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 
@@ -131,6 +138,15 @@ private extension View {
             self.scrollTargetBehavior(.viewAligned)
         } else {
             self
+        }
+    }
+
+    @ViewBuilder
+    func audenShelfContentInset(_ inset: CGFloat) -> some View {
+        if #available(iOS 17, *) {
+            self
+        } else {
+            self.padding(.horizontal, inset)
         }
     }
 
@@ -157,6 +173,7 @@ public struct SongRowView: View {
     public let colors: AppThemeColors
     public let accent: Color
     public let onTap: () -> Void
+    @ObservedObject private var favorites = FavoriteSongsStore.shared
 
     public init(song: Song, isPlaying: Bool, colors: AppThemeColors, accent: Color, onTap: @escaping () -> Void) {
         self.song = song
@@ -167,6 +184,8 @@ public struct SongRowView: View {
     }
 
     public var body: some View {
+        let isLiked = favorites.contains(song.videoId)
+        let isRemote = !song.videoId.hasPrefix("local:") && !song.videoId.hasPrefix("file:")
         HStack(spacing: 8) {
             Button(action: onTap) {
                 HStack(spacing: 12) {
@@ -216,9 +235,43 @@ public struct SongRowView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AudenRowPressStyle())
+            .contextMenu {
+                Button {
+                    AudenHaptics.light()
+                    onTap()
+                } label: {
+                    Label("Reproducir ahora", systemImage: "play.fill")
+                }
+                Button {
+                    AudenHaptics.light()
+                    AudioPlayerEngine.shared.enqueue(song, playNext: true)
+                } label: {
+                    Label("Reproducir a continuación", systemImage: "text.insert")
+                }
+                Button {
+                    AudenHaptics.light()
+                    AudioPlayerEngine.shared.enqueue(song, playNext: false)
+                } label: {
+                    Label("Agregar a la cola", systemImage: "text.append")
+                }
+                Button {
+                    AudenHaptics.selection()
+                    _ = favorites.toggle(song)
+                } label: {
+                    Label(isLiked ? "Quitar de favoritos" : "Favorito", systemImage: isLiked ? "star.slash" : "star")
+                }
+                if isRemote {
+                    Button {
+                        AudenHaptics.light()
+                        DownloadManager.shared.enqueue(song)
+                    } label: {
+                        Label("Descargar", systemImage: "arrow.down.circle")
+                    }
+                }
+            }
 
-            if !song.videoId.hasPrefix("local:") && !song.videoId.hasPrefix("file:") {
+            if isRemote {
                 TrackDownloadButton(song: song, tint: accent)
             }
         }
@@ -230,14 +283,17 @@ public struct HomeShelfSectionView: View {
     public let colors: AppThemeColors
     public let accent: Color
     public let isFeatured: Bool
+    public let horizontalInset: CGFloat
     public let onSelectItem: (ShelfItem) -> Void
     public let onShowAll: () -> Void
+    @ObservedObject private var favorites = FavoriteSongsStore.shared
 
     public init(
         shelf: HomeShelf,
         colors: AppThemeColors,
         accent: Color,
         isFeatured: Bool = false,
+        horizontalInset: CGFloat = 20,
         onSelectItem: @escaping (ShelfItem) -> Void,
         onShowAll: @escaping () -> Void
     ) {
@@ -245,11 +301,17 @@ public struct HomeShelfSectionView: View {
         self.colors = colors
         self.accent = accent
         self.isFeatured = isFeatured
+        self.horizontalInset = horizontalInset
         self.onSelectItem = onSelectItem
         self.onShowAll = onShowAll
     }
 
     public var body: some View {
+        let screenWidth = UIScreen.main.bounds.width
+        let featuredSize = AudenDeviceLayout.featuredCardSize(for: screenWidth)
+        let standardSide = AudenDeviceLayout.standardCardSide(for: screenWidth)
+        let listColumnWidth = min(334, max(292, screenWidth - horizontalInset * 2 - 42))
+
         VStack(alignment: .leading, spacing: 12) {
             Button {
                 AudenHaptics.light()
@@ -279,6 +341,7 @@ public struct HomeShelfSectionView: View {
             }
             .buttonStyle(.plain)
             .disabled(shelf.items.count <= 4)
+            .padding(.horizontal, horizontalInset)
 
             if shelf.layout == .list {
                 let columns = stride(from: 0, to: min(shelf.items.count, 16), by: 4).map {
@@ -319,13 +382,18 @@ public struct HomeShelfSectionView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(AudenCardPressStyle())
+                                    .contextMenu {
+                                        shelfItemContextMenu(for: item)
+                                    }
                                 }
                             }
-                            .frame(width: columns.count > 1 ? 304 : 330, alignment: .topLeading)
+                            .frame(width: columns.count > 1 ? listColumnWidth : max(300, screenWidth - horizontalInset * 2), alignment: .topLeading)
                         }
                     }
+                    .audenShelfContentInset(horizontalInset)
                     .audenHorizontalSnapTarget()
                 }
+                .audenHorizontalMargins(horizontalInset)
                 .audenHorizontalSnapBehavior()
             } else if isFeatured && shelf.layout != .video {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -343,12 +411,27 @@ public struct HomeShelfSectionView: View {
                                             cornerRadius: 18,
                                             isCircle: false
                                         )
-                                        .frame(width: 256, height: 336)
+                                        .frame(width: featuredSize.width, height: featuredSize.height)
+
+                                        Rectangle()
+                                            .fill(.ultraThinMaterial)
+                                            .opacity(0.28)
+                                            .mask(
+                                                LinearGradient(
+                                                    stops: [
+                                                        .init(color: .clear, location: 0.45),
+                                                        .init(color: .white, location: 0.78),
+                                                        .init(color: .white, location: 1.0)
+                                                    ],
+                                                    startPoint: .top,
+                                                    endPoint: .bottom
+                                                )
+                                            )
 
                                         LinearGradient(
                                             stops: [
-                                                .init(color: .clear, location: 0.42),
-                                                .init(color: Color.black.opacity(0.32), location: 0.68),
+                                                .init(color: .clear, location: 0.40),
+                                                .init(color: Color.black.opacity(0.32), location: 0.66),
                                                 .init(color: Color.black.opacity(0.84), location: 1.0)
                                             ],
                                             startPoint: .top,
@@ -360,7 +443,7 @@ public struct HomeShelfSectionView: View {
                                             if !shelf.title.isEmpty {
                                                 Text(shelf.title)
                                                     .font(.system(size: 11.5, weight: .semibold))
-                                                    .foregroundStyle(.white.opacity(0.76))
+                                                    .foregroundStyle(.white.opacity(0.78))
                                                     .lineLimit(1)
                                             }
                                             Text(item.title)
@@ -370,19 +453,12 @@ public struct HomeShelfSectionView: View {
                                             if !item.subtitle.isEmpty {
                                                 Text(item.subtitle)
                                                     .font(.system(size: 13.5, weight: .regular))
-                                                    .foregroundStyle(.white.opacity(0.84))
+                                                    .foregroundStyle(.white.opacity(0.86))
                                                     .lineLimit(2)
                                             }
                                         }
                                         .padding(16)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(
-                                            LinearGradient(
-                                                colors: [.clear, Color.black.opacity(0.26)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            )
-                                        )
                                     }
 
                                     HStack(spacing: 3) {
@@ -395,20 +471,29 @@ public struct HomeShelfSectionView: View {
                                     .shadow(color: .black.opacity(0.38), radius: 4, y: 1)
                                     .padding(14)
                                 }
-                                .frame(width: 256, height: 336)
+                                .frame(width: featuredSize.width, height: featuredSize.height)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                )
                                 .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                                 .audenEditorialScrollEffect()
                             }
                             .buttonStyle(AudenCardPressStyle())
+                            .contextMenu {
+                                shelfItemContextMenu(for: item)
+                            }
                         }
                     }
+                    .audenShelfContentInset(horizontalInset)
                     .audenHorizontalSnapTarget()
                 }
+                .audenHorizontalMargins(horizontalInset)
                 .audenHorizontalSnapBehavior()
             } else {
-                let cardWidth: CGFloat = shelf.layout == .video ? 220 : 162
-                let cardHeight: CGFloat = shelf.layout == .video ? 124 : 162
+                let cardWidth: CGFloat = shelf.layout == .video ? 224 : standardSide
+                let cardHeight: CGFloat = shelf.layout == .video ? 126 : standardSide
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(shelf.items) { item in
@@ -440,13 +525,72 @@ public struct HomeShelfSectionView: View {
                                 .frame(width: cardWidth, alignment: .leading)
                             }
                             .buttonStyle(AudenCardPressStyle())
+                            .contextMenu {
+                                shelfItemContextMenu(for: item)
+                            }
                         }
                     }
+                    .audenShelfContentInset(horizontalInset)
                     .audenHorizontalSnapTarget()
                 }
+                .audenHorizontalMargins(horizontalInset)
                 .audenHorizontalSnapBehavior()
             }
         }
+    }
+
+    @ViewBuilder
+    private func shelfItemContextMenu(for item: ShelfItem) -> some View {
+        Button {
+            AudenHaptics.light()
+            onSelectItem(item)
+        } label: {
+            Label(item.browseId != nil ? "Abrir" : "Reproducir", systemImage: item.browseId != nil ? "arrow.up.forward.square" : "play.fill")
+        }
+        if let song = songFromShelfItem(item) {
+            let isLiked = favorites.contains(song.videoId)
+            Button {
+                AudenHaptics.light()
+                AudioPlayerEngine.shared.enqueue(song, playNext: true)
+            } label: {
+                Label("Reproducir a continuación", systemImage: "text.insert")
+            }
+            Button {
+                AudenHaptics.light()
+                AudioPlayerEngine.shared.enqueue(song, playNext: false)
+            } label: {
+                Label("Agregar a la cola", systemImage: "text.append")
+            }
+            Button {
+                AudenHaptics.selection()
+                _ = favorites.toggle(song)
+            } label: {
+                Label(isLiked ? "Quitar de favoritos" : "Favorito", systemImage: isLiked ? "star.slash" : "star")
+            }
+            if !song.videoId.hasPrefix("local:") && !song.videoId.hasPrefix("file:") {
+                Button {
+                    AudenHaptics.light()
+                    DownloadManager.shared.enqueue(song)
+                } label: {
+                    Label("Descargar", systemImage: "arrow.down.circle")
+                }
+            }
+        }
+    }
+
+    private func songFromShelfItem(_ item: ShelfItem) -> Song? {
+        guard item.videoId != nil || item.localUri != nil else { return nil }
+        let vid = item.videoId ?? item.localUri ?? ""
+        guard !vid.isEmpty else { return nil }
+        return Song(
+            videoId: vid,
+            title: item.title,
+            artist: InnertubeParser.artistFromSubtitle(item.subtitle),
+            thumbnailUrl: item.thumbnailUrl,
+            isVideo: item.isVideo,
+            localUri: item.localUri,
+            localPath: item.localUri.flatMap { URL(string: $0)?.isFileURL == true ? URL(string: $0)?.path : nil }
+        )
     }
 }
 
@@ -703,6 +847,7 @@ public struct BrowseDetailView: View {
     @State private var errorMessage: String?
     @State private var streamProbeText: String?
     @State private var isDescriptionExpanded = false
+    @State private var showCollapsedNavTitle = false
 
     public init(browseId: String, initialTitle: String, initialSubtitle: String, initialThumbnail: String?) {
         self.browseId = browseId
@@ -742,12 +887,13 @@ public struct BrowseDetailView: View {
     }
 
     public var body: some View {
+        let fixedHeroHeight = AudenDeviceLayout.detailHeroHeight(width: UIScreen.main.bounds.width, isArtist: false)
         ScrollView(showsIndicators: false) {
             VStack(spacing: 16) {
                 GeometryReader { geo in
                     let minY = geo.frame(in: .global).minY
                     let stretch = max(0, minY)
-                    let baseHeight: CGFloat = 420
+                    let baseHeight = AudenDeviceLayout.detailHeroHeight(width: geo.size.width, isArtist: false)
                     ZStack(alignment: .bottom) {
                         RemoteArtworkView(
                             urlString: displayThumb,
@@ -756,6 +902,15 @@ public struct BrowseDetailView: View {
                         )
                         .frame(width: geo.size.width, height: baseHeight + stretch)
                         .clipped()
+
+                        LinearGradient(
+                            colors: [.black.opacity(0.36), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 110)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .allowsHitTesting(false)
 
                         LinearGradient(
                             stops: [
@@ -824,7 +979,7 @@ public struct BrowseDetailView: View {
                                             .frame(width: 46, height: 46)
                                             .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                     .disabled(songs.isEmpty)
                                     .accessibilityLabel("Aleatorio")
 
@@ -845,7 +1000,7 @@ public struct BrowseDetailView: View {
                                             )
                                             .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                     .disabled(songs.isEmpty)
                                     .accessibilityLabel("Reproducir")
 
@@ -863,7 +1018,7 @@ public struct BrowseDetailView: View {
                                             .frame(width: 46, height: 46)
                                             .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                     .disabled(songs.isEmpty)
                                     .accessibilityLabel("Descargar todo")
                                 }
@@ -873,8 +1028,9 @@ public struct BrowseDetailView: View {
                     }
                     .frame(width: geo.size.width, height: baseHeight + stretch)
                     .offset(y: -stretch)
+                    .preference(key: HeroNavCollapsePreferenceKey.self, value: minY < -250)
                 }
-                .frame(height: 420)
+                .frame(height: fixedHeroHeight)
 
                 if let desc = page?.description, !desc.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -911,7 +1067,22 @@ public struct BrowseDetailView: View {
                 }
 
                 if isLoading {
-                    ProgressView().tint(palette.onBackground).padding(.top, 24)
+                    VStack(spacing: 14) {
+                        ForEach(0..<6, id: \.self) { idx in
+                            HStack(spacing: 12) {
+                                AudenShimmerBox(cornerRadius: 6)
+                                    .frame(width: 24, height: 18)
+                                AudenShimmerBox(cornerRadius: 8)
+                                    .frame(width: idx.isMultiple(of: 2) ? 210 : 165, height: 18)
+                                Spacer()
+                                AudenShimmerBox(cornerRadius: 10)
+                                    .frame(width: 26, height: 16)
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 6)
+                        }
+                    }
+                    .padding(.top, 8)
                 } else if let errorMessage {
                     VStack(spacing: 10) {
                         Text(errorMessage)
@@ -981,7 +1152,7 @@ public struct BrowseDetailView: View {
                                         }
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenRowPressStyle())
 
                                     if downloadManager.isDownloaded(song.videoId) {
                                         Image(systemName: "arrow.down.circle.fill")
@@ -1069,11 +1240,17 @@ public struct BrowseDetailView: View {
             }
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
+        .onPreferenceChange(HeroNavCollapsePreferenceKey.self) { collapsed in
+            guard showCollapsedNavTitle != collapsed else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                showCollapsedNavTitle = collapsed
+            }
+        }
         .background(palette.background.ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
-        .navigationTitle("")
+        .navigationTitle(showCollapsedNavTitle ? displayTitle : "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(showCollapsedNavTitle ? .visible : .hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShareLink(item: shareURL) {
@@ -1081,33 +1258,36 @@ public struct BrowseDetailView: View {
                 }
                 .accessibilityLabel("Compartir")
 
-                if let lib = libraryState {
-                    Button {
-                        AudenHaptics.selection()
-                        toggleSave(lib)
-                    } label: {
-                        Image(systemName: lib.saved ? "checkmark" : "plus")
-                    }
-                    .accessibilityLabel(lib.saved ? "Quitar de biblioteca" : "Guardar en biblioteca")
-                }
-
-                if !songs.isEmpty {
+                if libraryState != nil || !songs.isEmpty {
                     Menu {
-                        Button {
-                            AudenHaptics.light()
-                            DownloadManager.shared.enqueueAll(
-                                songs,
-                                collectionTitle: displayTitle,
-                                albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle
-                            )
-                        } label: {
-                            Label("Descargar todo", systemImage: "arrow.down.circle")
+                        if let lib = libraryState {
+                            Button {
+                                AudenHaptics.selection()
+                                toggleSave(lib)
+                            } label: {
+                                Label(
+                                    lib.saved ? "Quitar de biblioteca" : "Guardar en biblioteca",
+                                    systemImage: lib.saved ? "checkmark.circle.fill" : "plus.circle"
+                                )
+                            }
                         }
-                        Button {
-                            AudenHaptics.light()
-                            LyricsBatchManager.shared.start(songs: songs, title: displayTitle)
-                        } label: {
-                            Label("Buscar letras en lote", systemImage: "text.quote")
+                        if !songs.isEmpty {
+                            Button {
+                                AudenHaptics.light()
+                                DownloadManager.shared.enqueueAll(
+                                    songs,
+                                    collectionTitle: displayTitle,
+                                    albumArtist: displaySubtitle.isEmpty ? nil : displaySubtitle
+                                )
+                            } label: {
+                                Label("Descargar todo", systemImage: "arrow.down.circle")
+                            }
+                            Button {
+                                AudenHaptics.light()
+                                LyricsBatchManager.shared.start(songs: songs, title: displayTitle)
+                            } label: {
+                                Label("Buscar letras en lote", systemImage: "text.quote")
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -1193,6 +1373,7 @@ public struct ArtistDetailView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var showBioSheet = false
+    @State private var showCollapsedNavTitle = false
 
     public init(browseId: String, initialName: String, initialThumbnail: String?) {
         self.browseId = browseId
@@ -1201,6 +1382,7 @@ public struct ArtistDetailView: View {
     }
 
     private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var palette: ArtworkPalette {
         theme.dynamicArtworkTheme
@@ -1237,12 +1419,13 @@ public struct ArtistDetailView: View {
     }
 
     public var body: some View {
+        let fixedHeroHeight = AudenDeviceLayout.detailHeroHeight(width: UIScreen.main.bounds.width, isArtist: true)
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 GeometryReader { geo in
                     let minY = geo.frame(in: .global).minY
                     let stretch = max(0, minY)
-                    let baseHeight: CGFloat = 390
+                    let baseHeight = AudenDeviceLayout.detailHeroHeight(width: geo.size.width, isArtist: true)
                     ZStack(alignment: .bottom) {
                         RemoteArtworkView(
                             urlString: heroImageURL,
@@ -1251,6 +1434,15 @@ public struct ArtistDetailView: View {
                         )
                         .frame(width: geo.size.width, height: baseHeight + stretch)
                         .clipped()
+
+                        LinearGradient(
+                            colors: [.black.opacity(0.36), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 110)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .allowsHitTesting(false)
 
                         LinearGradient(
                             stops: [
@@ -1291,7 +1483,7 @@ public struct ArtistDetailView: View {
                                             .frame(width: 46, height: 46)
                                             .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                     .disabled((artistPage?.description ?? "").isEmpty && (artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText ?? "").isEmpty)
                                     .opacity((artistPage?.description ?? "").isEmpty && (artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText ?? "").isEmpty ? 0.45 : 1.0)
                                     .accessibilityLabel("Información del artista")
@@ -1314,7 +1506,7 @@ public struct ArtistDetailView: View {
                                             .background(Circle().fill(Color.white))
                                             .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                     .disabled((artistPage?.songs ?? []).isEmpty)
                                     .opacity((artistPage?.songs ?? []).isEmpty ? 0.55 : 1.0)
                                     .accessibilityLabel("Reproducir artista")
@@ -1336,7 +1528,7 @@ public struct ArtistDetailView: View {
                                             .frame(width: 46, height: 46)
                                             .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AudenCardPressStyle())
                                     .disabled(subscription == nil)
                                     .opacity(subscription == nil ? 0.45 : 1.0)
                                     .accessibilityLabel(subscription?.subscribed == true ? "Siguiendo al artista" : "Seguir artista")
@@ -1347,8 +1539,9 @@ public struct ArtistDetailView: View {
                     }
                     .frame(width: geo.size.width, height: baseHeight + stretch)
                     .offset(y: -stretch)
+                    .preference(key: HeroNavCollapsePreferenceKey.self, value: minY < -250)
                 }
-                .frame(height: 390)
+                .frame(height: fixedHeroHeight)
 
                 if let featured = featuredRelease {
                     Button {
@@ -1399,12 +1592,31 @@ public struct ArtistDetailView: View {
                                 )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AudenCardPressStyle())
                     .padding(.horizontal, 18)
                 }
 
                 if isLoading {
-                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 20)
+                    VStack(alignment: .leading, spacing: 14) {
+                        AudenShimmerBox(cornerRadius: 20)
+                            .frame(height: 108)
+                            .padding(.horizontal, 18)
+                        ForEach(0..<5, id: \.self) { idx in
+                            HStack(spacing: 12) {
+                                AudenShimmerBox(cornerRadius: 7)
+                                    .frame(width: 50, height: 50)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    AudenShimmerBox(cornerRadius: 6)
+                                        .frame(width: idx.isMultiple(of: 2) ? 180 : 145, height: 15)
+                                    AudenShimmerBox(cornerRadius: 5)
+                                        .frame(width: 110, height: 12)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 18)
+                        }
+                    }
+                    .padding(.top, 4)
                 } else if let errorMessage {
                     Text(errorMessage)
                         .font(.subheadline)
@@ -1507,7 +1719,7 @@ public struct ArtistDetailView: View {
                                             }
                                             .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(AudenRowPressStyle())
 
                                         if isLiked {
                                             Image(systemName: "star.fill")
@@ -1582,20 +1794,26 @@ public struct ArtistDetailView: View {
                             shelf: shelf,
                             colors: sectionColors,
                             accent: palette.accent,
+                            horizontalInset: 18,
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
-                        .padding(.horizontal, 18)
                     }
                 }
             }
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
+        .onPreferenceChange(HeroNavCollapsePreferenceKey.self) { collapsed in
+            guard showCollapsedNavTitle != collapsed else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                showCollapsedNavTitle = collapsed
+            }
+        }
         .background(baseSurface.ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
-        .navigationTitle("")
+        .navigationTitle(showCollapsedNavTitle ? displayName : "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(showCollapsedNavTitle ? .visible : .hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShareLink(item: shareURL) {
@@ -1638,24 +1856,29 @@ public struct ArtistDetailView: View {
                         RemoteArtworkView(urlString: heroImageURL, px: Song.cardArtPx, cornerRadius: 90, isCircle: true)
                             .frame(width: 140, height: 140)
                         Text(displayName)
-                            .font(.title2.bold())
+                            .audenFont(.headlineMedium)
+                            .foregroundStyle(colors.onBackground)
                         if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText {
                             Text(stats)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .audenFont(.bodyMedium)
+                                .foregroundStyle(colors.onSurfaceVariant)
                         }
                         if let desc = artistPage?.description, !desc.isEmpty {
                             Text(desc)
-                                .font(.body)
+                                .audenFont(.bodyLarge)
+                                .foregroundStyle(colors.onBackground)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
                             Text("No hay biografía disponible para este artista.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .audenFont(.bodyMedium)
+                                .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
                     .padding(20)
                 }
+                .background(colors.background.ignoresSafeArea())
+                .tint(accent)
+                .audenSoftScrollEdge()
                 .navigationTitle("Información")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -1664,6 +1887,8 @@ public struct ArtistDetailView: View {
                     }
                 }
             }
+            .presentationDetents([.medium, .large])
+            .audenSheetStyle()
         }
         .task(id: browseId) {
             isLoading = true
@@ -1723,20 +1948,32 @@ public struct MoodDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if isLoading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    VStack(alignment: .leading, spacing: 18) {
+                        AudenShimmerBox(cornerRadius: 8)
+                            .frame(width: 180, height: 22)
+                            .padding(.horizontal, 18)
+                        HStack(spacing: 14) {
+                            AudenShimmerBox(cornerRadius: 12)
+                                .frame(width: 158, height: 158)
+                            AudenShimmerBox(cornerRadius: 12)
+                                .frame(width: 158, height: 158)
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                    .padding(.top, 12)
                 } else {
                     ForEach(shelves) { shelf in
                         HomeShelfSectionView(
                             shelf: shelf,
                             colors: colors,
                             accent: accent,
+                            horizontalInset: 18,
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
                     }
                 }
             }
-            .padding(.horizontal, 18)
             .padding(.top, 14)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
@@ -1768,7 +2005,7 @@ public struct ShelfShowAllView: View {
 
     public var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 16) {
                 ForEach(shelf.items) { item in
                     Button {
                         AudenHaptics.light()
@@ -1794,7 +2031,7 @@ public struct ShelfShowAllView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AudenCardPressStyle())
                 }
             }
             .padding(.horizontal, 18)

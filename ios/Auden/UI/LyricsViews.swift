@@ -168,18 +168,23 @@ public struct SyncedLyricsPanelView: View {
         .onChange(of: showFileImporter) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
         .onChange(of: showShareSheet) { open in if !open { resetImmersiveTimer() } else { idleChromeTask?.cancel() } }
         .sheet(isPresented: $showProviders) {
-            LyricsProviderSheet(lyrics: lyrics, preferences: preferences)
+            LyricsProviderSheet(lyrics: lyrics, preferences: preferences, accent: palette.accent)
+                .presentationDetents([.medium, .large])
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showOffset) {
-            LyricsOffsetSheet(lyrics: lyrics, preferences: preferences)
+            LyricsOffsetSheet(lyrics: lyrics, preferences: preferences, accent: palette.accent)
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showSourcesSettings) {
-            LyricsSourcesSettingsSheet(preferences: preferences)
+            LyricsSourcesSettingsSheet(preferences: preferences, accent: palette.accent)
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showFileImporter) {
             LyricsFilePicker { url in
                 lyrics.importLyricsFile(url: url)
             }
+            .audenSheetStyle()
         }
         .sheet(isPresented: $showShareSheet) {
             if let song = player.currentSong {
@@ -191,6 +196,7 @@ public struct SyncedLyricsPanelView: View {
                     artworkImage: artworkImage,
                     blurredImage: blurredImage
                 )
+                .audenSheetStyle()
             }
         }
     }
@@ -724,7 +730,25 @@ private struct LyricsSkeletonView: View {
 public struct LyricsProviderSheet: View {
     @ObservedObject var lyrics: ActiveLyricsController
     @ObservedObject var preferences: LyricsPreferences
+    public var colors: AppThemeColors?
+    public var accent: Color?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        lyrics: ActiveLyricsController,
+        preferences: LyricsPreferences,
+        colors: AppThemeColors? = nil,
+        accent: Color? = nil
+    ) {
+        self.lyrics = lyrics
+        self.preferences = preferences
+        self.colors = colors
+        self.accent = accent
+    }
+
+    private var resolvedColors: AppThemeColors { colors ?? .resolve(isDark: colorScheme == .dark) }
+    private var resolvedAccent: Color { accent ?? .accentColor }
 
     public var body: some View {
         NavigationStack {
@@ -746,16 +770,17 @@ public struct LyricsProviderSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(source.label)
                                         .audenFont(.titleMedium)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(resolvedColors.onBackground)
                                     Text(source.detail)
                                         .audenFont(.labelSmall)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(resolvedColors.onSurfaceVariant)
                                         .lineLimit(2)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
 
                         if isDownloading {
                             ProgressView()
@@ -769,7 +794,7 @@ public struct LyricsProviderSheet: View {
                                     .foregroundStyle(.green)
                                     .font(.title3)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderless)
                             .accessibilityLabel("Eliminar letra guardada de \(source.label)")
                         } else {
                             Button {
@@ -777,16 +802,20 @@ public struct LyricsProviderSheet: View {
                                 lyrics.downloadProvider(source)
                             } label: {
                                 Image(systemName: "arrow.down.circle")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(resolvedColors.onSurfaceVariant)
                                     .font(.title3)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderless)
                             .accessibilityLabel("Guardar letra de \(source.label)")
                         }
                     }
                     .padding(.vertical, 4)
+                    .listRowBackground(resolvedColors.surface)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(resolvedColors.background.ignoresSafeArea())
+            .tint(resolvedAccent)
             .navigationTitle("Proveedor de letras")
             .navigationBarTitleDisplayMode(.inline)
             .audenSoftScrollEdge()
@@ -808,7 +837,7 @@ public struct LyricsProviderSheet: View {
         if isCurrent {
             Image(systemName: "checkmark")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.tint)
+                .foregroundStyle(resolvedAccent)
                 .frame(width: 24)
         } else {
             switch state {
@@ -823,12 +852,12 @@ public struct LyricsProviderSheet: View {
             case .notFound:
                 Image(systemName: "xmark")
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary.opacity(0.6))
+                    .foregroundStyle(resolvedColors.onSurfaceVariant.opacity(0.6))
                     .frame(width: 24)
             case .notFetched:
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(resolvedColors.onSurfaceVariant)
                     .frame(width: 24)
             }
         }
@@ -840,7 +869,25 @@ public struct LyricsProviderSheet: View {
 public struct LyricsOffsetSheet: View {
     @ObservedObject var lyrics: ActiveLyricsController
     @ObservedObject var preferences: LyricsPreferences
+    public var colors: AppThemeColors?
+    public var accent: Color?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        lyrics: ActiveLyricsController,
+        preferences: LyricsPreferences,
+        colors: AppThemeColors? = nil,
+        accent: Color? = nil
+    ) {
+        self.lyrics = lyrics
+        self.preferences = preferences
+        self.colors = colors
+        self.accent = accent
+    }
+
+    private var resolvedColors: AppThemeColors { colors ?? .resolve(isDark: colorScheme == .dark) }
+    private var resolvedAccent: Color { accent ?? .accentColor }
 
     public var body: some View {
         NavigationStack {
@@ -850,13 +897,28 @@ public struct LyricsOffsetSheet: View {
                         let offsetSec = Double(lyrics.effectiveOffsetMs) / 1000.0
                         Text(String(format: "%+.1f s (%d ms)", offsetSec, lyrics.effectiveOffsetMs))
                             .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(resolvedColors.onBackground)
                             .frame(maxWidth: .infinity)
 
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             stepButton(delta: -500, label: "-0.5s")
                             stepButton(delta: -100, label: "-0.1s")
-                            Button("0") { lyrics.setOffset(0) }
-                                .buttonStyle(.bordered)
+                            Button {
+                                AudenHaptics.selection()
+                                lyrics.setOffset(0)
+                            } label: {
+                                Text("0")
+                                    .audenFont(.labelMedium).monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .foregroundStyle(lyrics.effectiveOffsetMs == 0 ? .white : resolvedColors.onBackground)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        Capsule().fill(lyrics.effectiveOffsetMs == 0 ? resolvedAccent : resolvedColors.surfaceVariant)
+                                    )
+                            }
+                            .buttonStyle(.borderless)
                             stepButton(delta: 100, label: "+0.1s")
                             stepButton(delta: 500, label: "+0.5s")
                         }
@@ -870,6 +932,7 @@ public struct LyricsOffsetSheet: View {
                             in: -5000...5000,
                             step: 100
                         )
+                        .tint(resolvedAccent)
                     }
                     .padding(.vertical, 6)
                 } header: {
@@ -877,6 +940,7 @@ public struct LyricsOffsetSheet: View {
                 } footer: {
                     Text("Usa valores positivos si la letra aparece tarde, o negativos si se adelanta.")
                 }
+                .listRowBackground(resolvedColors.surface)
 
                 Section {
                     Toggle(
@@ -889,9 +953,14 @@ public struct LyricsOffsetSheet: View {
                 } footer: {
                     Text("Si se desactiva, el desfase se aplica globalmente a toda tu biblioteca.")
                 }
+                .listRowBackground(resolvedColors.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(resolvedColors.background.ignoresSafeArea())
+            .tint(resolvedAccent)
             .navigationTitle("Sincronización de letras")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Listo") { dismiss() }
@@ -902,11 +971,20 @@ public struct LyricsOffsetSheet: View {
     }
 
     private func stepButton(delta: Int, label: String) -> some View {
-        Button(label) {
+        Button {
+            AudenHaptics.selection()
             lyrics.setOffset(max(-10_000, min(10_000, lyrics.effectiveOffsetMs + delta)))
+        } label: {
+            Text(label)
+                .audenFont(.labelMedium).monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(resolvedColors.onBackground)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(resolvedColors.surfaceVariant, in: Capsule())
         }
-        .buttonStyle(.bordered)
-        .audenFont(.labelMedium).monospacedDigit()
+        .buttonStyle(.borderless)
     }
 }
 
@@ -914,7 +992,24 @@ public struct LyricsOffsetSheet: View {
 
 public struct LyricsSourcesSettingsSheet: View {
     @ObservedObject var preferences: LyricsPreferences
+    public var colors: AppThemeColors?
+    public var accent: Color?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isReordering = false
+
+    public init(
+        preferences: LyricsPreferences,
+        colors: AppThemeColors? = nil,
+        accent: Color? = nil
+    ) {
+        self.preferences = preferences
+        self.colors = colors
+        self.accent = accent
+    }
+
+    private var resolvedColors: AppThemeColors { colors ?? .resolve(isDark: colorScheme == .dark) }
+    private var resolvedAccent: Color { accent ?? .accentColor }
 
     public var body: some View {
         NavigationStack {
@@ -924,18 +1019,20 @@ public struct LyricsSourcesSettingsSheet: View {
                 } footer: {
                     Text("Espera a proveedores con sílabas/palabras en vez de aceptar primero una letra línea por línea.")
                 }
+                .listRowBackground(resolvedColors.surface)
 
                 Section {
                     ForEach(preferences.sourceOrder) { source in
                         HStack(spacing: 12) {
                             Button {
+                                AudenHaptics.selection()
                                 preferences.toggleSource(source)
                             } label: {
                                 Image(systemName: preferences.enabledSources.contains(source) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(preferences.enabledSources.contains(source) ? Color.accentColor : Color.secondary)
+                                    .foregroundStyle(preferences.enabledSources.contains(source) ? resolvedAccent : resolvedColors.onSurfaceVariant)
                                     .font(.title3)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderless)
                             .accessibilityLabel(
                                 preferences.enabledSources.contains(source)
                                     ? "Desactivar fuente \(source.label)"
@@ -946,19 +1043,21 @@ public struct LyricsSourcesSettingsSheet: View {
                                 HStack(spacing: 6) {
                                     Text(source.label)
                                         .audenFont(.titleMedium)
+                                        .foregroundStyle(resolvedColors.onBackground)
                                     if source.wordSynced {
                                         Text("Palabra")
                                             .font(.caption2.weight(.semibold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.accentColor.opacity(0.18), in: Capsule())
+                                            .background(resolvedAccent.opacity(0.18), in: Capsule())
                                     }
                                 }
                                 Text(source.detail)
                                     .audenFont(.labelSmall)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(resolvedColors.onSurfaceVariant)
                             }
                         }
+                        .deleteDisabled(true)
                     }
                     .onMove { indices, destination in
                         preferences.moveSources(from: indices, to: destination)
@@ -966,13 +1065,26 @@ public struct LyricsSourcesSettingsSheet: View {
                 } header: {
                     Text("Fuentes y prioridad")
                 } footer: {
-                    Text("Arrastra para reordenar la prioridad. Toca el círculo para activar o desactivar.")
+                    Text("Toca «Ordenar» arriba para cambiar la prioridad, o el círculo para activar proveedores.")
                 }
+                .listRowBackground(resolvedColors.surface)
             }
-            .environment(\.editMode, .constant(.active))
+            .environment(\.editMode, .constant(isReordering ? .active : .inactive))
+            .scrollContentBackground(.hidden)
+            .background(resolvedColors.background.ignoresSafeArea())
+            .tint(resolvedAccent)
             .navigationTitle("Fuentes de letras")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(isReordering ? "Listo" : "Ordenar") {
+                        AudenHaptics.selection()
+                        withAnimation {
+                            isReordering.toggle()
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Listo") { dismiss() }
                 }

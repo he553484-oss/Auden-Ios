@@ -143,14 +143,21 @@ public struct ListenTogetherView: View {
                 Section {
                     Text(err).foregroundStyle(colors.accentRed)
                 }
+                .listRowBackground(colors.surface)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(colors.background.ignoresSafeArea())
+        .tint(accent)
+        .audenSoftScrollEdge()
         .navigationTitle("Escuchar juntos")
         .task { await party.probeHealth() }
     }
 }
 
 public struct ScrobblingSettingsView: View {
+    @EnvironmentObject private var theme: ThemeSettings
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var service = ScrobblingService.shared
     @State private var lastFmUser = ""
     @State private var lastFmPass = ""
@@ -160,6 +167,10 @@ public struct ScrobblingSettingsView: View {
     @State private var errorMsg: String?
 
     public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
 
     public var body: some View {
         Form {
@@ -185,6 +196,7 @@ public struct ScrobblingSettingsView: View {
                         Text("Sesión activa: \(service.settings.lastFmUsername)")
                         Spacer()
                         Button("Cerrar sesión", role: .destructive) { service.signOutLastFm() }
+                            .buttonStyle(.borderless)
                     }
                 } else {
                     TextField("Usuario", text: $lastFmUser)
@@ -204,6 +216,7 @@ public struct ScrobblingSettingsView: View {
                     .disabled(lastFmUser.isEmpty || lastFmPass.isEmpty)
                 }
             }
+            .listRowBackground(colors.surface)
 
             Section("ListenBrainz") {
                 Toggle("Habilitar ListenBrainz", isOn: Binding(
@@ -213,6 +226,7 @@ public struct ScrobblingSettingsView: View {
                 SecureField("User Token de ListenBrainz", text: $lbToken)
                     .onChange(of: lbToken) { service.listenBrainzToken = $0 }
             }
+            .listRowBackground(colors.surface)
 
             Section("Reglas y cola") {
                 VStack(alignment: .leading) {
@@ -233,20 +247,31 @@ public struct ScrobblingSettingsView: View {
                     }
                 }
                 if let msg = errorMsg ?? service.lastStatusMessage {
-                    Text(msg).font(.caption).foregroundStyle(.secondary)
+                    Text(msg).font(.caption).foregroundStyle(colors.onSurfaceVariant)
                 }
             }
+            .listRowBackground(colors.surface)
         }
+        .scrollContentBackground(.hidden)
+        .background(colors.background.ignoresSafeArea())
+        .tint(accent)
+        .audenSoftScrollEdge()
         .navigationTitle("Scrobbling")
     }
 }
 
 public struct PlaybackSettingsFormView: View {
+    @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var player: AudioPlayerEngine
     @EnvironmentObject private var router: AppRouter
     @ObservedObject private var automix = AutomixEngine.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
 
     public var body: some View {
         Form {
@@ -283,6 +308,7 @@ public struct PlaybackSettingsFormView: View {
                 Toggle("Saltar silencios", isOn: $player.skipSilenceEnabled)
                 Toggle("Reproducción automática (AutoPlay)", isOn: $player.autoplayEnabled)
             }
+            .listRowBackground(colors.surface)
 
             Section("Motor Automix (modelos ONNX)") {
                 switch automix.state {
@@ -293,7 +319,7 @@ public struct PlaybackSettingsFormView: View {
                         Spacer()
                         Text(AutomixEngineAlertView.formatBytes(automix.manifest.totalSize))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(colors.onSurfaceVariant)
                     }
                     Button("Eliminar modelos Automix", role: .destructive) {
                         automix.delete()
@@ -306,9 +332,10 @@ public struct PlaybackSettingsFormView: View {
                         HStack {
                             Text("\(AutomixEngineAlertView.formatBytes(done)) / \(AutomixEngineAlertView.formatBytes(total))")
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(colors.onSurfaceVariant)
                             Spacer()
                             Button("Detener", role: .destructive) { automix.cancel() }
+                                .buttonStyle(.borderless)
                                 .font(.caption)
                         }
                     }
@@ -326,22 +353,30 @@ public struct PlaybackSettingsFormView: View {
                             Spacer()
                             Text(AutomixEngineAlertView.formatBytes(automix.bytesToFetch()))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
                 }
             }
+            .listRowBackground(colors.surface)
 
             Section("Herramientas") {
                 Button("Ecualizador de 10 bandas") { router.push(.equalizer) }
                 Button("Scrobbling (Last.fm / ListenBrainz)") { router.push(.accountScrobbling) }
                 Button("Escuchar juntos (WebSocket)") { router.push(.listenTogether) }
             }
+            .listRowBackground(colors.surface)
         }
+        .scrollContentBackground(.hidden)
+        .background(colors.background.ignoresSafeArea())
+        .tint(accent)
+        .audenSoftScrollEdge()
     }
 }
 
 public struct AccountsSettingsFormView: View {
+    @EnvironmentObject private var theme: ThemeSettings
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var spotify = SpotifyAuthSession.shared
     @ObservedObject private var ytm = YtMusicAuthStore.shared
     @ObservedObject private var playlists = LocalPlaylistsStore.shared
@@ -355,6 +390,10 @@ public struct AccountsSettingsFormView: View {
 
     public init() {}
 
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+
     public var body: some View {
         Form {
             Section("Cuentas y transferencia") {
@@ -362,12 +401,13 @@ public struct AccountsSettingsFormView: View {
                     Text("YouTube Music")
                     Spacer()
                     Text(ytm.isSignedIn ? (ytm.account?.name ?? "Conectado") : "Sin iniciar sesión")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(colors.onSurfaceVariant)
                 }
                 Button("Importar desde Spotify (solo lectura)") { router.push(.transfer) }
                 Button("Scrobbling (Last.fm / Libre.fm / ListenBrainz)") { router.push(.accountScrobbling) }
                 Button("Escuchar juntos") { router.push(.listenTogether) }
             }
+            .listRowBackground(colors.surface)
 
             Section("Playlists M3U8 / XSPF / Auden JSON") {
                 Button("Importar archivo (.m3u8 / .xspf / .json)") { showPlaylistImporter = true }
@@ -385,6 +425,7 @@ public struct AccountsSettingsFormView: View {
                     }
                 }
             }
+            .listRowBackground(colors.surface)
 
             Section("Copia de seguridad completa") {
                 Button("Exportar backup JSON a Archivos") {
@@ -397,6 +438,7 @@ public struct AccountsSettingsFormView: View {
                 }
                 Button("Restaurar backup JSON...") { showBackupImporter = true }
             }
+            .listRowBackground(colors.surface)
 
             Section("Auden DJ · Fish Audio") {
                 SecureField("FISH_API_KEY", text: $fishKey)
@@ -405,11 +447,17 @@ public struct AccountsSettingsFormView: View {
                     statusBanner = fishKey.isEmpty ? "Clave eliminada (modo solo texto)." : "Clave Fish Audio guardada."
                 }
             }
+            .listRowBackground(colors.surface)
 
             if let statusBanner {
-                Section { Text(statusBanner).font(.caption).foregroundStyle(.secondary) }
+                Section { Text(statusBanner).font(.caption).foregroundStyle(colors.onSurfaceVariant) }
+                    .listRowBackground(colors.surface)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(colors.background.ignoresSafeArea())
+        .tint(accent)
+        .audenSoftScrollEdge()
         .sheet(isPresented: $showPlaylistImporter) {
             DocumentDataPicker(types: [
                 UTType(filenameExtension: "m3u8"),
@@ -428,6 +476,7 @@ public struct AccountsSettingsFormView: View {
                     statusBanner = error.localizedDescription
                 }
             }
+            .audenSheetStyle()
         }
         .sheet(isPresented: $showBackupImporter) {
             DocumentDataPicker(types: [.json, .data]) { _, data in
@@ -438,16 +487,23 @@ public struct AccountsSettingsFormView: View {
                     statusBanner = error.localizedDescription
                 }
             }
+            .audenSheetStyle()
         }
     }
 }
 
 public struct ReplayAndHistoryView: View {
+    @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var player: AudioPlayerEngine
+    @Environment(\.colorScheme) private var colorScheme
     @State private var eventsCount = 0
     @State private var topTracks: [TrackRecord] = []
 
     public init() {}
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
 
     public var body: some View {
         List {
@@ -463,6 +519,8 @@ public struct ReplayAndHistoryView: View {
                     Text("\(LocalPlaylistsStore.shared.playlists.count)").monospacedDigit()
                 }
             }
+            .listRowBackground(colors.surface)
+
             if !topTracks.isEmpty {
                 Section("Canciones en biblioteca") {
                     ForEach(topTracks, id: \.title) { rec in
@@ -471,13 +529,21 @@ public struct ReplayAndHistoryView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(rec.title)
-                                Text(rec.artist).font(.caption).foregroundStyle(.secondary)
+                                    .foregroundStyle(colors.onBackground)
+                                Text(rec.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(colors.onSurfaceVariant)
                             }
                         }
                     }
                 }
+                .listRowBackground(colors.surface)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(colors.background.ignoresSafeArea())
+        .tint(accent)
+        .audenSoftScrollEdge()
         .navigationTitle("Historial y Replay")
         .task {
             if let result = try? await AudenDb.shared.dbQueue.read({ conn -> (Int, [TrackRecord]) in

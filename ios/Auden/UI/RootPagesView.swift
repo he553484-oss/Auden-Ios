@@ -19,17 +19,40 @@ public struct HomeRootView: View {
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
 
     public var body: some View {
+        let featuredSize = AudenDeviceLayout.featuredCardSize(for: UIScreen.main.bounds.width)
+        let standardSide = AudenDeviceLayout.standardCardSide(for: UIScreen.main.bounds.width)
+
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                headerRow
-
                 if viewModel.isLoading && viewModel.shelves.isEmpty {
-                    djHomeBanner
-                    ProgressView("Cargando YouTube Music...")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
+                    VStack(alignment: .leading, spacing: 22) {
+                        HStack(spacing: 14) {
+                            AudenShimmerBox(cornerRadius: 18)
+                                .frame(width: featuredSize.width, height: featuredSize.height)
+                            AudenShimmerBox(cornerRadius: 18)
+                                .frame(width: featuredSize.width, height: featuredSize.height)
+                        }
+                        .padding(.leading, 20)
+
+                        djHomeBanner
+                            .padding(.horizontal, 20)
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            AudenShimmerBox(cornerRadius: 8)
+                                .frame(width: 190, height: 22)
+                                .padding(.horizontal, 20)
+                            HStack(spacing: 14) {
+                                AudenShimmerBox(cornerRadius: 12)
+                                    .frame(width: standardSide, height: standardSide)
+                                AudenShimmerBox(cornerRadius: 12)
+                                    .frame(width: standardSide, height: standardSide)
+                            }
+                            .padding(.leading, 20)
+                        }
+                    }
                 } else if let err = viewModel.errorMessage, viewModel.shelves.isEmpty {
                     djHomeBanner
+                        .padding(.horizontal, 20)
                     VStack(spacing: 10) {
                         Text(err)
                             .audenFont(.bodyMedium)
@@ -42,6 +65,7 @@ public struct HomeRootView: View {
                         .audenGlassButtonStyle(prominent: true)
                     }
                     .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20)
                     .padding(.vertical, 24)
                 } else {
                     ForEach(Array(viewModel.shelves.enumerated()), id: \.element.id) { idx, shelf in
@@ -50,11 +74,13 @@ public struct HomeRootView: View {
                             colors: colors,
                             accent: accent,
                             isFeatured: idx == 0 && shelf.layout != .list,
+                            horizontalInset: 20,
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
                         if idx == 0 {
                             djHomeBanner
+                                .padding(.horizontal, 20)
                         }
                     }
 
@@ -75,46 +101,27 @@ public struct HomeRootView: View {
                         }
                         .padding(.vertical, 10)
                     }
+                    .padding(.horizontal, 20)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
+            .padding(.top, 8)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .refreshable {
             await viewModel.reload()
         }
         .background(colors.background.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Inicio")
+        .navigationBarTitleDisplayMode(.large)
         .audenSoftScrollEdge()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                AccountAvatarToolbarButton()
+            }
+        }
         .task(id: authStore.isSignedIn) {
             await authStore.applyToClient()
             await viewModel.loadIfNeeded()
-        }
-    }
-
-    private var headerRow: some View {
-        HStack {
-            Text("Inicio")
-                .audenFont(.displayLarge)
-                .foregroundStyle(colors.onBackground)
-            Spacer()
-            Button {
-                AudenHaptics.light()
-                router.isAccountSheetPresented = true
-            } label: {
-                if let avatar = authStore.account?.thumbnailUrl {
-                    RemoteArtworkView(urlString: avatar, px: 96, cornerRadius: 18, isCircle: true)
-                        .frame(width: 36, height: 36)
-                        .overlay(Circle().strokeBorder(colors.outline.opacity(0.65), lineWidth: 0.75))
-                } else {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(accent)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Cuenta y Ajustes")
         }
     }
 
@@ -156,6 +163,36 @@ public struct HomeRootView: View {
     }
 }
 
+private struct AccountAvatarToolbarButton: View {
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var theme: ThemeSettings
+    @EnvironmentObject private var authStore: YtMusicAuthStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isDark: Bool { theme.isDark(systemScheme: colorScheme) }
+    private var colors: AppThemeColors { .resolve(isDark: isDark) }
+    private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
+
+    var body: some View {
+        Button {
+            AudenHaptics.light()
+            router.isAccountSheetPresented = true
+        } label: {
+            if let avatar = authStore.account?.thumbnailUrl {
+                RemoteArtworkView(urlString: avatar, px: 96, cornerRadius: 17, isCircle: true)
+                    .frame(width: 34, height: 34)
+                    .overlay(Circle().strokeBorder(colors.outline.opacity(0.65), lineWidth: 0.75))
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: 26))
+                    .foregroundStyle(accent)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Cuenta y Ajustes")
+    }
+}
+
 public struct ExploreRootView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
@@ -170,20 +207,42 @@ public struct ExploreRootView: View {
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
 
     public var body: some View {
+        let standardSide = AudenDeviceLayout.standardCardSide(for: UIScreen.main.bounds.width)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                Text("Explorar")
-                    .audenFont(.displayLarge)
-                    .foregroundStyle(colors.onBackground)
-
                 if viewModel.isLoading && viewModel.moodSections.isEmpty && viewModel.newReleases.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 36)
+                    VStack(alignment: .leading, spacing: 20) {
+                        HStack(spacing: 14) {
+                            AudenShimmerBox(cornerRadius: 12)
+                                .frame(width: standardSide, height: standardSide)
+                            AudenShimmerBox(cornerRadius: 12)
+                                .frame(width: standardSide, height: standardSide)
+                        }
+                        .padding(.leading, 20)
+
+                        ForEach(0..<4, id: \.self) { idx in
+                            HStack(spacing: 12) {
+                                AudenShimmerBox(cornerRadius: 8)
+                                    .frame(width: 50, height: 50)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    AudenShimmerBox(cornerRadius: 6)
+                                        .frame(width: idx.isMultiple(of: 2) ? 190 : 150, height: 15)
+                                    AudenShimmerBox(cornerRadius: 5)
+                                        .frame(width: 110, height: 12)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                    }
+                    .padding(.top, 8)
                 } else {
                     ForEach(viewModel.newReleases) { shelf in
                         HomeShelfSectionView(
                             shelf: shelf,
                             colors: colors,
                             accent: accent,
+                            horizontalInset: 20,
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
@@ -216,6 +275,7 @@ public struct ExploreRootView: View {
                                 }
                             }
                         }
+                        .padding(.horizontal, 20)
                     }
 
                     ForEach(viewModel.moodSections) { section in
@@ -262,22 +322,33 @@ public struct ExploreRootView: View {
                                                 .padding(.vertical, 12)
                                         }
                                         .aspectRatio(1.72, contentMode: .fit)
-                                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                        )
                                     }
                                     .buttonStyle(AudenCardPressStyle())
                                 }
                             }
                         }
+                        .padding(.horizontal, 20)
                     }
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
+            .padding(.top, 8)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .refreshable { await viewModel.reload() }
         .background(colors.background.ignoresSafeArea())
+        .navigationTitle("Explorar")
+        .navigationBarTitleDisplayMode(.large)
         .audenSoftScrollEdge()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                AccountAvatarToolbarButton()
+            }
+        }
         .task { await viewModel.loadIfNeeded() }
     }
 
@@ -320,6 +391,10 @@ public struct LibraryRootView: View {
                         router.push(.favorites)
                     }
                     Divider().padding(.leading, 36)
+                    LibraryCategoryRow(title: "Auden DJ", icon: "waveform.and.mic", accent: accent, colors: colors) {
+                        router.push(.dj)
+                    }
+                    Divider().padding(.leading, 36)
                     LibraryCategoryRow(title: "Canciones locales", icon: "music.note", accent: accent, colors: colors) {
                         router.push(.localLibrary(.songs))
                     }
@@ -344,6 +419,7 @@ public struct LibraryRootView: View {
                         router.push(.equalizer)
                     }
                 }
+                .padding(.horizontal, 18)
 
                 if !authStore.isSignedIn {
                     VStack(alignment: .leading, spacing: 10) {
@@ -366,6 +442,7 @@ public struct LibraryRootView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(colors.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .padding(.horizontal, 18)
                 } else if viewModel.isLoading && viewModel.libraryPage == nil {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
                 } else if let lib = viewModel.libraryPage {
@@ -398,7 +475,8 @@ public struct LibraryRootView: View {
                             .padding(14)
                             .background(colors.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AudenCardPressStyle())
+                        .padding(.horizontal, 18)
                     }
 
                     ForEach(lib.shelves) { shelf in
@@ -406,13 +484,13 @@ public struct LibraryRootView: View {
                             shelf: shelf,
                             colors: colors,
                             accent: accent,
+                            horizontalInset: 18,
                             onSelectItem: { router.openShelfItem($0, artworkController: artworkController) },
                             onShowAll: { router.push(.shelfShowAll(shelf)) }
                         )
                     }
                 }
             }
-            .padding(.horizontal, 18)
             .padding(.top, 12)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
@@ -474,7 +552,9 @@ public struct SearchRootView: View {
                                 let selected = viewModel.filter == item
                                 Button {
                                     AudenHaptics.selection()
-                                    viewModel.filter = item
+                                    withAnimation(.audenSnappySpring) {
+                                        viewModel.filter = item
+                                    }
                                     if !viewModel.query.isEmpty {
                                         viewModel.submitSearch()
                                     }
@@ -491,14 +571,36 @@ public struct SearchRootView: View {
                                             solidFill: selected ? accent : colors.surfaceVariant
                                         )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(AudenCardPressStyle())
+                            }
+                        }
+                        .padding(.horizontal, { () -> CGFloat in
+                            if #available(iOS 17, *) { return 0 }
+                            return 18
+                        }())
+                    }
+                    .audenHorizontalMargins(18)
+                }
+                .animation(.audenSnappySpring, value: viewModel.filter)
+
+                if viewModel.isLoading {
+                    VStack(spacing: 12) {
+                        ForEach(0..<6, id: \.self) { idx in
+                            HStack(spacing: 12) {
+                                AudenShimmerBox(cornerRadius: 8)
+                                    .frame(width: 50, height: 50)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    AudenShimmerBox(cornerRadius: 6)
+                                        .frame(width: idx.isMultiple(of: 2) ? 185 : 145, height: 15)
+                                    AudenShimmerBox(cornerRadius: 5)
+                                        .frame(width: 110, height: 12)
+                                }
+                                Spacer()
                             }
                         }
                     }
-                }
-
-                if viewModel.isLoading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 36)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 6)
                 } else if !viewModel.results.isEmpty {
                     LazyVStack(spacing: 12) {
                         ForEach(viewModel.results) { item in
@@ -517,35 +619,39 @@ public struct SearchRootView: View {
                         }
                         .padding(.vertical, 8)
                     }
+                    .padding(.horizontal, 18)
                 } else if !viewModel.query.isEmpty {
-                    if !viewModel.typeaheadResults.isEmpty {
-                        Text("Coincidencias rápidas")
-                            .audenFont(.titleMedium)
-                            .foregroundStyle(colors.onSurfaceVariant)
-                        ForEach(viewModel.typeaheadResults) { item in
-                            searchResultRow(item)
-                        }
-                    }
-                    if !viewModel.suggestions.isEmpty {
-                        Text("Sugerencias")
-                            .audenFont(.titleMedium)
-                            .foregroundStyle(colors.onSurfaceVariant)
-                        ForEach(viewModel.suggestions, id: \.self) { suggestion in
-                            Button {
-                                viewModel.submitSearch(suggestion)
-                            } label: {
-                                HStack {
-                                    Image(systemName: "magnifyingglass")
-                                        .foregroundStyle(colors.onSurfaceVariant)
-                                    Text(suggestion)
-                                        .foregroundStyle(colors.onBackground)
-                                    Spacer()
-                                }
-                                .padding(.vertical, 6)
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !viewModel.typeaheadResults.isEmpty {
+                            Text("Coincidencias rápidas")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(colors.onSurfaceVariant)
+                            ForEach(viewModel.typeaheadResults) { item in
+                                searchResultRow(item)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        if !viewModel.suggestions.isEmpty {
+                            Text("Sugerencias")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(colors.onSurfaceVariant)
+                            ForEach(viewModel.suggestions, id: \.self) { suggestion in
+                                Button {
+                                    viewModel.submitSearch(suggestion)
+                                } label: {
+                                    HStack {
+                                        Image(systemName: "magnifyingglass")
+                                            .foregroundStyle(colors.onSurfaceVariant)
+                                        Text(suggestion)
+                                            .foregroundStyle(colors.onBackground)
+                                        Spacer()
+                                    }
+                                    .padding(.vertical, 6)
+                                }
+                                .buttonStyle(AudenRowPressStyle())
+                            }
                         }
                     }
+                    .padding(.horizontal, 18)
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Explorar categorías")
@@ -553,15 +659,15 @@ public struct SearchRootView: View {
                             .foregroundStyle(colors.onBackground)
                             .padding(.top, 4)
 
-                        let browseCategories: [(title: String, color: UInt32)] = [
-                            ("Éxitos de hoy", 0xFA2D48),
-                            ("Pop Latino", 0xFF6B35),
-                            ("Urbano y Reggaetón", 0x8E44AD),
-                            ("Rock", 0xC0392B),
-                            ("Chill", 0x16A085),
-                            ("Electrónica", 0x2980B9),
-                            ("Para entrenar", 0xD35400),
-                            ("Clásicos", 0x34495E)
+                        let browseCategories: [(title: String, icon: String, color: UInt32)] = [
+                            ("Éxitos de hoy", "flame.fill", 0xFA2D48),
+                            ("Pop Latino", "music.mic", 0xFF6B35),
+                            ("Urbano y Reggaetón", "bolt.fill", 0x8E44AD),
+                            ("Rock", "guitars.fill", 0xC0392B),
+                            ("Chill", "moon.stars.fill", 0x16A085),
+                            ("Electrónica", "waveform", 0x2980B9),
+                            ("Para entrenar", "figure.run", 0xD35400),
+                            ("Clásicos", "opticaldisc", 0x34495E)
                         ]
 
                         LazyVGrid(
@@ -580,6 +686,11 @@ public struct SearchRootView: View {
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         )
+                                        Image(systemName: cat.icon)
+                                            .font(.system(size: 32, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.22))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                            .padding(12)
                                         Text(cat.title)
                                             .audenFont(.titleMedium)
                                             .fontWeight(.bold)
@@ -588,12 +699,17 @@ public struct SearchRootView: View {
                                             .padding(14)
                                     }
                                     .aspectRatio(1.68, contentMode: .fit)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                    )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(AudenCardPressStyle())
                             }
                         }
                     }
+                    .padding(.horizontal, 18)
                 }
 
                 if let error = viewModel.errorMessage {
@@ -608,10 +724,10 @@ public struct SearchRootView: View {
                         .audenGlassButtonStyle()
                     }
                     .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 18)
                     .padding(.top, 12)
                 }
             }
-            .padding(.horizontal, 18)
             .padding(.top, 8)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
@@ -668,7 +784,7 @@ public struct SearchRootView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AudenRowPressStyle())
         }
     }
 }
@@ -830,50 +946,79 @@ public struct SettingsRootView: View {
         List {
             Section("Configuración") {
                 ForEach(SettingsCategory.allCases) { category in
-                    Button {
+                    settingsNavRow(
+                        title: category.title,
+                        icon: category.systemImage,
+                        tileColor: categoryColor(category)
+                    ) {
                         router.push(.settingsSection(category))
-                    } label: {
-                        Label {
-                            Text(category.title)
-                                .foregroundStyle(colors.onBackground)
-                        } icon: {
-                            Image(systemName: category.systemImage)
-                                .foregroundStyle(accent)
-                        }
                     }
                 }
             }
             .listRowBackground(colors.surface)
 
             Section("Herramientas y extras") {
-                Button { router.push(.sources) } label: {
-                    Label("Fuentes de música (JioSaavn / Addons)", systemImage: "server.rack")
+                settingsNavRow(title: "Fuentes de música (JioSaavn / Addons)", icon: "server.rack", tileColor: Color(rgb: 0x0A84FF)) {
+                    router.push(.sources)
                 }
-                Button { router.push(.listenTogether) } label: {
-                    Label("Escuchar juntos (WebSocket)", systemImage: "person.2.wave.2.fill")
+                settingsNavRow(title: "Escuchar juntos (WebSocket)", icon: "person.2.wave.2.fill", tileColor: Color(rgb: 0xBF5AF2)) {
+                    router.push(.listenTogether)
                 }
-                Button { router.push(.accountScrobbling) } label: {
-                    Label("Scrobbling (Last.fm / ListenBrainz)", systemImage: "waveform.path.ecg")
+                settingsNavRow(title: "Scrobbling (Last.fm / ListenBrainz)", icon: "waveform.path.ecg", tileColor: Color(rgb: 0xFF9F0A)) {
+                    router.push(.accountScrobbling)
                 }
-                Button { router.push(.transfer) } label: {
-                    Label("Importar desde Spotify", systemImage: "arrow.triangle.2.circlepath")
+                settingsNavRow(title: "Importar desde Spotify", icon: "arrow.triangle.2.circlepath", tileColor: Color(rgb: 0x1DB954)) {
+                    router.push(.transfer)
                 }
-                Button { router.push(.downloads) } label: {
-                    Label("Gestor de descargas", systemImage: "arrow.down.circle")
+                settingsNavRow(title: "Gestor de descargas", icon: "arrow.down.circle", tileColor: Color(rgb: 0x30D158)) {
+                    router.push(.downloads)
                 }
-                Button { router.push(.replay) } label: {
-                    Label("Historial y Replay", systemImage: "clock.arrow.circlepath")
+                settingsNavRow(title: "Historial y Replay", icon: "clock.arrow.circlepath", tileColor: Color(rgb: 0x5E5CE6)) {
+                    router.push(.replay)
                 }
-                Button { router.push(.equalizer) } label: {
-                    Label("Ecualizador de 10 bandas", systemImage: "slider.vertical.3")
+                settingsNavRow(title: "Ecualizador de 10 bandas", icon: "slider.vertical.3", tileColor: Color(rgb: 0xFF375F)) {
+                    router.push(.equalizer)
                 }
             }
             .listRowBackground(colors.surface)
         }
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
+        .tint(accent)
         .navigationTitle("Ajustes")
         .audenSoftScrollEdge()
+    }
+
+    private func categoryColor(_ category: SettingsCategory) -> Color {
+        switch category {
+        case .appearance: return accent
+        case .playback: return Color(rgb: 0xFF375F)
+        case .lyrics: return Color(rgb: 0xBF5AF2)
+        case .downloads: return Color(rgb: 0x30D158)
+        case .accounts: return Color(rgb: 0x0A84FF)
+        case .about: return Color(rgb: 0x636366)
+        }
+    }
+
+    private func settingsNavRow(title: String, icon: String, tileColor: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            AudenHaptics.light()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(tileColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Text(title)
+                    .foregroundStyle(colors.onBackground)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(colors.onSurfaceVariant.opacity(0.6))
+            }
+        }
     }
 }
 
@@ -895,6 +1040,33 @@ public struct SettingsSectionView: View {
         switch category {
         case .appearance:
             Form {
+                Section {
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(LinearGradient(colors: [accent, accent.opacity(0.45), .black.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 48, height: 48)
+                            .overlay(Image(systemName: "music.note").foregroundStyle(.white))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auden · Estilo Apple Music")
+                                .audenFont(.titleMedium)
+                                .foregroundStyle(colors.onBackground)
+                            Text("\(theme.typography.displayName) · \(theme.accent.displayName)")
+                                .audenFont(.labelSmall)
+                                .foregroundStyle(colors.onSurfaceVariant)
+                        }
+                        Spacer()
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(accent, in: Circle())
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Vista previa")
+                }
+                .listRowBackground(colors.surface)
+
                 Section("Tema") {
                     Picker("Modo", selection: $theme.mode) {
                         ForEach(ThemeMode.allCases) { mode in
@@ -919,19 +1091,31 @@ public struct SettingsSectionView: View {
                 Section("Color de acento") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 14) {
                         ForEach(AccentChoice.allCases) { choice in
+                            let selected = theme.accent == choice
                             Button {
-                                theme.accent = choice
+                                AudenHaptics.selection()
+                                withAnimation(.audenBouncySpring) {
+                                    theme.accent = choice
+                                }
                             } label: {
                                 Circle()
                                     .fill(choice.shown(isLightTheme: !isDark))
                                     .frame(width: 34, height: 34)
+                                    .overlay {
+                                        if selected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .transition(.scale.combined(with: .opacity))
+                                        }
+                                    }
                                     .overlay(
                                         Circle()
-                                            .strokeBorder(colors.onBackground, lineWidth: theme.accent == choice ? 3 : 0)
+                                            .strokeBorder(colors.onBackground, lineWidth: selected ? 2.5 : 0)
                                             .padding(-4)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderless)
                             .accessibilityLabel(choice.displayName)
                         }
                     }
@@ -942,6 +1126,7 @@ public struct SettingsSectionView: View {
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
             .tint(accent)
+            .audenSoftScrollEdge()
             .navigationTitle(category.title)
 
         case .about:
@@ -963,6 +1148,8 @@ public struct SettingsSectionView: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
+            .audenSoftScrollEdge()
             .navigationTitle(category.title)
 
         case .lyrics:
@@ -977,12 +1164,16 @@ public struct SettingsSectionView: View {
             PlaybackSettingsFormView()
                 .scrollContentBackground(.hidden)
                 .background(colors.background.ignoresSafeArea())
+                .tint(accent)
+                .audenSoftScrollEdge()
                 .navigationTitle(category.title)
 
         case .accounts:
             AccountsSettingsFormView()
                 .scrollContentBackground(.hidden)
                 .background(colors.background.ignoresSafeArea())
+                .tint(accent)
+                .audenSoftScrollEdge()
                 .navigationTitle(category.title)
         }
     }
@@ -992,6 +1183,7 @@ private struct LyricsSettingsFormView: View {
     let colors: AppThemeColors
     let accent: Color
     @ObservedObject private var prefs = LyricsPreferences.shared
+    @State private var isReordering = false
 
     var body: some View {
         List {
@@ -1017,13 +1209,14 @@ private struct LyricsSettingsFormView: View {
                 ForEach(prefs.sourceOrder) { source in
                     HStack(spacing: 12) {
                         Button {
+                            AudenHaptics.selection()
                             prefs.toggleSource(source)
                         } label: {
                             Image(systemName: prefs.enabledSources.contains(source) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(prefs.enabledSources.contains(source) ? accent : colors.onSurfaceVariant)
                                 .font(.title3)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
@@ -1043,6 +1236,7 @@ private struct LyricsSettingsFormView: View {
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
+                    .deleteDisabled(true)
                 }
                 .onMove { indices, dest in
                     prefs.moveSources(from: indices, to: dest)
@@ -1050,14 +1244,25 @@ private struct LyricsSettingsFormView: View {
             } header: {
                 Text("Proveedores y orden")
             } footer: {
-                Text("Arrastra para cambiar la prioridad y marca los proveedores habilitados.")
+                Text("Toca «Ordenar» arriba para cambiar la prioridad, o el círculo para activar proveedores.")
             }
             .listRowBackground(colors.surface)
         }
-        .environment(\.editMode, .constant(.active))
+        .environment(\.editMode, .constant(isReordering ? .active : .inactive))
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .tint(accent)
+        .audenSoftScrollEdge()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(isReordering ? "Listo" : "Ordenar") {
+                    AudenHaptics.selection()
+                    withAnimation {
+                        isReordering.toggle()
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1100,7 +1305,7 @@ private struct QuickActionRow: View {
             .padding(14)
             .background(colors.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenRowPressStyle())
     }
 }
 
@@ -1142,7 +1347,7 @@ private struct LibraryCategoryRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AudenRowPressStyle())
     }
 }
 
@@ -1198,7 +1403,7 @@ public struct FavoritesListView: View {
                                 .frame(height: 46)
                                 .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: colors.surface)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AudenCardPressStyle())
 
                         Button {
                             AudenHaptics.medium()
@@ -1220,7 +1425,7 @@ public struct FavoritesListView: View {
                                 .frame(height: 46)
                                 .audenGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true, solidFill: colors.surface)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AudenCardPressStyle())
                     }
 
                     LazyVStack(spacing: 12) {
@@ -1262,7 +1467,9 @@ public struct FavoritesListView: View {
             .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .background(colors.background.ignoresSafeArea())
+        .tint(accent)
         .navigationTitle("Favoritos")
         .navigationBarTitleDisplayMode(.large)
+        .audenSoftScrollEdge()
     }
 }

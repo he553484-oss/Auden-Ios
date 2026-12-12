@@ -37,6 +37,44 @@ public enum AudenMetrics {
     public static let lyricSettle: Double = 0.4
 }
 
+/// Adaptive iPhone layout metrics tuned for iPhone 15 Pro (393 x 852 pt) while scaling gracefully on compact and Max devices.
+public enum AudenDeviceLayout {
+    public static func playerHorizontalPadding(for width: CGFloat) -> CGFloat {
+        width <= 375 ? 20 : (width >= 420 ? 28 : 26)
+    }
+
+    public static func playerCoverSide(width: CGFloat, usableHeight: CGFloat) -> CGFloat {
+        min(width - playerHorizontalPadding(for: width) * 2, max(210, min(344, usableHeight * 0.445)))
+    }
+
+    public static func fullBleedHeroHeight(width: CGFloat, totalHeight: CGFloat) -> CGFloat {
+        min(totalHeight * 0.64, max(width * 1.15, totalHeight * 0.56))
+    }
+
+    public static func detailHeroHeight(width: CGFloat, isArtist: Bool) -> CGFloat {
+        isArtist ? min(430, max(360, width * 1.04)) : min(440, max(380, width * 1.08))
+    }
+
+    public static func featuredCardSize(for containerWidth: CGFloat) -> CGSize {
+        let w = min(276, max(236, ((containerWidth - 40) * 0.72).rounded()))
+        return CGSize(width: w, height: (w * 1.31).rounded())
+    }
+
+    public static func standardCardSide(for containerWidth: CGFloat) -> CGFloat {
+        min(176, max(148, ((containerWidth - 54) / 2.15).rounded()))
+    }
+
+    @MainActor public static func realSafeAreaInsets(fallback: EdgeInsets) -> EdgeInsets {
+        if fallback.top > 0 || fallback.bottom > 0 { return fallback }
+        let insets = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets ?? .zero
+        return EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+    }
+}
+
 public extension Animation {
     /// Android `GlassSpring` (FloatingBottomBar.kt).
     static var audenGlassSpring: Animation {
@@ -45,6 +83,15 @@ public extension Animation {
     /// Android `LYRIC_EASING = CubicBezierEasing(0.41, 0, 0.12, 0.99)` over 400 ms.
     static var audenLyric: Animation {
         .timingCurve(0.41, 0, 0.12, 0.99, duration: AudenMetrics.lyricSettle)
+    }
+    static var audenAppleSpring: Animation {
+        .spring(response: 0.42, dampingFraction: 0.84)
+    }
+    static var audenSnappySpring: Animation {
+        .spring(response: 0.28, dampingFraction: 0.78)
+    }
+    static var audenBouncySpring: Animation {
+        .spring(response: 0.36, dampingFraction: 0.64)
     }
 }
 
@@ -148,6 +195,81 @@ public extension View {
         } else {
             self
         }
+    }
+
+    /// Unified Apple Music sheet styling with safe iOS 16.4 corner radius gate.
+    @ViewBuilder
+    func audenSheetStyle(cornerRadius: CGFloat = 32, showDragIndicator: Bool = true) -> some View {
+        if #available(iOS 16.4, *) {
+            self
+                .presentationDragIndicator(showDragIndicator ? .visible : .hidden)
+                .presentationCornerRadius(cornerRadius)
+        } else {
+            self
+                .presentationDragIndicator(showDragIndicator ? .visible : .hidden)
+        }
+    }
+
+    /// Native horizontal scroll content margins on iOS 17+, identity fallback below.
+    @ViewBuilder
+    func audenHorizontalMargins(_ inset: CGFloat = 20) -> some View {
+        if #available(iOS 17, *) {
+            self.contentMargins(.horizontal, inset, for: .scrollContent)
+        } else {
+            self
+        }
+    }
+}
+
+/// Tactile Apple-style press feedback for song/list rows.
+public struct AudenRowPressStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.audenSnappySpring, value: configuration.isPressed)
+    }
+}
+
+/// Shimmering editorial skeleton placeholder respecting Reduce Motion.
+public struct AudenShimmerBox: View {
+    public let cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var phase: CGFloat = -0.7
+
+    public init(cornerRadius: CGFloat = 12) {
+        self.cornerRadius = cornerRadius
+    }
+
+    public var body: some View {
+        let base = colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
+        let gleam = colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.45)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(base)
+            .overlay {
+                if !reduceMotion {
+                    GeometryReader { geo in
+                        LinearGradient(
+                            colors: [.clear, gleam, .clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(width: max(40, geo.size.width * 0.7))
+                        .offset(x: phase * geo.size.width)
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onAppear {
+                guard !reduceMotion else { return }
+                phase = -0.7
+                withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) {
+                    phase = 1.4
+                }
+            }
     }
 }
 

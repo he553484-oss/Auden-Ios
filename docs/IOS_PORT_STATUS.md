@@ -20,6 +20,7 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 | Fase 10 · Pulido y entrega | ✅ Hecho | Accesibilidad VoiceOver, iconos `AppIcon.png` + `LaunchBackground` con `Logo.png`, estados vacíos/reintentos y tests finales (`PolishTests`) |
 | Fase 11 · Fidelidad visual + Liquid Glass | ✅ Hecho | `AudenGlass` (iOS 26+ nativo + fallback material/sólido), `TabView` nativo + `tabViewBottomAccessory`, tipografía + Dynamic Type Android, paridad pantalla por pantalla (`docs/IOS_UI_PARITY.md`) |
 | Fase 12 · Streaming YT, AutoMix IA, Letras y Paridad Apple Music | ✅ Hecho | `ZemerCipherService` + `BotGuardPoTokenService` + `ChunkedStreamResourceLoader`, AutoMix ONNX (`AutomixEngine` + `AutomixAnalyzer`), letras 120Hz con halo enmascarado `glowSweepLocations` + modo inmersivo (`IMG_1386`) + `AudioLyricsAligner` + `LyricsShareSheetView`, fondo vivo `FullCoverBlurredBackdrop`, carrusel editorial Inicio (`IMG_1382`) y animaciones Apple Music |
+| Fase 13 · Paridad masiva Apple Music iOS 26 y iPhone 15 Pro | ✅ Hecho | Adaptación `AudenDeviceLayout` (`393×852` Dynamic Island + Home Indicator), barra de volumen elástica en cápsula (`SystemVolumeController`), títulos grandes nativos + carruseles de borde a borde (`contentMargins`), eliminación de `editMode` permanente en menús (`SourcesSettingsView`, `LyricsSourcesSettingsSheet`, `LyricsSettingsFormView`), reparación de botones en fila (`borderless`), esqueletos shimmer `AudenShimmerBox`, menús contextuales y doble toque para Favorito |
 
 ## Checklist detallado
 

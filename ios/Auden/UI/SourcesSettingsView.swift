@@ -13,6 +13,7 @@ public struct SourcesSettingsView: View {
     @State private var isAdding = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
+    @State private var isReordering = false
 
     public init() {}
 
@@ -69,6 +70,7 @@ public struct SourcesSettingsView: View {
                                 .foregroundStyle(colors.onSurfaceVariant)
                         }
                     }
+                    .deleteDisabled(source.kind != .addon)
                     .swipeActions(edge: .trailing) {
                         if source.kind == .addon {
                             Button(role: .destructive) {
@@ -85,7 +87,7 @@ public struct SourcesSettingsView: View {
             } header: {
                 Text("Prioridad de fuentes de audio")
             } footer: {
-                Text("Arrastra para cambiar el orden en que Auden busca el stream de mayor calidad antes de usar YouTube Music.")
+                Text("Toca «Ordenar» arriba para cambiar el orden en que Auden busca el stream de mayor calidad antes de YouTube Music.")
             }
             .listRowBackground(colors.surface)
 
@@ -125,13 +127,23 @@ public struct SourcesSettingsView: View {
             }
             .listRowBackground(colors.surface)
         }
-        .environment(\.editMode, .constant(.active))
+        .environment(\.editMode, .constant(isReordering ? .active : .inactive))
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .navigationTitle("Fuentes de música")
         .navigationBarTitleDisplayMode(.inline)
         .audenSoftScrollEdge()
         .tint(accent)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(isReordering ? "Listo" : "Ordenar") {
+                    AudenHaptics.selection()
+                    withAnimation {
+                        isReordering.toggle()
+                    }
+                }
+            }
+        }
     }
 
     private func addAddon() async {

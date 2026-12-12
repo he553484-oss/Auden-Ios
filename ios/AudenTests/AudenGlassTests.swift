@@ -42,4 +42,33 @@ final class AudenGlassTests: XCTestCase {
             XCTAssertEqual(AudenLayout.bottomScrollPadding, 150)
         }
     }
+
+    func testIPhone15ProAdaptiveLayoutMetrics() {
+        // iPhone 15 Pro: 393 x 852 pt (Dynamic Island 59pt + Home Indicator 34pt -> usableHeight 759pt)
+        XCTAssertEqual(AudenDeviceLayout.playerHorizontalPadding(for: 393), 26)
+        let coverSide15Pro = AudenDeviceLayout.playerCoverSide(width: 393, usableHeight: 759)
+        XCTAssertTrue((330...344).contains(coverSide15Pro), "Unexpected cover side on 15 Pro: \(coverSide15Pro)")
+
+        let fullBleed15Pro = AudenDeviceLayout.fullBleedHeroHeight(width: 393, totalHeight: 852)
+        XCTAssertTrue((460...550).contains(fullBleed15Pro), "Unexpected fullBleed height: \(fullBleed15Pro)")
+
+        let browseHero15Pro = AudenDeviceLayout.detailHeroHeight(width: 393, isArtist: false)
+        XCTAssertTrue((400...440).contains(browseHero15Pro), "Unexpected browse hero height: \(browseHero15Pro)")
+
+        let artistHero15Pro = AudenDeviceLayout.detailHeroHeight(width: 393, isArtist: true)
+        XCTAssertTrue((380...430).contains(artistHero15Pro), "Unexpected artist hero height: \(artistHero15Pro)")
+
+        let featured15Pro = AudenDeviceLayout.featuredCardSize(for: 393)
+        XCTAssertTrue((248...264).contains(featured15Pro.width), "Unexpected featured card width: \(featured15Pro.width)")
+        XCTAssertTrue((324...346).contains(featured15Pro.height), "Unexpected featured card height: \(featured15Pro.height)")
+
+        let standard15Pro = AudenDeviceLayout.standardCardSide(for: 393)
+        XCTAssertTrue((152...166).contains(standard15Pro), "Unexpected standard card side: \(standard15Pro)")
+
+        // Compact iPhone: 375 x 667 pt (usableHeight 647pt)
+        XCTAssertEqual(AudenDeviceLayout.playerHorizontalPadding(for: 375), 20)
+        let coverSideCompact = AudenDeviceLayout.playerCoverSide(width: 375, usableHeight: 647)
+        XCTAssertLessThanOrEqual(coverSideCompact, 335)
+        XCTAssertGreaterThanOrEqual(coverSideCompact, 210)
+    }
 }

@@ -68,9 +68,10 @@ public struct DjHubView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 32)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .background(colors.background.ignoresSafeArea())
+        .tint(accent)
         .navigationTitle("Auden DJ")
         .audenSoftScrollEdge()
         .toolbar {
@@ -89,6 +90,8 @@ public struct DjHubView: View {
         }
         .sheet(isPresented: $showVoiceSheet) {
             voiceSettingsSheet
+                .presentationDetents([.medium])
+                .audenSheetStyle()
         }
         .overlay(alignment: .bottom) {
             if let toast = savedToast {
@@ -153,6 +156,7 @@ public struct DjHubView: View {
                             .padding(.vertical, 7)
                             .audenGlass(in: Capsule(), interactive: true, solidFill: colors.surfaceVariant)
                             .foregroundStyle(colors.onSurface)
+                            .buttonStyle(AudenCardPressStyle())
                         }
                     }
                 }
@@ -192,6 +196,8 @@ public struct DjHubView: View {
                     } label: {
                         Label("Más de esto", systemImage: "hand.thumbsup")
                             .audenFont(.labelMedium)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .audenGlassButtonStyle()
 
@@ -201,6 +207,8 @@ public struct DjHubView: View {
                     } label: {
                         Label("Menos de esto", systemImage: "hand.thumbsdown")
                             .audenFont(.labelMedium)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .audenGlassButtonStyle()
 
@@ -250,6 +258,7 @@ public struct DjHubView: View {
                 HStack(spacing: 12) {
                     ForEach(cards) { card in
                         Button {
+                            AudenHaptics.light()
                             Task { await dj.start(card: card) }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
@@ -286,10 +295,16 @@ public struct DjHubView: View {
                             }
                             .frame(width: 144, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AudenCardPressStyle())
                     }
                 }
+                .padding(.horizontal, { () -> CGFloat in
+                    if #available(iOS 17, *) { return 0 }
+                    return 16
+                }())
             }
+            .audenHorizontalMargins(16)
+            .padding(.horizontal, -16)
         }
     }
 
@@ -317,7 +332,7 @@ public struct DjHubView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AudenRowPressStyle())
 
                     Button {
                         dj.toggleSaveEntry(entry.id)
@@ -358,6 +373,7 @@ public struct DjHubView: View {
                     }
                     .pickerStyle(.segmented)
                 }
+                .listRowBackground(colors.surface)
 
                 Section {
                     SecureField("FISH_API_KEY (opcional)", text: $apiKeyInput)
@@ -372,8 +388,14 @@ public struct DjHubView: View {
                 } footer: {
                     Text("Sin clave API o sin crédito, Auden DJ sigue armando sets y mostrando sus comentarios hablados en pantalla.")
                 }
+                .listRowBackground(colors.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(colors.background.ignoresSafeArea())
+            .tint(accent)
+            .audenSoftScrollEdge()
             .navigationTitle("Voz de Auden DJ")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cerrar") { showVoiceSheet = false }

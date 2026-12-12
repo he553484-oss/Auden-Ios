@@ -130,23 +130,28 @@ public struct LocalLibraryView: View {
             DocumentPickerSheet(allowFolders: false) { urls in
                 Task { await indexer.addDocumentURLs(urls) }
             }
+            .audenSheetStyle()
         }
         .sheet(isPresented: $showFolderPicker) {
             DocumentPickerSheet(allowFolders: true) { urls in
                 Task { await indexer.addDocumentURLs(urls) }
             }
+            .audenSheetStyle()
         }
         .sheet(item: $trackForPlaylist) { track in
             AddToLocalPlaylistSheet(song: track.toSong())
                 .environmentObject(theme)
+                .audenSheetStyle()
         }
         .sheet(item: $trackForManualLink) { track in
             TrackManualLinkSheet(track: track)
                 .environmentObject(theme)
+                .audenSheetStyle()
         }
         .sheet(isPresented: $showReviewSheet) {
             TrackReviewQueueSheet()
                 .environmentObject(theme)
+                .audenSheetStyle()
         }
         .alert("Nueva playlist local", isPresented: $showNewPlaylistAlert) {
             TextField("Nombre", text: $newPlaylistTitle)
@@ -204,7 +209,7 @@ public struct LocalLibraryView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AudenRowPressStyle())
         }
     }
 
@@ -287,7 +292,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
-                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: AudenLayout.bottomScrollPadding) }
             }
         }
     }
@@ -318,7 +323,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
-                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: AudenLayout.bottomScrollPadding) }
             }
         }
     }
@@ -355,7 +360,7 @@ public struct LocalLibraryView: View {
                     .listRowBackground(colors.surface)
                 }
                 .scrollContentBackground(.hidden)
-                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: AudenLayout.bottomScrollPadding) }
             }
         }
     }
@@ -424,7 +429,7 @@ public struct LocalLibraryView: View {
             .listRowBackground(colors.surface)
         }
         .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 140) }
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: AudenLayout.bottomScrollPadding) }
     }
 
     private func emptyStateView(icon: String, title: String, subtitle: String) -> some View {
@@ -492,7 +497,10 @@ public struct LocalTrackGroupView: View {
         }
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
+        .tint(accent)
         .navigationTitle(title)
+        .audenSoftScrollEdge()
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: AudenLayout.bottomScrollPadding) }
     }
 }
 
@@ -589,36 +597,40 @@ public struct LocalPlaylistDetailView: View {
                 }
                 .scrollContentBackground(.hidden)
                 .background(colors.background.ignoresSafeArea())
+                .tint(accent)
                 .navigationTitle(playlist.title)
                 .navigationBarTitleDisplayMode(.inline)
+                .audenSoftScrollEdge()
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if (playlist.sourceId ?? "").hasPrefix("spotify:playlist:") {
-                            Button {
-                                Task { _ = try? await SpotifyMatchesStore.shared.refreshPlaylistAdditively(playlistId: playlist.id) }
-                            } label: {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                            }
-                            .accessibilityLabel("Actualizar playlist desde Spotify")
-                        }
+                        EditButton()
                         Menu {
-                            ForEach(PlaylistFileFormat.allCases) { fmt in
-                                Button("Exportar \(fmt.title)") {
-                                    _ = try? PlaylistTransferIO.exportToFilesDirectory(playlist: playlist, format: fmt)
+                            if (playlist.sourceId ?? "").hasPrefix("spotify:playlist:") {
+                                Button {
+                                    Task { _ = try? await SpotifyMatchesStore.shared.refreshPlaylistAdditively(playlistId: playlist.id) }
+                                } label: {
+                                    Label("Actualizar desde Spotify", systemImage: "arrow.triangle.2.circlepath")
+                                }
+                            }
+                            Button {
+                                renameText = playlist.title
+                                showRenameAlert = true
+                            } label: {
+                                Label("Renombrar playlist", systemImage: "pencil")
+                            }
+                            Section("Exportar") {
+                                ForEach(PlaylistFileFormat.allCases) { fmt in
+                                    Button {
+                                        _ = try? PlaylistTransferIO.exportToFilesDirectory(playlist: playlist, format: fmt)
+                                    } label: {
+                                        Label("Exportar \(fmt.title)", systemImage: "square.and.arrow.up")
+                                    }
                                 }
                             }
                         } label: {
-                            Image(systemName: "square.and.arrow.up")
+                            Image(systemName: "ellipsis.circle")
                         }
-                        .accessibilityLabel("Exportar playlist")
-                        EditButton()
-                        Button {
-                            renameText = playlist.title
-                            showRenameAlert = true
-                        } label: {
-                            Image(systemName: "pencil")
-                        }
-                        .accessibilityLabel("Renombrar playlist")
+                        .accessibilityLabel("Opciones de playlist")
                     }
                 }
                 .alert("Renombrar playlist", isPresented: $showRenameAlert) {
@@ -660,6 +672,7 @@ private struct AddToLocalPlaylistSheet: View {
                             _ = try? playlistStore.create(title: clean, songs: [song])
                             dismiss()
                         }
+                        .buttonStyle(.borderless)
                         .foregroundStyle(accent)
                     }
                 }
@@ -683,8 +696,10 @@ private struct AddToLocalPlaylistSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
             .navigationTitle("Añadir a playlist")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Cerrar") { dismiss() }
@@ -726,8 +741,10 @@ private struct TrackManualLinkSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
             .navigationTitle("Vincular «\(track.title)»")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .searchable(text: $query)
             .onSubmit(of: .search) { Task { await runSearch() } }
             .task {
@@ -771,22 +788,39 @@ private struct TrackReviewQueueSheet: View {
         NavigationStack {
             List {
                 ForEach(identifier.pendingReview) { record in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("\(record.title) — \(record.artist)")
                             .audenFont(.titleMedium)
                             .foregroundStyle(colors.onBackground)
                         Text("Sugerencia: \(record.suggestedTitle ?? "") · \(record.suggestedArtist ?? "")")
                             .audenFont(.bodyMedium)
                             .foregroundStyle(accent)
-                        HStack {
-                            Button("Aceptar") {
+                        HStack(spacing: 10) {
+                            Button {
+                                AudenHaptics.selection()
                                 if let id = record.id { identifier.acceptSuggestion(trackId: id) }
+                            } label: {
+                                Text("Aceptar")
+                                    .audenFont(.labelMedium)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(accent, in: Capsule())
                             }
-                            .buttonStyle(.borderedProminent)
-                            Button("Rechazar", role: .destructive) {
+                            .buttonStyle(.borderless)
+
+                            Button(role: .destructive) {
+                                AudenHaptics.light()
                                 if let id = record.id { identifier.rejectSuggestion(trackId: id) }
+                            } label: {
+                                Text("Rechazar")
+                                    .audenFont(.labelMedium)
+                                    .foregroundStyle(colors.accentRed)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(colors.surfaceVariant, in: Capsule())
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderless)
                         }
                     }
                     .padding(.vertical, 4)
@@ -795,8 +829,10 @@ private struct TrackReviewQueueSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
             .navigationTitle("Coincidencias sugeridas")
             .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Listo") { dismiss() }

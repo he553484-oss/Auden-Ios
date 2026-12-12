@@ -92,6 +92,7 @@ public struct TrackDownloadButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isDownloaded ? "Descargado" : "Descargar canción")
+        .animation(.easeOut(duration: 0.22), value: downloadState)
         .onAppear { syncState() }
         .onChange(of: song.videoId) { _ in syncState() }
         .onReceive(manager.stateChangeSubject) { changedId in
@@ -155,6 +156,7 @@ public struct DownloadManagerSheet: View {
                             }
                         }
                 }
+                .audenSheetStyle()
             }
         }
     }
@@ -179,7 +181,7 @@ public struct DownloadManagerSheet: View {
                                     .font(.title2)
                                     .foregroundStyle(accent)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderless)
                         }
 
                         ForEach(manager.queueItems) { item in
@@ -234,6 +236,8 @@ public struct DownloadManagerSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(colors.background.ignoresSafeArea())
+            .tint(accent)
+            .audenSoftScrollEdge()
             .searchable(text: $searchText, prompt: "Buscar descargas")
             .navigationTitle("Descargas")
             .navigationBarTitleDisplayMode(.inline)
@@ -272,7 +276,7 @@ public struct DownloadManagerSheet: View {
                         .font(.title3)
                         .foregroundStyle(accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
             }
 
             if !item.state.isSettled {
@@ -283,7 +287,7 @@ public struct DownloadManagerSheet: View {
                         .font(.title3)
                         .foregroundStyle(colors.onSurfaceVariant)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
             }
         }
         .padding(.vertical, 2)
@@ -465,8 +469,10 @@ public struct DownloadSettingsFormView: View {
         .scrollContentBackground(.hidden)
         .background(colors.background.ignoresSafeArea())
         .tint(accent)
+        .audenSoftScrollEdge()
         .sheet(isPresented: $showManagerSheet) {
             DownloadManagerSheet()
+                .audenSheetStyle()
         }
     }
 }

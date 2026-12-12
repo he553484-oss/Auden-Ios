@@ -103,7 +103,7 @@ public struct LyricsShareSheetView: View {
                             }
                         }
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 100)
+                        .padding(.bottom, 16)
                     }
                     .onAppear {
                         if let initialLineIndex {
@@ -111,13 +111,15 @@ public struct LyricsShareSheetView: View {
                         }
                     }
                 }
-
-                bottomActionBar
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    bottomActionBar
+                }
             }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showActivitySheet) {
             LyricsActivityShareSheet(items: shareActivityItems)
+                .audenSheetStyle()
         }
     }
 
@@ -126,12 +128,23 @@ public struct LyricsShareSheetView: View {
             artworkThumbnail(size: 46)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(selectedLinesCountLabel)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                Text("\(totalSelectedChars) de \(Self.maxShareChars) caracteres")
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundStyle(totalSelectedChars >= Self.maxShareChars ? .orange : .white.opacity(0.66))
+                if #available(iOS 17, *) {
+                    Text(selectedLinesCountLabel)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                    Text("\(totalSelectedChars) de \(Self.maxShareChars) caracteres")
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(totalSelectedChars >= Self.maxShareChars ? .orange : .white.opacity(0.66))
+                        .contentTransition(.numericText())
+                } else {
+                    Text(selectedLinesCountLabel)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("\(totalSelectedChars) de \(Self.maxShareChars) caracteres")
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(totalSelectedChars >= Self.maxShareChars ? .orange : .white.opacity(0.66))
+                }
             }
 
             Spacer()
@@ -183,11 +196,11 @@ public struct LyricsShareSheetView: View {
     private var bottomActionBar: some View {
         VStack(spacing: 0) {
             LinearGradient(
-                colors: [.clear, .black.opacity(0.55)],
+                colors: [.clear, .black.opacity(0.65)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 18)
+            .frame(height: 16)
 
             HStack(spacing: 12) {
                 Button {
@@ -205,12 +218,12 @@ public struct LyricsShareSheetView: View {
                     .padding(.vertical, 15)
                     .background(Color.white.opacity(selectedIndices.isEmpty ? 0.4 : 0.96), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AudenCardPressStyle())
                 .disabled(selectedIndices.isEmpty)
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 22)
-            .background(Color.black.opacity(0.55))
+            .padding(.bottom, 12)
+            .background(Color.black.opacity(0.65))
         }
     }
 

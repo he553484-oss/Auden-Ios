@@ -76,9 +76,12 @@ public struct SpotifyTransferView: View {
                         .foregroundStyle(colors.accentRed)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, AudenLayout.bottomScrollPadding)
         }
         .background(colors.background.ignoresSafeArea())
+        .tint(accent)
         .navigationTitle("Importar desde Spotify")
         .audenSoftScrollEdge()
         .sheet(isPresented: $showLoginSheet) {
@@ -87,9 +90,11 @@ public struct SpotifyTransferView: View {
                 showLoginSheet = false
                 Task { await loadLibrary() }
             }
+            .audenSheetStyle()
         }
         .sheet(item: $manualTarget) { track in
             manualPickerSheet(for: track)
+                .audenSheetStyle()
         }
         .task(id: auth.isSignedIn) {
             if auth.isSignedIn && playlists.isEmpty {
@@ -295,9 +300,14 @@ public struct SpotifyTransferView: View {
                 Section("Buscando en YouTube Music") {
                     Text("\(item.title) — \(item.artist)")
                         .audenFont(.titleMedium)
+                        .foregroundStyle(colors.onBackground)
                 }
+                .listRowBackground(colors.surface)
+
                 if isSearchingManual {
                     ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
                 } else {
                     ForEach(manualCandidates) { cand in
                         Button {
@@ -305,16 +315,24 @@ public struct SpotifyTransferView: View {
                             manualTarget = nil
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(cand.title).audenFont(.bodyMedium)
+                                Text(cand.title)
+                                    .audenFont(.bodyMedium)
+                                    .foregroundStyle(colors.onBackground)
                                 Text("\(cand.artist)\(cand.albumName.map { " · \($0)" } ?? "")")
                                     .audenFont(.labelSmall)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(colors.onSurfaceVariant)
                             }
                         }
+                        .listRowBackground(colors.surface)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(colors.background.ignoresSafeArea())
+            .tint(accent)
             .navigationTitle("Corregir coincidencia")
+            .navigationBarTitleDisplayMode(.inline)
+            .audenSoftScrollEdge()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cerrar") { manualTarget = nil }
