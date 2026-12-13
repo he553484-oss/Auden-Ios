@@ -167,35 +167,55 @@ private enum SyntheticDashBuilder {
         fakeMoovDuration: UInt32 = 441_000,
         useSidxV1: Bool = false
     ) -> Data {
-        let ftyp = box("ftyp", Data("dash".utf8) + u32(0) + Data("iso6mp41".utf8))
-        let mvhd = box("mvhd", Data([0, 0, 0, 0]) + u32(0) + u32(0) + u32(timescale) + u32(fakeMoovDuration)
-            + u32(0x0001_0000) + u16(0x0100) + Data(repeating: 0, count: 10)
-            + identityMatrix() + Data(repeating: 0, count: 24) + u32(2))
+        let ftyp = box("ftyp", concat([
+            Data("dash".utf8), u32(0), Data("iso6mp41".utf8)
+        ]))
+        let mvhd = box("mvhd", concat([
+            Data([0, 0, 0, 0]),
+            u32(0), u32(0), u32(timescale), u32(fakeMoovDuration),
+            u32(0x0001_0000), u16(0x0100), Data(repeating: 0, count: 10),
+            identityMatrix(), Data(repeating: 0, count: 24), u32(2)
+        ]))
 
-        let tkhd = box("tkhd", Data([0, 0, 0, 7]) + u32(0) + u32(0) + u32(1) + u32(0) + u32(fakeMoovDuration)
-            + u32(0) + u32(0) + u16(0) + u16(0) + u16(0x0100) + u16(0)
-            + identityMatrix() + u32(0) + u32(0))
-        let edts = box("edts", box("elst", Data([0, 0, 0, 0]) + u32(1) + u32(fakeMoovDuration) + u32(0) + u16(1) + u16(0)))
+        let tkhd = box("tkhd", concat([
+            Data([0, 0, 0, 7]),
+            u32(0), u32(0), u32(1), u32(0), u32(fakeMoovDuration),
+            u32(0), u32(0), u16(0), u16(0), u16(0x0100), u16(0),
+            identityMatrix(), u32(0), u32(0)
+        ]))
+        let edts = box("edts", box("elst", concat([
+            Data([0, 0, 0, 0]), u32(1), u32(fakeMoovDuration), u32(0), u16(1), u16(0)
+        ])))
 
-        let mdhd = box("mdhd", Data([0, 0, 0, 0]) + u32(0) + u32(0) + u32(timescale) + u32(fakeMoovDuration) + u16(0x55C4) + u16(0))
-        let hdlr = box("hdlr", Data([0, 0, 0, 0]) + u32(0) + Data("soun".utf8) + Data(repeating: 0, count: 12) + Data("Audio\0".utf8))
-        let stsdEntry = box("mp4a", Data(repeating: 0, count: 6) + u16(1) + Data(repeating: 0, count: 8) + u16(2) + u16(16) + u16(0) + u16(0) + u32(timescale << 16))
-        let stsd = box("stsd", Data([0, 0, 0, 0]) + u32(1) + stsdEntry)
-        let stts = box("stts", Data([0, 0, 0, 0]) + u32(0))
-        let stsc = box("stsc", Data([0, 0, 0, 0]) + u32(0))
-        let stsz = box("stsz", Data([0, 0, 0, 0]) + u32(0) + u32(0))
-        let stco = box("stco", Data([0, 0, 0, 0]) + u32(0))
-        let stbl = box("stbl", stsd + stts + stsc + stsz + stco)
-        let smhd = box("smhd", Data([0, 0, 0, 0]) + u16(0) + u16(0))
-        let dinf = box("dinf", box("dref", Data([0, 0, 0, 0]) + u32(1) + box("url ", Data([0, 0, 0, 1]))))
-        let minf = box("minf", smhd + dinf + stbl)
-        let mdia = box("mdia", mdhd + hdlr + minf)
-        let trak = box("trak", tkhd + edts + mdia)
+        let mdhd = box("mdhd", concat([
+            Data([0, 0, 0, 0]), u32(0), u32(0), u32(timescale), u32(fakeMoovDuration), u16(0x55C4), u16(0)
+        ]))
+        let hdlr = box("hdlr", concat([
+            Data([0, 0, 0, 0]), u32(0), Data("soun".utf8), Data(repeating: 0, count: 12), Data("Audio\0".utf8)
+        ]))
+        let stsdEntry = box("mp4a", concat([
+            Data(repeating: 0, count: 6), u16(1), Data(repeating: 0, count: 8),
+            u16(2), u16(16), u16(0), u16(0), u32(timescale << 16)
+        ]))
+        let stsd = box("stsd", concat([Data([0, 0, 0, 0]), u32(1), stsdEntry]))
+        let stts = box("stts", concat([Data([0, 0, 0, 0]), u32(0)]))
+        let stsc = box("stsc", concat([Data([0, 0, 0, 0]), u32(0)]))
+        let stsz = box("stsz", concat([Data([0, 0, 0, 0]), u32(0), u32(0)]))
+        let stco = box("stco", concat([Data([0, 0, 0, 0]), u32(0)]))
+        let stbl = box("stbl", concat([stsd, stts, stsc, stsz, stco]))
+        let smhd = box("smhd", concat([Data([0, 0, 0, 0]), u16(0), u16(0)]))
+        let dref = box("dref", concat([Data([0, 0, 0, 0]), u32(1), box("url ", Data([0, 0, 0, 1]))]))
+        let dinf = box("dinf", dref)
+        let minf = box("minf", concat([smhd, dinf, stbl]))
+        let mdia = box("mdia", concat([mdhd, hdlr, minf]))
+        let trak = box("trak", concat([tkhd, edts, mdia]))
 
-        let mehd = box("mehd", Data([0, 0, 0, 0]) + u32(fakeMoovDuration))
-        let trex = box("trex", Data([0, 0, 0, 0]) + u32(1) + u32(1) + u32(sampleDuration) + u32(16) + u32(0))
-        let mvex = box("mvex", mehd + trex)
-        let moov = box("moov", mvhd + trak + mvex)
+        let mehd = box("mehd", concat([Data([0, 0, 0, 0]), u32(fakeMoovDuration)]))
+        let trex = box("trex", concat([
+            Data([0, 0, 0, 0]), u32(1), u32(1), u32(sampleDuration), u32(16), u32(0)
+        ]))
+        let mvex = box("mvex", concat([mehd, trex]))
+        let moov = box("moov", concat([mvhd, trak, mvex]))
 
         var fragmentDatas: [(moofMdat: Data, subDuration: UInt32)] = []
         var sampleSeed: UInt8 = 10
@@ -209,8 +229,8 @@ private enum SyntheticDashBuilder {
                 sampleSeed &+= 1
             }
 
-            let mfhd = box("mfhd", Data([0, 0, 0, 0]) + u32(1))
-            let tfhd = box("tfhd", Data([0, 0x02, 0x00, 0x00]) + u32(1)) // default-base-is-moof
+            let mfhd = box("mfhd", concat([Data([0, 0, 0, 0]), u32(1)]))
+            let tfhd = box("tfhd", concat([Data([0, 0x02, 0x00, 0x00]), u32(1)])) // default-base-is-moof
 
             // Compute exact dataOffset once trun + moof sizes are known:
             // trun size = 8(hdr) + 4(ver/flags) + 4(count) + 4(dataOffset) + count * 8(dur+size)
@@ -227,13 +247,13 @@ private enum SyntheticDashBuilder {
                 trunBody.append(u32(sz))
             }
             let trun = box("trun", trunBody)
-            let traf = box("traf", tfhd + trun)
-            let moof = box("moof", mfhd + traf)
+            let traf = box("traf", concat([tfhd, trun]))
+            let moof = box("moof", concat([mfhd, traf]))
             let mdat = box("mdat", payload)
-            fragmentDatas.append((moof + mdat, UInt32(count) * sampleDuration))
+            fragmentDatas.append((concat([moof, mdat]), UInt32(count) * sampleDuration))
         }
 
-        var sidxPayload = Data([useSidxV1 ? 1 : 0, 0, 0, 0]) + u32(1) + u32(timescale)
+        var sidxPayload = concat([Data([useSidxV1 ? 1 : 0, 0, 0, 0]), u32(1), u32(timescale)])
         if useSidxV1 {
             sidxPayload.append(u64(0))
             sidxPayload.append(u64(0))
@@ -250,13 +270,19 @@ private enum SyntheticDashBuilder {
         }
         let sidx = box("sidx", sidxPayload)
 
-        var out = ftyp + moov + sidx
+        var out = concat([ftyp, moov, sidx])
         for frag in fragmentDatas { out.append(frag.moofMdat) }
         return out
     }
 
+    private static func concat(_ parts: [Data]) -> Data {
+        var d = Data()
+        for p in parts { d.append(p) }
+        return d
+    }
+
     private static func box(_ type: String, _ payload: Data) -> Data {
-        u32(UInt32(8 + payload.count)) + Data(type.utf8.prefix(4)) + payload
+        concat([u32(UInt32(8 + payload.count)), Data(type.utf8.prefix(4)), payload])
     }
 
     private static func u16(_ v: UInt16) -> Data {
@@ -268,11 +294,11 @@ private enum SyntheticDashBuilder {
     }
 
     private static func u64(_ v: UInt64) -> Data {
-        u32(UInt32((v >> 32) & 0xFFFF_FFFF)) + u32(UInt32(v & 0xFFFF_FFFF))
+        concat([u32(UInt32((v >> 32) & 0xFFFF_FFFF)), u32(UInt32(v & 0xFFFF_FFFF))])
     }
 
     private static func identityMatrix() -> Data {
         let vals: [UInt32] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000]
-        return vals.reduce(Data()) { $0 + u32($1) }
+        return concat(vals.map(u32))
     }
 }
