@@ -1993,7 +1993,8 @@ public struct EqualizerView: View {
                 .foregroundStyle(colors.onSurfaceVariant)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, height: 68)
+        .frame(height: 68)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
