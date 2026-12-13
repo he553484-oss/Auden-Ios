@@ -1921,117 +1921,17 @@ public struct EqualizerView: View {
 
     public var body: some View {
         Form {
-            Section {
-                Toggle("Activar ecualizador", isOn: $settings.enabled.animation(.audenSnappySpring))
-                Picker("Modo", selection: $settings.tabMode.animation(.audenGlassSpring)) {
-                    ForEach(EqualizerTabMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-            .listRowBackground(colors.surface)
-
-            Section("Curva en vivo") {
-                HStack(alignment: .center, spacing: 6) {
-                    ForEach(0..<EqLayout.manualCount, id: \.self) { idx in
-                        let barH = bandBarHeight(for: idx)
-                        VStack(spacing: 4) {
-                            Spacer(minLength: 0)
-                            Capsule(style: .continuous)
-                                .fill(settings.enabled ? accent : colors.onSurfaceVariant.opacity(0.35))
-                                .frame(height: barH)
-                            Text(EqLayout.manualLabels[idx])
-                                .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(colors.onSurfaceVariant)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, height: 68)
-                    }
-                }
-                .animation(.audenBouncySpring, value: settings.bandsDb)
-                .animation(.audenSnappySpring, value: settings.enabled)
-                .padding(.vertical, 4)
-            }
-            .listRowBackground(colors.surface)
+            modeSection
+            liveCurveSection
 
             if settings.tabMode == .manual {
-                Section("Preajustes (\(settings.matchingPreset.displayName))") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(EqualizerPreset.allCases.filter { $0 != .custom }) { preset in
-                                let selected = settings.matchingPreset == preset
-                                Button {
-                                    AudenHaptics.selection()
-                                    withAnimation(.audenGlassSpring) {
-                                        settings.applyPreset(preset)
-                                    }
-                                } label: {
-                                    Text(preset.displayName)
-                                        .audenFont(.labelMedium)
-                                        .foregroundStyle(selected ? .white : colors.onBackground)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background {
-                                            if selected {
-                                                Capsule()
-                                                    .fill(accent)
-                                                    .matchedGeometryEffect(id: "eqPresetPill", in: presetPillNamespace)
-                                            } else {
-                                                Capsule().fill(colors.surfaceVariant)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(AudenIconBounceButtonStyle(pressedScale: 0.93))
-                            }
-                        }
-                    }
-                }
-                .listRowBackground(colors.surface)
-
-                Section("Bandas (dB)") {
-                    ForEach(0..<EqLayout.manualCount, id: \.self) { index in
-                        HStack(spacing: 12) {
-                            Text(EqLayout.manualLabels[index])
-                                .audenFont(.labelMedium).monospacedDigit()
-                                .frame(width: 44, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(settings.bandsDb[index]) },
-                                    set: { settings.bandsDb[index] = Float($0) }
-                                ),
-                                in: Double(-EqLayout.manualRangeDb)...Double(EqLayout.manualRangeDb),
-                                step: 0.5
-                            )
-                            .tint(accent)
-                            Text(String(format: "%+.1f", settings.bandsDb[index]))
-                                .audenFont(.labelSmall).monospacedDigit()
-                                .foregroundStyle(colors.onSurfaceVariant)
-                                .frame(width: 44, alignment: .trailing)
-                                .audenNumericTransition(value: settings.bandsDb[index])
-                        }
-                    }
-                }
-                .listRowBackground(colors.surface)
+                presetsSection
+                bandsSection
             } else {
-                Section("Tono") {
-                    Stepper("Calidez / Brillo: \(settings.toneX)", value: $settings.toneX, in: -EqLayout.toneSteps...EqLayout.toneSteps)
-                    Stepper("Contorno medios: \(settings.toneY)", value: $settings.toneY, in: -EqLayout.toneSteps...EqLayout.toneSteps)
-                    Toggle("Rango enfocado (Q alto)", isOn: $settings.toneFocused)
-                }
-                .listRowBackground(colors.surface)
+                toneSection
             }
 
-            Section("Balance y Ganancia") {
-                HStack {
-                    Text("I")
-                    Slider(value: Binding(get: { Double(settings.balance) }, set: { settings.balance = Float($0) }), in: -1...1, step: 0.05)
-                        .tint(accent)
-                    Text("D")
-                }
-                LabeledContent("Preamp automático", value: String(format: "%.1f dB", settings.activeCurve.preampDb))
-            }
-            .listRowBackground(colors.surface)
+            balanceSection
         }
         .animation(.audenAppleSpring, value: settings.tabMode)
         .scrollContentBackground(.hidden)
@@ -2046,6 +1946,147 @@ public struct EqualizerView: View {
         .onChange(of: settings.toneY) { _ in onCurveChanged() }
         .onChange(of: settings.toneFocused) { _ in onCurveChanged() }
         .onChange(of: settings.balance) { _ in onCurveChanged() }
+    }
+
+    @ViewBuilder
+    private var modeSection: some View {
+        Section {
+            Toggle("Activar ecualizador", isOn: $settings.enabled.animation(.audenSnappySpring))
+            Picker("Modo", selection: $settings.tabMode.animation(.audenGlassSpring)) {
+                ForEach(EqualizerTabMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .listRowBackground(colors.surface)
+    }
+
+    @ViewBuilder
+    private var liveCurveSection: some View {
+        Section("Curva en vivo") {
+            HStack(alignment: .center, spacing: 6) {
+                ForEach(0..<EqLayout.manualCount, id: \.self) { idx in
+                    bandColumn(for: idx)
+                }
+            }
+            .animation(.audenBouncySpring, value: settings.bandsDb)
+            .animation(.audenSnappySpring, value: settings.enabled)
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(colors.surface)
+    }
+
+    @ViewBuilder
+    private func bandColumn(for idx: Int) -> some View {
+        let barH: CGFloat = bandBarHeight(for: idx)
+        let label: String = EqLayout.manualLabels[idx]
+        let fillColor: Color = settings.enabled ? accent : colors.onSurfaceVariant.opacity(0.35)
+        let labelFont: Font = Font.system(size: 8.5, weight: .semibold).monospacedDigit()
+        VStack(spacing: 4) {
+            Spacer(minLength: 0)
+            Capsule(style: .continuous)
+                .fill(fillColor)
+                .frame(height: barH)
+            Text(label)
+                .font(labelFont)
+                .foregroundStyle(colors.onSurfaceVariant)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, height: 68)
+    }
+
+    @ViewBuilder
+    private var presetsSection: some View {
+        Section("Preajustes (\(settings.matchingPreset.displayName))") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(EqualizerPreset.allCases.filter { $0 != .custom }) { preset in
+                        presetPillButton(preset)
+                    }
+                }
+            }
+        }
+        .listRowBackground(colors.surface)
+    }
+
+    @ViewBuilder
+    private func presetPillButton(_ preset: EqualizerPreset) -> some View {
+        let selected = settings.matchingPreset == preset
+        Button {
+            AudenHaptics.selection()
+            withAnimation(.audenGlassSpring) {
+                settings.applyPreset(preset)
+            }
+        } label: {
+            Text(preset.displayName)
+                .audenFont(.labelMedium)
+                .foregroundStyle(selected ? .white : colors.onBackground)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background {
+                    if selected {
+                        Capsule()
+                            .fill(accent)
+                            .matchedGeometryEffect(id: "eqPresetPill", in: presetPillNamespace)
+                    } else {
+                        Capsule().fill(colors.surfaceVariant)
+                    }
+                }
+        }
+        .buttonStyle(AudenIconBounceButtonStyle(pressedScale: 0.93))
+    }
+
+    @ViewBuilder
+    private var bandsSection: some View {
+        Section("Bandas (dB)") {
+            ForEach(0..<EqLayout.manualCount, id: \.self) { index in
+                HStack(spacing: 12) {
+                    Text(EqLayout.manualLabels[index])
+                        .audenFont(.labelMedium).monospacedDigit()
+                        .frame(width: 44, alignment: .leading)
+                    Slider(
+                        value: Binding(
+                            get: { Double(settings.bandsDb[index]) },
+                            set: { settings.bandsDb[index] = Float($0) }
+                        ),
+                        in: Double(-EqLayout.manualRangeDb)...Double(EqLayout.manualRangeDb),
+                        step: 0.5
+                    )
+                    .tint(accent)
+                    Text(String(format: "%+.1f", settings.bandsDb[index]))
+                        .audenFont(.labelSmall).monospacedDigit()
+                        .foregroundStyle(colors.onSurfaceVariant)
+                        .frame(width: 44, alignment: .trailing)
+                        .audenNumericTransition(value: settings.bandsDb[index])
+                }
+            }
+        }
+        .listRowBackground(colors.surface)
+    }
+
+    @ViewBuilder
+    private var toneSection: some View {
+        Section("Tono") {
+            Stepper("Calidez / Brillo: \(settings.toneX)", value: $settings.toneX, in: -EqLayout.toneSteps...EqLayout.toneSteps)
+            Stepper("Contorno medios: \(settings.toneY)", value: $settings.toneY, in: -EqLayout.toneSteps...EqLayout.toneSteps)
+            Toggle("Rango enfocado (Q alto)", isOn: $settings.toneFocused)
+        }
+        .listRowBackground(colors.surface)
+    }
+
+    @ViewBuilder
+    private var balanceSection: some View {
+        Section("Balance y Ganancia") {
+            HStack {
+                Text("I")
+                Slider(value: Binding(get: { Double(settings.balance) }, set: { settings.balance = Float($0) }), in: -1...1, step: 0.05)
+                    .tint(accent)
+                Text("D")
+            }
+            LabeledContent("Preamp automático", value: String(format: "%.1f dB", settings.activeCurve.preampDb))
+        }
+        .listRowBackground(colors.surface)
     }
 
     private func bandBarHeight(for idx: Int) -> CGFloat {
