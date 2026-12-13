@@ -81,7 +81,7 @@ public struct HomeRootView: View {
                         .audenStaggeredAppear(index: idx, offsetY: 16)
                         if idx == 0 {
                             djHomeBanner
-                                .audenPulseGlow(active: dj.isGenerating || dj.isSpeaking, color: accent, radius: 14)
+                                .audenPulseGlow(active: dj.isRunning || dj.isBusy, color: accent, radius: 14)
                                 .padding(.horizontal, 20)
                                 .audenStaggeredAppear(index: 1, offsetY: 12)
                         }
@@ -141,7 +141,7 @@ public struct HomeRootView: View {
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(accent, in: Circle())
-                    .audenPulseGlow(active: dj.isGenerating || dj.isSpeaking, color: accent, radius: 10)
+                    .audenPulseGlow(active: dj.isRunning || dj.isBusy, color: accent, radius: 10)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Auden DJ")
                         .audenFont(.titleMedium)

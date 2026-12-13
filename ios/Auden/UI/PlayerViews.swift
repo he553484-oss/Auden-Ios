@@ -1935,8 +1935,7 @@ public struct EqualizerView: View {
             Section("Curva en vivo") {
                 HStack(alignment: .center, spacing: 6) {
                     ForEach(0..<EqLayout.manualCount, id: \.self) { idx in
-                        let norm = (Double(settings.bandsDb[idx]) + Double(EqLayout.manualRangeDb)) / (2.0 * Double(EqLayout.manualRangeDb))
-                        let barH = max(8, 52 * norm)
+                        let barH = bandBarHeight(for: idx)
                         VStack(spacing: 4) {
                             Spacer(minLength: 0)
                             Capsule(style: .continuous)
@@ -2047,6 +2046,13 @@ public struct EqualizerView: View {
         .onChange(of: settings.toneY) { _ in onCurveChanged() }
         .onChange(of: settings.toneFocused) { _ in onCurveChanged() }
         .onChange(of: settings.balance) { _ in onCurveChanged() }
+    }
+
+    private func bandBarHeight(for idx: Int) -> CGFloat {
+        let range = CGFloat(EqLayout.manualRangeDb)
+        let db = CGFloat(settings.bandsDb[idx])
+        let norm = (db + range) / (2.0 * range)
+        return max(8, 52 * norm)
     }
 }
 
