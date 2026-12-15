@@ -847,10 +847,11 @@ public actor AudioLyricsAligner {
             try handle.synchronize()
             _ = try? Mp4FragmentRemuxer.remuxFileInPlace(at: partURL)
 
-            if let env = await Task.detached(priority: .utility) {
+            let extracted = await Task.detached(priority: .utility) {
                 Self.extractVocalEnvelope(from: partURL, vocalActivityMask: vocalActivityMask)
-            }.value {
-                return env
+            }.value
+            if let extracted {
+                return extracted
             }
 
             // Last-resort AVAssetExportSession container repair if moof table was partial
