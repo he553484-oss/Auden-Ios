@@ -86,16 +86,16 @@ public struct ArtworkSeed: Equatable, Sendable {
         if isDark {
             return ArtworkPalette(
                 background: dominant.withHsl(
-                    saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.20, maximum: 0.62) },
-                    lightness: { _ in 0.13 }
+                    saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.24, maximum: 0.62) },
+                    lightness: { _ in 0.15 }
                 ).swiftUIColor,
                 wash: edge.withHsl(
-                    saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.18, maximum: 0.58) },
-                    lightness: { min(max($0, 0.14), 0.24) }
+                    saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.20, maximum: 0.58) },
+                    lightness: { min(max($0, 0.18), 0.26) }
                 ).swiftUIColor,
                 elevated: dominant.withHsl(
-                    saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.20, maximum: 0.62) },
-                    lightness: { _ in 0.22 }
+                    saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.22, maximum: 0.62) },
+                    lightness: { _ in 0.23 }
                 ).swiftUIColor,
                 accent: vibrant.withHsl(
                     saturation: { ArtworkColorMath.adaptedArtworkSaturation($0, minimum: 0.55, maximum: 1.0) },
@@ -136,8 +136,8 @@ public struct ArtworkSeed: Equatable, Sendable {
         }
     }
 
-    /// Returns 6 calibrated cloud colors (deep anchor, 4 quadrant/chromatic clouds, luminous highlight)
-    /// tuned for Apple Music's 1:1 fluid backdrop while keeping white player controls crisp and readable.
+    /// Returns 6 sculpted cloud colors (deep anchor, shadow folds, warm ridges)
+    /// tuned 1:1 for Apple Music's lyrics backdrop (`IMG_1502`) while keeping text legible.
     public func appleMusicCloudColors(isDark: Bool) -> [Color] {
         let anchors: [RGBAColor] = meshColors.isEmpty
             ? [dominant, vibrant, edge, dominant, vibrant]
@@ -146,27 +146,52 @@ public struct ArtworkSeed: Equatable, Sendable {
 
         func tuned(_ source: RGBAColor, minL: Double, maxL: Double, satFloor: Double, satCeil: Double) -> Color {
             source.withHsl(
-                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 1.18, minimum: satFloor, maximum: satCeil) },
+                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 1.10, minimum: satFloor, maximum: satCeil) },
                 lightness: { min(max($0, minL), maxL) }
             ).swiftUIColor
         }
 
         if isDark {
-            let deepAnchor = tuned(dominant, minL: 0.10, maxL: 0.16, satFloor: 0.42, satCeil: 0.82)
-            let c0 = tuned(padded[0], minL: 0.24, maxL: 0.42, satFloor: 0.62, satCeil: 0.98)
-            let c1 = tuned(padded[1], minL: 0.28, maxL: 0.48, satFloor: 0.68, satCeil: 1.0)
-            let c2 = tuned(padded[2], minL: 0.16, maxL: 0.34, satFloor: 0.56, satCeil: 0.94)
-            let c3 = tuned(padded[3], minL: 0.22, maxL: 0.40, satFloor: 0.58, satCeil: 0.96)
-            let highlight = tuned(padded[4], minL: 0.34, maxL: 0.52, satFloor: 0.72, satCeil: 1.0)
+            let deepAnchor = tuned(dominant, minL: 0.07, maxL: 0.13, satFloor: 0.24, satCeil: 0.72)
+            let c0 = tuned(padded[0], minL: 0.15, maxL: 0.26, satFloor: 0.32, satCeil: 0.84)
+            let c1 = tuned(padded[1], minL: 0.22, maxL: 0.36, satFloor: 0.34, satCeil: 0.88)
+            let c2 = tuned(padded[2], minL: 0.12, maxL: 0.22, satFloor: 0.28, satCeil: 0.78)
+            let c3 = tuned(padded[3], minL: 0.18, maxL: 0.30, satFloor: 0.30, satCeil: 0.84)
+            let highlight = tuned(padded[4], minL: 0.30, maxL: 0.46, satFloor: 0.36, satCeil: 0.90)
             return [deepAnchor, c0, c1, c2, c3, highlight]
         } else {
-            let lightAnchor = tuned(dominant, minL: 0.86, maxL: 0.94, satFloor: 0.22, satCeil: 0.58)
-            let c0 = tuned(padded[0], minL: 0.66, maxL: 0.82, satFloor: 0.38, satCeil: 0.78)
-            let c1 = tuned(padded[1], minL: 0.62, maxL: 0.78, satFloor: 0.42, satCeil: 0.86)
-            let c2 = tuned(padded[2], minL: 0.72, maxL: 0.88, satFloor: 0.34, satCeil: 0.74)
-            let c3 = tuned(padded[3], minL: 0.68, maxL: 0.84, satFloor: 0.36, satCeil: 0.78)
-            let highlight = tuned(padded[4], minL: 0.56, maxL: 0.72, satFloor: 0.48, satCeil: 0.90)
+            let lightAnchor = tuned(dominant, minL: 0.84, maxL: 0.92, satFloor: 0.18, satCeil: 0.52)
+            let c0 = tuned(padded[0], minL: 0.64, maxL: 0.78, satFloor: 0.30, satCeil: 0.70)
+            let c1 = tuned(padded[1], minL: 0.60, maxL: 0.74, satFloor: 0.34, satCeil: 0.76)
+            let c2 = tuned(padded[2], minL: 0.70, maxL: 0.86, satFloor: 0.26, satCeil: 0.66)
+            let c3 = tuned(padded[3], minL: 0.66, maxL: 0.82, satFloor: 0.28, satCeil: 0.70)
+            let highlight = tuned(padded[4], minL: 0.54, maxL: 0.68, satFloor: 0.38, satCeil: 0.82)
             return [lightAnchor, c0, c1, c2, c3, highlight]
+        }
+    }
+
+    /// Velvety muted upper/lower tones for full-bleed player controls surface (`IMG_1501`).
+    public func playerMatteColors(isDark: Bool) -> (upper: Color, lower: Color) {
+        if isDark {
+            let upper = edge.withHsl(
+                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 0.82, minimum: 0.18, maximum: 0.46) },
+                lightness: { min(max($0, 0.22), 0.28) }
+            ).swiftUIColor
+            let lower = dominant.withHsl(
+                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 0.76, minimum: 0.16, maximum: 0.42) },
+                lightness: { min(max($0, 0.15), 0.21) }
+            ).swiftUIColor
+            return (upper, lower)
+        } else {
+            let upper = edge.withHsl(
+                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 0.72, minimum: 0.12, maximum: 0.38) },
+                lightness: { min(max($0, 0.78), 0.86) }
+            ).swiftUIColor
+            let lower = dominant.withHsl(
+                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 0.68, minimum: 0.10, maximum: 0.34) },
+                lightness: { min(max($0, 0.72), 0.80) }
+            ).swiftUIColor
+            return (upper, lower)
         }
     }
 }

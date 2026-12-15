@@ -19,6 +19,10 @@ public struct MainShellView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glassNamespace
+    @State private var isPlayerMounted = false
+    @State private var playerRevealProgress: CGFloat = 0
+    @State private var playerDragFraction: CGFloat = 0
+    @State private var playerDismissTask: Task<Void, Never>?
 
     public init() {}
 
@@ -26,9 +30,17 @@ public struct MainShellView: View {
     private var colors: AppThemeColors { .resolve(isDark: isDark) }
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var navAccent: Color { theme.accent.navColor(isLightTheme: !isDark) }
+    private var effectivePlayerProgress: CGFloat {
+        guard isPlayerMounted else { return 0 }
+        return max(0, min(1, playerRevealProgress * (1.0 - playerDragFraction * 0.48)))
+    }
 
     public var body: some View {
         shell
+            .scaleEffect(1.0 - effectivePlayerProgress * 0.062, anchor: .center)
+            .clipShape(RoundedRectangle(cornerRadius: effectivePlayerProgress * 26, style: .continuous))
+            .brightness(-Double(effectivePlayerProgress) * 0.14)
+            .allowsHitTesting(!router.isNowPlayingPresented)
             .tint(accent)
             .sheet(isPresented: $router.isAccountSheetPresented) {
                 AccountSheetView()
@@ -46,28 +58,100 @@ public struct MainShellView: View {
                     .presentationDetents([.fraction(0.56), .large])
                     .audenSheetStyle()
             }
-            .fullScreenCover(isPresented: $router.isNowPlayingPresented) {
-                nowPlayingPresentation
+            .overlay {
+                if isPlayerMounted {
+                    GeometryReader { rootGeo in
+                        ZStack {
+                            Color.black
+                                .opacity(Double(effectivePlayerProgress) * 0.34)
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+
+                            nowPlayingPresentation(screenHeight: rootGeo.size.height)
+                        }
+                    }
+                    .ignoresSafeArea()
+                    .transition(.identity)
+                }
+            }
+            .background(Color.black.ignoresSafeArea())
+            .preferredColorScheme(router.isNowPlayingPresented ? .dark : theme.mode.colorScheme)
+            .onChange(of: router.isNowPlayingPresented) { isPresented in
+                handleNowPlayingPresentationChange(isPresented)
             }
             .onAppear {
                 if artworkController.image == nil {
                     artworkController.load(source: .generatedPreset(router.activeCoverPreset))
                 }
+                if router.isNowPlayingPresented {
+                    isPlayerMounted = true
+                    playerRevealProgress = 1
+                }
             }
     }
 
-    @ViewBuilder
-    private var nowPlayingPresentation: some View {
-        let base = NowPlayingSheetView(player: AudioPlayerEngine.shared)
-            .environmentObject(router)
-            .environmentObject(theme)
-            .environmentObject(artworkController)
-            .ignoresSafeArea()
-        if #available(iOS 16.4, *) {
-            base.presentationBackground(.black)
+    private func handleNowPlayingPresentationChange(_ isPresented: Bool) {
+        playerDismissTask?.cancel()
+        let noMotion = reduceMotion || theme.reduceAnimation
+        if isPresented {
+            playerDragFraction = 0
+            isPlayerMounted = true
+            if noMotion {
+                playerRevealProgress = 1
+            } else {
+                playerRevealProgress = 0
+                Task { @MainActor in
+                    await Task.yield()
+                    guard router.isNowPlayingPresented else { return }
+                    withAnimation(.spring(response: 0.48, dampingFraction: 0.86)) {
+                        playerRevealProgress = 1
+                    }
+                }
+            }
         } else {
-            base.background(Color.black.ignoresSafeArea())
+            if noMotion {
+                playerRevealProgress = 0
+                playerDragFraction = 0
+                isPlayerMounted = false
+            } else {
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.88)) {
+                    playerRevealProgress = 0
+                    playerDragFraction = 0
+                }
+                playerDismissTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 470_000_000)
+                    guard !Task.isCancelled, !router.isNowPlayingPresented else { return }
+                    isPlayerMounted = false
+                }
+            }
         }
+    }
+
+    @ViewBuilder
+    private func nowPlayingPresentation(screenHeight: CGFloat) -> some View {
+        let p = playerRevealProgress
+        let noMotion = reduceMotion || theme.reduceAnimation
+        let scale = 0.90 + 0.10 * p
+        let yOffset = (1.0 - p) * max(360, screenHeight - 136)
+        let corner = (1.0 - p) * 34.0
+        let visOpacity = noMotion ? Double(p) : min(1.0, Double(p) * 2.2)
+
+        NowPlayingSheetView(
+            player: AudioPlayerEngine.shared,
+            onDismiss: {
+                router.isNowPlayingPresented = false
+            },
+            interactiveDismissProgress: $playerDragFraction
+        )
+        .environmentObject(router)
+        .environmentObject(theme)
+        .environmentObject(artworkController)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .scaleEffect(scale, anchor: .bottom)
+        .offset(y: yOffset)
+        .opacity(visOpacity)
     }
 
     @ViewBuilder

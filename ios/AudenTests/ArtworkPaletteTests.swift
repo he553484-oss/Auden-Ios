@@ -2,6 +2,7 @@
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
 import CoreGraphics
+import UIKit
 import XCTest
 @testable import Auden
 
@@ -122,5 +123,35 @@ final class ArtworkPaletteTests: XCTestCase {
 
         reloaded.reactiveBackdrop = true
         XCTAssertTrue(ThemeSettings(defaults: defaults).reactiveBackdrop)
+    }
+
+    @MainActor
+    func testThemeSettingsLockScreenFullArtworkPersistence() throws {
+        let suiteName = "auden.test.lockscreen.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = ThemeSettings(defaults: defaults)
+        XCTAssertTrue(settings.lockScreenFullArtwork)
+
+        settings.lockScreenFullArtwork = false
+        let reloaded = ThemeSettings(defaults: defaults)
+        XCTAssertFalse(reloaded.lockScreenFullArtwork)
+
+        reloaded.lockScreenFullArtwork = true
+        XCTAssertTrue(ThemeSettings(defaults: defaults).lockScreenFullArtwork)
+    }
+
+    func testPlayerMatteColorsAndSoftBlurOutput() throws {
+        let cgImage = try makeSolidCGImage(r: 210, g: 55, b: 140)
+        let seed = try XCTUnwrap(ArtworkColorMath.extractSeed(from: cgImage))
+        let darkMatte = seed.playerMatteColors(isDark: true)
+        let lightMatte = seed.playerMatteColors(isDark: false)
+        XCTAssertNotEqual(String(describing: darkMatte.upper), String(describing: lightMatte.lower))
+
+        let soft = AudenImageCache.makePlayerSoftBlur(from: UIImage(cgImage: cgImage))
+        XCTAssertNotNil(soft.cgImage)
+        XCTAssertGreaterThan(soft.size.width, 0)
+        XCTAssertGreaterThan(soft.size.height, 0)
     }
 }

@@ -121,10 +121,10 @@ public final class AudenImageCache: @unchecked Sendable {
         return UIImage(cgImage: cgOut)
     }
 
-    /// Pre-computes Apple Music's painterly luminous color-field backdrop (boosted vibrance + 30px Gaussian diffusion)
-    /// retaining rich saturated patches across quadrants instead of flattening into uniform grey.
+    /// Pre-computes Apple Music's painterly sculpted fluid backdrop (160x160, sculpted dark/warm folds + 36px Gaussian diffusion)
+    /// preserving organic diagonal ribbons from the artwork instead of washing out colors (`IMG_1502`).
     public static func makeAppleMusicBackdrop(from image: UIImage) -> UIImage {
-        let size = CGSize(width: 128, height: 128)
+        let size = CGSize(width: 160, height: 160)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
@@ -136,9 +136,9 @@ public final class AudenImageCache: @unchecked Sendable {
         let boosted: CIImage
         if let controls = CIFilter(name: "CIColorControls") {
             controls.setValue(ciInput, forKey: kCIInputImageKey)
-            controls.setValue(1.70, forKey: kCIInputSaturationKey)
-            controls.setValue(1.14, forKey: kCIInputContrastKey)
-            controls.setValue(-0.02, forKey: kCIInputBrightnessKey)
+            controls.setValue(1.36, forKey: kCIInputSaturationKey)
+            controls.setValue(1.18, forKey: kCIInputContrastKey)
+            controls.setValue(-0.04, forKey: kCIInputBrightnessKey)
             boosted = controls.outputImage ?? ciInput
         } else {
             boosted = ciInput
@@ -146,7 +146,39 @@ public final class AudenImageCache: @unchecked Sendable {
         let clamped = boosted.clampedToExtent()
         guard let blur = CIFilter(name: "CIGaussianBlur") else { return small }
         blur.setValue(clamped, forKey: kCIInputImageKey)
-        blur.setValue(30.0, forKey: kCIInputRadiusKey)
+        blur.setValue(36.0, forKey: kCIInputRadiusKey)
+        guard let output = blur.outputImage,
+              let cgOut = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
+            return small
+        }
+        return UIImage(cgImage: cgOut)
+    }
+
+    /// Optical mid-radius blur (`14px`) for progressive edge-feathering under full-bleed player & album heroes (`IMG_1500`/`IMG_1501`).
+    public static func makePlayerSoftBlur(from image: UIImage) -> UIImage {
+        let size = CGSize(width: 160, height: 160)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgInput = small.cgImage else { return small }
+        let ciInput = CIImage(cgImage: cgInput)
+        let toned: CIImage
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ciInput, forKey: kCIInputImageKey)
+            controls.setValue(1.12, forKey: kCIInputSaturationKey)
+            controls.setValue(1.04, forKey: kCIInputContrastKey)
+            controls.setValue(-0.02, forKey: kCIInputBrightnessKey)
+            toned = controls.outputImage ?? ciInput
+        } else {
+            toned = ciInput
+        }
+        let clamped = toned.clampedToExtent()
+        guard let blur = CIFilter(name: "CIGaussianBlur") else { return small }
+        blur.setValue(clamped, forKey: kCIInputImageKey)
+        blur.setValue(14.0, forKey: kCIInputRadiusKey)
         guard let output = blur.outputImage,
               let cgOut = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
             return small

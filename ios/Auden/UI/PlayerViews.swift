@@ -11,6 +11,13 @@ private enum PlayerPanelMode: Equatable {
     case queue
 }
 
+private struct PlayerCoverSlotKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
 public struct NowPlayingSheetView: View {
     @ObservedObject var player: AudioPlayerEngine
     @EnvironmentObject private var router: AppRouter
@@ -40,8 +47,17 @@ public struct NowPlayingSheetView: View {
     @ObservedObject private var favorites = FavoriteSongsStore.shared
     @ObservedObject private var automixEngine = AutomixEngine.shared
 
-    public init(player: AudioPlayerEngine = .shared) {
+    private let onDismiss: (() -> Void)?
+    private let interactiveDismissProgress: Binding<CGFloat>?
+
+    public init(
+        player: AudioPlayerEngine = .shared,
+        onDismiss: (() -> Void)? = nil,
+        interactiveDismissProgress: Binding<CGFloat>? = nil
+    ) {
         self.player = player
+        self.onDismiss = onDismiss
+        self.interactiveDismissProgress = interactiveDismissProgress
     }
 
     private var effectiveReduceMotion: Bool { theme.reduceAnimation || sysReduceMotion }
@@ -55,6 +71,19 @@ public struct NowPlayingSheetView: View {
 
     private var activeSong: Song? { player.currentSong ?? router.activeSong }
     private var isFullBleed: Bool { theme.fullBleedArtwork && panelMode == .artwork }
+    private var backdropMode: BackdropPresentationMode {
+        if panelMode != .artwork { return .lyricsFluid }
+        return theme.fullBleedArtwork ? .fullBleedPlayer : .squarePlayer
+    }
+
+    private func closePlayer() {
+        interactiveDismissProgress?.wrappedValue = 0
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
+        }
+    }
 
     public var body: some View {
         GeometryReader { screenGeo in
@@ -81,17 +110,10 @@ public struct NowPlayingSheetView: View {
                     style: theme.playerBackdropStyle,
                     reactive: theme.reactiveBackdrop,
                     trackId: activeSong?.videoId,
-                    player: player
+                    player: player,
+                    mode: backdropMode
                 )
                 .frame(width: fullWidth, height: fullHeight)
-
-                if isFullBleed {
-                    fullBleedArtworkLayer(width: fullWidth, totalHeight: fullHeight)
-                        .id("fullbleed-\(activeSong?.videoId ?? router.activeCoverPreset.rawValue)")
-                        .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .scale(scale: 1.03)))
-                        .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.38), value: activeSong?.videoId)
-                        .frame(width: fullWidth, height: fullHeight, alignment: .top)
-                }
 
                 VStack(spacing: panelMode == .artwork ? 14 : 12) {
                     VStack(spacing: panelMode == .artwork ? 0 : 8) {
@@ -105,7 +127,7 @@ public struct NowPlayingSheetView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 AudenHaptics.light()
-                                dismiss()
+                                closePlayer()
                             }
                             .accessibilityLabel("Cerrar reproductor")
                             .accessibilityAddTraits(.isButton)
@@ -114,22 +136,16 @@ public struct NowPlayingSheetView: View {
                             HStack(spacing: 12) {
                                 Button {
                                     AudenHaptics.light()
-                                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)) {
                                         lyricsChromeHidden = false
                                         panelMode = .artwork
                                     }
                                 } label: {
                                     HStack(spacing: 12) {
-                                        if let song = activeSong {
-                                            RemoteArtworkView(
-                                                urlString: song.artworkAt(120) ?? song.thumbnailUrl,
-                                                px: 120,
-                                                cornerRadius: 8
-                                            )
-                                            .matchedGeometryEffect(id: "playerCover", in: coverNamespace)
-                                            .frame(width: 48, height: 48)
-                                            .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
-                                        }
+                                        Color.clear
+                                            .frame(width: 54, height: 54)
+                                            .anchorPreference(key: PlayerCoverSlotKey.self, value: .bounds) { $0 }
+
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 5) {
                                                 MarqueeText(
@@ -139,11 +155,10 @@ public struct NowPlayingSheetView: View {
                                                 )
                                                 if activeSong?.isExplicit == true {
                                                     Text("E")
-                                                        .font(.system(size: 10, weight: .bold))
+                                                        .font(.system(size: 9, weight: .bold))
                                                         .foregroundStyle(.black)
-                                                        .padding(.horizontal, 4)
-                                                        .padding(.vertical, 1)
-                                                        .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 3))
+                                                        .frame(width: 15, height: 15)
+                                                        .background(Color.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 3))
                                                 }
                                             }
                                             MarqueeText(
@@ -153,6 +168,7 @@ public struct NowPlayingSheetView: View {
                                             )
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
+                                        .matchedGeometryEffect(id: "playerTitleMeta", in: coverNamespace)
                                     }
                                     .contentShape(Rectangle())
                                 }
@@ -160,6 +176,7 @@ public struct NowPlayingSheetView: View {
                                 .accessibilityLabel("Volver a carátula")
 
                                 trackActionIconsRow
+                                    .matchedGeometryEffect(id: "playerActionIcons", in: coverNamespace)
                             }
                             .padding(.top, 2)
                         }
@@ -215,30 +232,10 @@ public struct NowPlayingSheetView: View {
                     } else {
                         Spacer(minLength: 4)
 
-                        coverArtwork(side: coverSide)
-                            .matchedGeometryEffect(id: "playerCover", in: coverNamespace)
-                            .id(activeSong?.videoId ?? router.activeCoverPreset.rawValue)
-                            .transition(
-                                effectiveReduceMotion
-                                    ? .identity
-                                    : .asymmetric(
-                                        insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading)
-                                            .combined(with: .opacity)
-                                            .combined(with: .scale(scale: 0.90)),
-                                        removal: .move(edge: skipDirection >= 0 ? .leading : .trailing)
-                                            .combined(with: .opacity)
-                                            .combined(with: .scale(scale: 0.90))
-                                    )
-                            )
-                            .scaleEffect(player.isPlaying ? 1.0 : 0.78)
-                            .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.45)
-                            .rotation3DEffect(
-                                .degrees(effectiveReduceMotion ? 0 : Double(coverDragX) / 20.0),
-                                axis: (x: 0, y: 1, z: 0),
-                                perspective: 0.65
-                            )
-                            .animation(effectiveReduceMotion ? nil : .audenCoverSpring, value: player.isPlaying)
-                            .animation(effectiveReduceMotion ? nil : .audenMorphSpring, value: activeSong?.videoId)
+                        Color.clear
+                            .frame(width: coverSide, height: coverSide)
+                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .anchorPreference(key: PlayerCoverSlotKey.self, value: .bounds) { $0 }
                             .onTapGesture(count: 2) {
                                 toggleFavoriteWithBurst()
                             }
@@ -310,6 +307,18 @@ public struct NowPlayingSheetView: View {
                 .padding(.bottom, realInsets.bottom + (isImmersiveLyrics ? 2 : 8))
                 .frame(width: fullWidth, height: fullHeight)
                 .animation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.88), value: isImmersiveLyrics)
+                .backgroundPreferenceValue(PlayerCoverSlotKey.self) { slotAnchor in
+                    GeometryReader { stageGeo in
+                        continuousCoverLayer(
+                            anchor: slotAnchor,
+                            in: stageGeo,
+                            fullWidth: fullWidth,
+                            totalHeight: fullHeight
+                        )
+                    }
+                    .frame(width: fullWidth, height: fullHeight)
+                    .allowsHitTesting(false)
+                }
             }
             .frame(width: fullWidth, height: fullHeight)
             .clipShape(RoundedRectangle(cornerRadius: dragDismissOffset > 2 ? 38 : 0, style: .continuous))
@@ -327,7 +336,7 @@ public struct NowPlayingSheetView: View {
                         let predicted = value.predictedEndTranslation.height
                         if panelMode == .artwork && !isScrubbing && (value.translation.height > 110 || predicted > 220) {
                             AudenHaptics.light()
-                            dismiss()
+                            closePlayer()
                         } else {
                             withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
                                 dragDismissOffset = 0
@@ -387,6 +396,9 @@ public struct NowPlayingSheetView: View {
         .onChange(of: player.currentSong?.videoId) { _ in
             syncArtwork()
         }
+        .onChange(of: dragDismissOffset) { newOffset in
+            interactiveDismissProgress?.wrappedValue = min(max(newOffset / 280, 0), 1)
+        }
         .onChange(of: panelMode) { mode in
             if mode != .lyrics && lyricsChromeHidden {
                 lyricsChromeHidden = false
@@ -410,7 +422,7 @@ public struct NowPlayingSheetView: View {
                 let predicted = value.predictedEndTranslation.height
                 if !isScrubbing && (value.translation.height > 90 || predicted > 190) {
                     AudenHaptics.light()
-                    dismiss()
+                    closePlayer()
                 } else {
                     withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
                         dragDismissOffset = 0
@@ -463,18 +475,17 @@ public struct NowPlayingSheetView: View {
                     )
                     if activeSong?.isExplicit == true {
                         Text("E")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 3))
+                            .frame(width: 15, height: 15)
+                            .background(Color.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 3))
                     }
                 }
 
                 Button {
                     if let artistId = activeSong?.artistId {
                         AudenHaptics.light()
-                        dismiss()
+                        closePlayer()
                         router.push(.artistDetail(
                             browseId: artistId,
                             name: activeSong?.artist ?? "",
@@ -506,13 +517,15 @@ public struct NowPlayingSheetView: View {
                     )
             )
             .animation(effectiveReduceMotion ? nil : .audenMorphSpring, value: activeSong?.videoId)
+            .matchedGeometryEffect(id: "playerTitleMeta", in: coverNamespace)
 
             trackActionIconsRow
+                .matchedGeometryEffect(id: "playerActionIcons", in: coverNamespace)
         }
     }
 
     private var trackActionIconsRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             if let song = activeSong {
                 let isLiked = favorites.contains(song.videoId)
                 Button {
@@ -523,16 +536,14 @@ public struct NowPlayingSheetView: View {
                             StarBurstOverlay(trigger: starBurstTrigger)
                         }
                         Image(systemName: isLiked ? "star.fill" : "star")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(isLiked ? Color(rgb: 0xFFD60A) : Color.white.opacity(0.92))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(isLiked ? Color(rgb: 0xFFD60A) : Color.white.opacity(0.90))
                             .scaleEffect(isLiked ? 1.08 : 1.0)
                             .animation(.audenBouncySpring, value: isLiked)
+                            .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
                     }
-                    .frame(width: 32, height: 32)
-                    .background(
-                        isLiked ? Color.white.opacity(0.20) : Color.white.opacity(0.14),
-                        in: Circle()
-                    )
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(AudenCardPressStyle())
                 .accessibilityLabel(isLiked ? "Quitar de favoritos" : "Favorito")
@@ -543,7 +554,7 @@ public struct NowPlayingSheetView: View {
                     Section {
                         if let albumId = song.albumId {
                             Button {
-                                dismiss()
+                                closePlayer()
                                 router.push(.browseDetail(
                                     browseId: albumId,
                                     title: song.albumName ?? "Álbum",
@@ -556,7 +567,7 @@ public struct NowPlayingSheetView: View {
                         }
                         if let artistId = song.artistId {
                             Button {
-                                dismiss()
+                                closePlayer()
                                 router.push(.artistDetail(
                                     browseId: artistId,
                                     name: song.artist,
@@ -579,7 +590,7 @@ public struct NowPlayingSheetView: View {
                 Section {
                     Button {
                         AudenHaptics.light()
-                        withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                        withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)) {
                             theme.fullBleedArtwork.toggle()
                         }
                     } label: {
@@ -631,10 +642,11 @@ public struct NowPlayingSheetView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.14), in: Circle())
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
             }
             .accessibilityLabel("Más opciones")
         }
@@ -670,136 +682,184 @@ public struct NowPlayingSheetView: View {
     }
 
     @ViewBuilder
-    private func fullBleedArtworkLayer(width: CGFloat, totalHeight: CGFloat) -> some View {
-        let heroHeight = AudenDeviceLayout.fullBleedHeroHeight(width: width, totalHeight: totalHeight)
-        ZStack {
-            if let song = activeSong {
-                let artUrl = song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl
-                let needsBarCrop = artUrl?.contains("ytimg.com") == true
-                RemoteArtworkView(
-                    urlString: artUrl,
-                    px: Song.playerArtPx,
-                    cornerRadius: 0
-                )
-                .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
-                .frame(width: width, height: heroHeight)
-                .clipped()
+    private func continuousCoverLayer(
+        anchor: Anchor<CGRect>?,
+        in stageGeo: GeometryProxy,
+        fullWidth: CGFloat,
+        totalHeight: CGFloat
+    ) -> some View {
+        let heroHeight = AudenDeviceLayout.fullBleedHeroHeight(width: fullWidth, totalHeight: totalHeight)
+        let targetRect: CGRect = {
+            if isFullBleed {
+                return CGRect(x: 0, y: 0, width: fullWidth, height: heroHeight)
+            } else if let anchor {
+                return stageGeo[anchor]
             } else {
-                LinearGradient(
-                    colors: router.activeCoverPreset.gradientColors,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .frame(width: width, height: heroHeight)
-                .overlay(
-                    Image(systemName: "music.note")
-                        .font(.system(size: 86, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                )
+                let side = min(fullWidth * 0.68, 280)
+                return CGRect(x: (fullWidth - side) * 0.5, y: 120, width: side, height: side)
             }
+        }()
 
-            if theme.animatedCoverArt,
-               let canvas = activeCanvas,
-               let videoURL = URL(string: canvas.portraitUrl ?? canvas.url) {
-                CanvasArtworkPlayerView(
-                    primaryURL: videoURL,
-                    fallbackURL: (canvas.fallbackUrl ?? canvas.url).flatMap(URL.init(string:)),
-                    isPlaying: player.isPlaying && panelMode == .artwork
-                )
-                .frame(width: width, height: heroHeight)
-                .clipped()
-                .transition(.opacity)
-                .allowsHitTesting(false)
-            }
-        }
-        .frame(width: width, height: heroHeight, alignment: .top)
-        .clipped()
-        .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.14)
-        .scaleEffect(player.isPlaying ? 1.035 : 1.0, anchor: .top)
-        .animation(effectiveReduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.78), value: player.isPlaying)
-        .animation(effectiveReduceMotion ? nil : .audenInteractiveSpring, value: coverDragX)
-        .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeCanvas?.url)
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.54),
-                    .init(color: .white.opacity(0.45), location: 0.80),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+        let isCompact = panelMode != .artwork
+        let cornerRadius: CGFloat = isFullBleed ? 0 : (isCompact ? 9 : 14)
+        let coverScale: CGFloat = {
+            if isCompact { return 1.0 }
+            if isFullBleed { return player.isPlaying ? 1.035 : 1.0 }
+            return player.isPlaying ? 1.0 : 0.78
+        }()
+        let dragOffsetX: CGFloat = (effectiveReduceMotion || isCompact)
+            ? 0
+            : coverDragX * (isFullBleed ? 0.14 : 0.45)
+        let dragTiltDegrees: Double = (effectiveReduceMotion || isCompact || isFullBleed)
+            ? 0
+            : Double(coverDragX) / 20.0
+
+        continuousCoverView(
+            width: max(targetRect.width, 1),
+            height: max(targetRect.height, 1),
+            cornerRadius: cornerRadius,
+            isFullBleed: isFullBleed,
+            isCompactHeader: isCompact
         )
-        .overlay(alignment: .top) {
-            LinearGradient(
-                colors: [.black.opacity(0.38), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 110)
-            .allowsHitTesting(false)
-        }
+        .scaleEffect(coverScale, anchor: isFullBleed ? .top : .center)
+        .offset(x: dragOffsetX)
+        .rotation3DEffect(.degrees(dragTiltDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.65)
+        .position(x: targetRect.midX, y: targetRect.midY)
+        .animation(
+            effectiveReduceMotion ? nil : .spring(response: 0.54, dampingFraction: 0.86),
+            value: panelMode
+        )
+        .animation(
+            effectiveReduceMotion ? nil : .spring(response: 0.54, dampingFraction: 0.86),
+            value: theme.fullBleedArtwork
+        )
+        .animation(
+            effectiveReduceMotion ? nil : .audenCoverSpring,
+            value: player.isPlaying
+        )
+        .animation(
+            effectiveReduceMotion ? nil : .audenInteractiveSpring,
+            value: coverDragX
+        )
     }
 
     @ViewBuilder
-    private func coverArtwork(side: CGFloat) -> some View {
-        if let song = activeSong {
-            ZStack {
-                RemoteArtworkView(
-                    urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
-                    px: Song.playerArtPx,
-                    cornerRadius: 14
-                )
-                if theme.animatedCoverArt,
-                   let canvas = activeCanvas,
-                   let videoURL = URL(string: canvas.url) {
-                    CanvasArtworkPlayerView(
-                        primaryURL: videoURL,
-                        fallbackURL: canvas.fallbackUrl.flatMap(URL.init(string:)),
-                        isPlaying: player.isPlaying && panelMode == .artwork
+    private func continuousCoverView(
+        width: CGFloat,
+        height: CGFloat,
+        cornerRadius: CGFloat,
+        isFullBleed bleed: Bool,
+        isCompactHeader compact: Bool
+    ) -> some View {
+        let artUrl = activeSong?.artworkAt(Song.playerArtPx) ?? activeSong?.thumbnailUrl
+        let needsBarCrop = bleed && (artUrl?.contains("ytimg.com") == true)
+        let canvasVideoURL: URL? = {
+            guard theme.animatedCoverArt, let canvas = activeCanvas else { return nil }
+            let raw = bleed ? (canvas.portraitUrl ?? canvas.url) : canvas.url
+            return URL(string: raw)
+        }()
+
+        ZStack {
+            if let soft = artworkController.softBlurImage {
+                Image(uiImage: soft)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
+                    .frame(width: width, height: height)
+                    .clipped()
+                    .opacity(bleed ? 0.94 : 0.0)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white, location: 0.60),
+                                .init(color: .white.opacity(0.62), location: 0.84),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .allowsHitTesting(false)
-                }
             }
-            .frame(width: side, height: side)
-            .audenSpecularRim(cornerRadius: 14, opacity: 0.24)
-            .audenReactiveAura(
-                active: player.isPlaying,
-                reactive: theme.reactiveBackdrop,
-                videoId: activeSong?.videoId,
-                color: palette.accent,
-                baseRadius: 28,
-                reduceMotion: effectiveReduceMotion
-            )
-            .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
-        } else {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(
+
+            ZStack {
+                if let song = activeSong {
+                    RemoteArtworkView(
+                        urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
+                        px: Song.playerArtPx,
+                        cornerRadius: 0
+                    )
+                    .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
+                    .frame(width: width, height: height)
+                    .clipped()
+                } else {
                     LinearGradient(
                         colors: router.activeCoverPreset.gradientColors,
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
+                    .frame(width: width, height: height)
+                    .overlay(
+                        Image(systemName: "music.note")
+                            .font(.system(size: compact ? 22 : (bleed ? 86 : 74), weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                    )
+                }
+
+                if let videoURL = canvasVideoURL {
+                    CanvasArtworkPlayerView(
+                        primaryURL: videoURL,
+                        fallbackURL: (activeCanvas?.fallbackUrl ?? activeCanvas?.url).flatMap(URL.init(string:)),
+                        isPlaying: player.isPlaying && panelMode == .artwork
+                    )
+                    .frame(width: width, height: height)
+                    .clipped()
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                }
+            }
+            .id(activeSong?.videoId ?? router.activeCoverPreset.rawValue)
+            .transition(effectiveReduceMotion ? .identity : .opacity)
+            .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.34), value: activeSong?.videoId)
+            .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeCanvas?.url)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0.0),
+                        .init(color: .white, location: 0.54),
+                        .init(color: .white.opacity(bleed ? 0.36 : 1.0), location: 0.80),
+                        .init(color: .white.opacity(bleed ? 0.0 : 1.0), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-                .frame(width: side, height: side)
-                .overlay(
-                    Image(systemName: "music.note")
-                        .font(.system(size: 74, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
+            )
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [.black.opacity(bleed ? 0.38 : 0.0), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-                .audenSpecularRim(cornerRadius: 14, opacity: 0.24)
-                .audenReactiveAura(
-                    active: player.isPlaying,
-                    reactive: theme.reactiveBackdrop,
-                    videoId: activeSong?.videoId,
-                    color: palette.accent,
-                    baseRadius: 26,
-                    reduceMotion: effectiveReduceMotion
-                )
-                .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
+                .frame(height: 110)
+                .allowsHitTesting(false)
+            }
         }
+        .frame(width: width, height: height)
+        .audenSpecularRim(cornerRadius: cornerRadius, opacity: bleed ? 0.0 : (compact ? 0.16 : 0.24))
+        .audenReactiveAura(
+            active: player.isPlaying && !bleed && !compact,
+            reactive: theme.reactiveBackdrop,
+            videoId: activeSong?.videoId,
+            color: palette.accent,
+            baseRadius: 28,
+            reduceMotion: effectiveReduceMotion
+        )
+        .shadow(
+            color: .black.opacity(bleed ? 0.0 : (compact ? 0.32 : (player.isPlaying ? 0.50 : 0.24))),
+            radius: bleed ? 0 : (compact ? 8 : (player.isPlaying ? 30 : 12)),
+            y: bleed ? 0 : (compact ? 4 : (player.isPlaying ? 18 : 6))
+        )
     }
 
     private var transportControls: some View {
@@ -880,7 +940,7 @@ public struct NowPlayingSheetView: View {
 
             Button {
                 AudenHaptics.selection()
-                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)) {
                     panelMode = (panelMode == .lyrics) ? .artwork : .lyrics
                 }
             } label: {
@@ -920,7 +980,7 @@ public struct NowPlayingSheetView: View {
 
             Button {
                 AudenHaptics.selection()
-                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)) {
                     panelMode = (panelMode == .queue) ? .artwork : .queue
                 }
             } label: {

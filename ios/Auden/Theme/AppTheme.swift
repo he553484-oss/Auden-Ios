@@ -276,6 +276,12 @@ public final class ThemeSettings: ObservableObject {
     @Published public var animatedCoverArt: Bool {
         didSet { defaults.set(animatedCoverArt, forKey: Keys.animatedCoverArt) }
     }
+    @Published public var lockScreenFullArtwork: Bool {
+        didSet {
+            defaults.set(lockScreenFullArtwork, forKey: Keys.lockScreenFullArtwork)
+            LockScreenArtworkService.shared.setEnabledPreference(lockScreenFullArtwork)
+        }
+    }
 
     private let defaults: UserDefaults
 
@@ -302,6 +308,11 @@ public final class ThemeSettings: ObservableObject {
         } else {
             self.animatedCoverArt = defaults.bool(forKey: Keys.animatedCoverArt)
         }
+        let initialLockScreen: Bool = defaults.object(forKey: Keys.lockScreenFullArtwork) == nil
+            ? true
+            : defaults.bool(forKey: Keys.lockScreenFullArtwork)
+        self.lockScreenFullArtwork = initialLockScreen
+        LockScreenArtworkService.shared.setEnabledPreference(initialLockScreen)
     }
 
     public func isDark(systemScheme: ColorScheme) -> Bool {
@@ -322,5 +333,6 @@ public final class ThemeSettings: ObservableObject {
         static let reduceAnimation = "auden.theme.reduceAnimation"
         static let fullBleedArtwork = "auden.theme.fullBleedArtwork"
         static let animatedCoverArt = "auden.theme.animatedCoverArt"
+        static let lockScreenFullArtwork = "auden.theme.lockScreenFullArtwork"
     }
 }

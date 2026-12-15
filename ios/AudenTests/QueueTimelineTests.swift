@@ -1,6 +1,8 @@
 // Auden — iOS port of Yahel0506/Auden (fork of BitChord)
 // Licensed under the GNU General Public License v3.0 (GPL-3.0).
 
+import AVFoundation
+import UIKit
 import XCTest
 @testable import Auden
 
@@ -154,5 +156,75 @@ final class QueueTimelineTests: XCTestCase {
         let activeSnap = monitor.sample(videoId: "vid-react", atSeconds: 1.04, isPlaying: true, enabled: true, nowUptime: 100.0)
         XCTAssertGreaterThan(activeSnap.bass, 0.75)
         XCTAssertGreaterThan(activeSnap.beatPulse, 0.50)
+    }
+
+    func testLockScreenCenterCroppedImageAspectRatiosAndTrim() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let wide16x9 = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180), format: format).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+            UIColor.systemPink.setFill()
+            ctx.fill(CGRect(x: 70, y: 0, width: 180, height: 180))
+        }
+
+        let portrait = LockScreenArtworkService.centerCroppedImage(
+            wide16x9,
+            aspectWidth: 3,
+            aspectHeight: 4,
+            targetSize: CGSize(width: 300, height: 400),
+            trimYouTubeBars: true
+        )
+        let portraitCG = try XCTUnwrap(portrait.cgImage)
+        XCTAssertEqual(portraitCG.width, 300)
+        XCTAssertEqual(portraitCG.height, 400)
+
+        let square = LockScreenArtworkService.centerCroppedImage(
+            wide16x9,
+            aspectWidth: 1,
+            aspectHeight: 1,
+            targetSize: CGSize(width: 240, height: 240),
+            trimYouTubeBars: true
+        )
+        let squareCG = try XCTUnwrap(square.cgImage)
+        XCTAssertEqual(squareCG.width, 240)
+        XCTAssertEqual(squareCG.height, 240)
+    }
+
+    func testLockScreenSeamlessLoopingVideoExport() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 176), format: format).image { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 128, height: 176))
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 24, y: 40, width: 80, height: 96))
+        }
+
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auden_lockscreen_test_\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outputURL) }
+
+        let generatedURL = try await LockScreenArtworkService.generateSeamlessLoopingVideo(
+            from: sample,
+            outputURL: outputURL,
+            width: 128,
+            height: 176,
+            durationSeconds: 0.5,
+            fps: 12
+        )
+        XCTAssertEqual(generatedURL, outputURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outputURL.path))
+
+        let asset = AVURLAsset(url: outputURL)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(tracks.count, 1)
+        if let track = tracks.first {
+            let naturalSize = try await track.load(.naturalSize)
+            XCTAssertEqual(Int(naturalSize.width.rounded()), 128)
+            XCTAssertEqual(Int(naturalSize.height.rounded()), 176)
+        }
     }
 }

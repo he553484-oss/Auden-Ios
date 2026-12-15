@@ -913,14 +913,31 @@ public struct BrowseDetailView: View {
                     let minY = geo.frame(in: .global).minY
                     let stretch = max(0, minY)
                     let baseHeight = AudenDeviceLayout.detailHeroHeight(width: geo.size.width, isArtist: false)
+                    let heroArt = RemoteArtworkView(
+                        urlString: displayThumb,
+                        px: Song.headerArtPx,
+                        cornerRadius: 0
+                    )
+                    .frame(width: geo.size.width, height: baseHeight + stretch)
+                    .clipped()
+
                     ZStack(alignment: .bottom) {
-                        RemoteArtworkView(
-                            urlString: displayThumb,
-                            px: Song.headerArtPx,
-                            cornerRadius: 0
-                        )
-                        .frame(width: geo.size.width, height: baseHeight + stretch)
-                        .clipped()
+                        heroArt
+                            .blur(radius: 16, opaque: true)
+
+                        heroArt
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .white, location: 0.0),
+                                        .init(color: .white, location: 0.50),
+                                        .init(color: .white.opacity(0.28), location: 0.78),
+                                        .init(color: .clear, location: 0.96)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
 
                         LinearGradient(
                             colors: [.black.opacity(0.36), .clear],
@@ -933,8 +950,8 @@ public struct BrowseDetailView: View {
 
                         LinearGradient(
                             stops: [
-                                .init(color: .clear, location: 0.28),
-                                .init(color: palette.background.opacity(0.65), location: 0.68),
+                                .init(color: .clear, location: 0.34),
+                                .init(color: palette.background.opacity(0.68), location: 0.72),
                                 .init(color: palette.background, location: 1.0)
                             ],
                             startPoint: .top,
@@ -945,7 +962,7 @@ public struct BrowseDetailView: View {
                             VStack(spacing: 4) {
                                 Text(displayTitle)
                                     .font(.system(size: 26, weight: .bold))
-                                    .foregroundStyle(palette.onBackground)
+                                    .foregroundStyle(isDark ? .white : palette.onBackground)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(2)
 
@@ -961,14 +978,14 @@ public struct BrowseDetailView: View {
                                         } label: {
                                             Text(displaySubtitle)
                                                 .font(.system(size: 17, weight: .regular))
-                                                .foregroundStyle(palette.onBackground.opacity(0.88))
+                                                .foregroundStyle((isDark ? Color.white : palette.onBackground).opacity(0.88))
                                                 .multilineTextAlignment(.center)
                                         }
                                         .buttonStyle(.plain)
                                     } else {
                                         Text(displaySubtitle)
                                             .font(.system(size: 17, weight: .regular))
-                                            .foregroundStyle(palette.onBackground.opacity(0.88))
+                                            .foregroundStyle((isDark ? Color.white : palette.onBackground).opacity(0.88))
                                             .multilineTextAlignment(.center)
                                     }
                                 }
@@ -976,13 +993,13 @@ public struct BrowseDetailView: View {
                                 if !songs.isEmpty {
                                     Text("\(songs.count) canciones")
                                         .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundStyle(palette.onBackgroundVariant)
+                                        .foregroundStyle((isDark ? Color.white : palette.onBackground).opacity(0.72))
                                 }
                             }
                             .padding(.horizontal, 24)
 
-                            AudenGlassContainer(spacing: 18) {
-                                HStack(spacing: 18) {
+                            AudenGlassContainer(spacing: 16) {
+                                HStack(spacing: 16) {
                                     Button {
                                         AudenHaptics.medium()
                                         if !AudioPlayerEngine.shared.shuffleEnabled {
@@ -994,9 +1011,13 @@ public struct BrowseDetailView: View {
                                     } label: {
                                         Image(systemName: "shuffle")
                                             .font(.system(size: 17, weight: .semibold))
-                                            .foregroundStyle(palette.onBackground)
-                                            .frame(width: 46, height: 46)
-                                            .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
+                                            .foregroundStyle(isDark ? .white : palette.onBackground)
+                                            .frame(width: 48, height: 48)
+                                            .audenGlass(
+                                                in: Circle(),
+                                                interactive: true,
+                                                solidFill: isDark ? Color.white.opacity(0.18) : palette.elevated
+                                            )
                                     }
                                     .buttonStyle(AudenCardPressStyle())
                                     .disabled(songs.isEmpty)
@@ -1011,7 +1032,7 @@ public struct BrowseDetailView: View {
                                         Label("Reproducir", systemImage: "play.fill")
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(isDark ? .black : .white)
-                                            .padding(.horizontal, 28)
+                                            .frame(minWidth: 196, maxWidth: 230)
                                             .frame(height: 50)
                                             .background(
                                                 Capsule()
@@ -1033,11 +1054,15 @@ public struct BrowseDetailView: View {
                                     } label: {
                                         Image(systemName: allDownloaded ? "checkmark" : "arrow.down")
                                             .font(.system(size: 17, weight: .semibold))
-                                            .foregroundStyle(palette.onBackground)
+                                            .foregroundStyle(isDark ? .white : palette.onBackground)
                                             .audenSymbolReplace()
                                             .animation(.audenInteractiveSpring, value: allDownloaded)
-                                            .frame(width: 46, height: 46)
-                                            .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
+                                            .frame(width: 48, height: 48)
+                                            .audenGlass(
+                                                in: Circle(),
+                                                interactive: true,
+                                                solidFill: isDark ? Color.white.opacity(0.18) : palette.elevated
+                                            )
                                     }
                                     .buttonStyle(AudenCardPressStyle())
                                     .disabled(songs.isEmpty)
@@ -1074,6 +1099,14 @@ public struct BrowseDetailView: View {
                         }
                     }
                     .padding(.horizontal, 18)
+
+                    Divider()
+                        .overlay(palette.onBackground.opacity(0.14))
+                        .padding(.horizontal, 18)
+                } else if !songs.isEmpty {
+                    Divider()
+                        .overlay(palette.onBackground.opacity(0.14))
+                        .padding(.horizontal, 18)
                 }
 
                 LyricsBatchProgressBanner()
@@ -1279,6 +1312,7 @@ public struct BrowseDetailView: View {
         .navigationTitle(showCollapsedNavTitle ? displayTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(showCollapsedNavTitle ? .visible : .hidden, for: .navigationBar)
+        .toolbarColorScheme(showCollapsedNavTitle ? nil : .dark, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShareLink(item: shareURL) {

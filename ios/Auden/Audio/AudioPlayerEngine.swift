@@ -219,6 +219,8 @@ public final class AudioPlayerEngine: ObservableObject {
     private var crossfadeTask: Task<Void, Never>?
     private var prefetchedStreamVideoId: String?
     private var cachedArtworkImage: (url: String, image: UIImage)?
+    private var cachedLockScreenAnimated: (key: String, entries: [String: Any])?
+    private var artworkLoadTask: Task<Void, Never>?
 
     // Skip silence state
     nonisolated(unsafe) private var skipSilenceFastFlag: Bool = false
@@ -1929,8 +1931,15 @@ public final class AudioPlayerEngine: ObservableObject {
         }
     }
 
+    public func refreshNowPlayingArtwork() {
+        cachedLockScreenAnimated = nil
+        publishNowPlayingInfo()
+    }
+
     private func publishNowPlayingInfo() {
         guard let song = currentSong else {
+            artworkLoadTask?.cancel()
+            cachedLockScreenAnimated = nil
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
@@ -1939,22 +1948,63 @@ public final class AudioPlayerEngine: ObservableObject {
             MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackSpeed) : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackSpeed) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
         if let album = song.albumName {
             info[MPMediaItemPropertyAlbumTitle] = album
         }
-        if let artStr = song.artworkAt(Song.notificationArtPx) ?? song.thumbnailUrl {
-            if let cached = cachedArtworkImage, cached.url == artStr {
-                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.image.size) { _ in cached.image }
-            } else if let url = URL(string: artStr) {
-                Task {
-                    if let (data, _) = try? await URLSession.shared.data(from: url),
-                       let image = UIImage(data: data) {
-                        self.cachedArtworkImage = (artStr, image)
-                        if self.currentSong?.videoId == song.videoId {
-                            self.publishNowPlayingInfo()
-                        }
+
+        let remoteArtStr = song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl
+        let cacheKey = remoteArtStr ?? "local:\(song.videoId)"
+        let trimBars = remoteArtStr?.contains("ytimg.com") ?? false
+
+        if let cached = cachedArtworkImage, cached.url == cacheKey {
+            let square = LockScreenArtworkService.centerCroppedImage(
+                cached.image,
+                aspectWidth: 1,
+                aspectHeight: 1,
+                targetSize: CGSize(width: 1000, height: 1000),
+                trimYouTubeBars: trimBars
+            )
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: square.size) { _ in square }
+
+            if #available(iOS 26.0, *) {
+                let animCacheKey = "\(song.videoId)|\(cacheKey)|\(LockScreenArtworkService.shared.isEnabled)"
+                let animatedEntries: [String: Any]
+                if let cachedAnim = cachedLockScreenAnimated, cachedAnim.key == animCacheKey {
+                    animatedEntries = cachedAnim.entries
+                } else {
+                    animatedEntries = LockScreenArtworkService.shared.buildAnimatedArtworkEntries(
+                        for: song,
+                        coverImage: cached.image,
+                        artworkKey: cacheKey
+                    )
+                    cachedLockScreenAnimated = (animCacheKey, animatedEntries)
+                }
+                for (k, v) in animatedEntries {
+                    info[k] = v
+                }
+            }
+        } else {
+            let downloadedURL = DownloadManager.shared.localFileURL(forVideoId: song.videoId)
+            let targetSong = song
+            let urlToFetch = remoteArtStr.flatMap(URL.init(string:))
+            artworkLoadTask?.cancel()
+            artworkLoadTask = Task {
+                var resolved: UIImage?
+                if let urlToFetch {
+                    resolved = await AudenImageCache.shared.image(for: urlToFetch, targetPx: Song.playerArtPx)
+                }
+                if resolved == nil {
+                    resolved = await LockScreenArtworkService.loadLocalArtwork(for: targetSong, downloadedURL: downloadedURL)
+                }
+                guard !Task.isCancelled, let resolved else { return }
+                await MainActor.run {
+                    self.cachedArtworkImage = (cacheKey, resolved)
+                    if self.currentSong?.videoId == targetSong.videoId {
+                        self.publishNowPlayingInfo()
                     }
                 }
             }

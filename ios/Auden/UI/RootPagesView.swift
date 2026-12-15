@@ -1115,7 +1115,8 @@ public struct SettingsSectionView: View {
                             reduceAnimation: theme.reduceAnimation,
                             isPlaying: true,
                             style: theme.playerBackdropStyle,
-                            reactive: theme.reactiveBackdrop
+                            reactive: theme.reactiveBackdrop,
+                            mode: .lyricsFluid
                         )
 
                         HStack(spacing: 12) {
@@ -1198,6 +1199,15 @@ public struct SettingsSectionView: View {
                     Toggle("Color dinámico por portada", isOn: $theme.dynamicArtworkTheme)
                     Toggle("Portada a pantalla completa", isOn: $theme.fullBleedArtwork)
                     Toggle("Portadas animadas (Apple Music)", isOn: $theme.animatedCoverArt)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle("Portada completa en pantalla de bloqueo", isOn: $theme.lockScreenFullArtwork)
+                            .onChange(of: theme.lockScreenFullArtwork) { _ in
+                                AudioPlayerEngine.shared.refreshNowPlayingArtwork()
+                            }
+                        Text("Muestra la carátula en pantalla completa al bloquear el iPhone (iOS 26+)")
+                            .audenFont(.labelSmall)
+                            .foregroundStyle(colors.onSurfaceVariant)
+                    }
                     Toggle("Reducir animaciones", isOn: $theme.reduceAnimation)
                 }
                 .listRowBackground(colors.surface)

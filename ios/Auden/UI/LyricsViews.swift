@@ -306,8 +306,8 @@ public struct SyncedLyricsPanelView: View {
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0.0),
-                .init(color: .black, location: 0.06),
-                .init(color: .black, location: 0.88),
+                .init(color: .black, location: 0.08),
+                .init(color: .black, location: 0.80),
                 .init(color: .clear, location: 1.0)
             ],
             startPoint: .top,
@@ -478,8 +478,8 @@ public struct SyncedLyricsPanelView: View {
         }
     }
 
-    private static let falloffAlphaPhone: [Double] = [1.0, 0.56, 0.40, 0.28, 0.20, 0.14]
-    private static let falloffBlur: [CGFloat] = [0.0, 1.5, 2.8, 4.2, 5.4]
+    private static let falloffAlphaPhone: [Double] = [1.0, 0.50, 0.34, 0.22, 0.14, 0.09]
+    private static let falloffBlur: [CGFloat] = [0.0, 1.8, 3.4, 5.2, 7.0]
 
     @ViewBuilder
     private func syncedLineRow(
