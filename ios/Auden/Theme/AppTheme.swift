@@ -223,6 +223,27 @@ public extension View {
     }
 }
 
+public enum PlayerBackdropStyle: String, CaseIterable, Identifiable, Sendable {
+    case appleMusic
+    case classic
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .appleMusic: return "Apple Music (Nuevo)"
+        case .classic: return "Normal (Clásico)"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .appleMusic: return "Malla líquida vibrante 1:1 estilo Apple Music"
+        case .classic: return "Desenfoque de portada clásico"
+        }
+    }
+}
+
 @MainActor
 public final class ThemeSettings: ObservableObject {
     @Published public var mode: ThemeMode {
@@ -236,6 +257,9 @@ public final class ThemeSettings: ObservableObject {
     }
     @Published public var dynamicArtworkTheme: Bool {
         didSet { defaults.set(dynamicArtworkTheme, forKey: Keys.dynamicArtworkTheme) }
+    }
+    @Published public var playerBackdropStyle: PlayerBackdropStyle {
+        didSet { defaults.set(playerBackdropStyle.rawValue, forKey: Keys.playerBackdropStyle) }
     }
     @Published public var reduceAnimation: Bool {
         didSet { defaults.set(reduceAnimation, forKey: Keys.reduceAnimation) }
@@ -259,6 +283,7 @@ public final class ThemeSettings: ObservableObject {
         } else {
             self.dynamicArtworkTheme = defaults.bool(forKey: Keys.dynamicArtworkTheme)
         }
+        self.playerBackdropStyle = PlayerBackdropStyle(rawValue: defaults.string(forKey: Keys.playerBackdropStyle) ?? "") ?? .appleMusic
         self.reduceAnimation = defaults.bool(forKey: Keys.reduceAnimation)
         self.fullBleedArtwork = defaults.bool(forKey: Keys.fullBleedArtwork)
         if defaults.object(forKey: Keys.animatedCoverArt) == nil {
@@ -281,6 +306,7 @@ public final class ThemeSettings: ObservableObject {
         static let accent = "auden.theme.accent"
         static let typography = "auden.theme.typography"
         static let dynamicArtworkTheme = "auden.theme.dynamicArtwork"
+        static let playerBackdropStyle = "auden.theme.playerBackdropStyle"
         static let reduceAnimation = "auden.theme.reduceAnimation"
         static let fullBleedArtwork = "auden.theme.fullBleedArtwork"
         static let animatedCoverArt = "auden.theme.animatedCoverArt"

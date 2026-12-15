@@ -44,6 +44,7 @@ public final class AudioPlayerEngine: ObservableObject {
         }
     }
     @Published public private(set) var duration: TimeInterval = 0
+    @Published public private(set) var audioSourceReadyToken: Int = 0
     public let positionSubject = CurrentValueSubject<TimeInterval, Never>(0)
     public private(set) var discontinuityCount: Int = 0
     private var lastSyncUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
@@ -200,6 +201,8 @@ public final class AudioPlayerEngine: ObservableObject {
     private var activeTotalFrames: AVAudioFramePosition = 0
     private var scheduleBaseFrame: AVAudioFramePosition = 0
     private var activeGeneration: Int = 0
+    private var deckScheduleToken: Int = 0
+    private var lastSeekUptime: TimeInterval = 0
     private var crossfadeTriggeredForGeneration: Int = -1
     private var isGaplessScheduled = false
     private var nextPreparedFile: (videoId: String, file: AVAudioFile, url: URL, info: String)?
@@ -296,6 +299,50 @@ public final class AudioPlayerEngine: ObservableObject {
         }
         let cached = audioCacheDirectory.appendingPathComponent("\(videoId).m4a")
         return FileManager.default.fileExists(atPath: cached.path) ? cached : nil
+    }
+
+    public func currentPlayableAudioSource(for videoId: String) -> (localURL: URL?, stream: ResolvedStream?) {
+        if let local = activeAudioFileURL(for: videoId) {
+            return (local, nil)
+        }
+        if currentSong?.videoId == videoId, let deck = activeStreamDeck {
+            return (nil, deck.stream)
+        }
+        return (nil, nil)
+    }
+
+    private func invalidateScheduledDeckCallbacks() {
+        deckScheduleToken &+= 1
+        isGaplessScheduled = false
+    }
+
+    internal nonisolated static func clampedSeekTarget(_ seconds: TimeInterval, duration: TimeInterval) -> TimeInterval {
+        let safeDuration = max(duration, 0)
+        let upperBound = safeDuration > 0.35 ? safeDuration - 0.15 : safeDuration
+        return min(max(seconds, 0), upperBound)
+    }
+
+    internal nonisolated static func shouldHandleDeckCompletion(
+        capturedGeneration: Int,
+        currentGeneration: Int,
+        capturedToken: Int,
+        currentToken: Int,
+        timeSinceSeek: TimeInterval
+    ) -> Bool {
+        guard capturedGeneration == currentGeneration,
+              capturedToken == currentToken else {
+            return false
+        }
+        return timeSinceSeek >= 0.25
+    }
+
+    internal nonisolated static func shouldIgnoreSpuriousEndAfterSeek(
+        currentTime: TimeInterval,
+        duration: TimeInterval,
+        timeSinceSeek: TimeInterval
+    ) -> Bool {
+        guard timeSinceSeek < 0.75 else { return false }
+        return duration <= 0 || (duration - currentTime) > 1.2
     }
 
     // MARK: - Graph & DSP
@@ -687,11 +734,19 @@ public final class AudioPlayerEngine: ObservableObject {
     }
 
     public func seek(to seconds: TimeInterval) {
-        let clamped = min(max(seconds, 0), max(duration, 0))
+        let clamped = Self.clampedSeekTarget(seconds, duration: duration)
+        let now = ProcessInfo.processInfo.systemUptime
+        lastSeekUptime = now
+        lastSyncUptime = now
         discontinuityCount &+= 1
         currentTime = clamped
+        invalidateScheduledDeckCallbacks()
         if let deck = activeStreamDeck {
-            deck.player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+            deck.player.seek(
+                to: CMTime(seconds: clamped, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
             publishNowPlayingInfo()
             return
         }
@@ -728,6 +783,8 @@ public final class AudioPlayerEngine: ObservableObject {
         crossfadeTask?.cancel()
         stopAllStreamDecks()
         setActiveSecurityScopedURL(nil)
+        activeLocalFileURL = nil
+        invalidateScheduledDeckCallbacks()
         deckA.stop()
         deckB.stop()
         deckA.volume = 1.0
@@ -907,6 +964,7 @@ public final class AudioPlayerEngine: ObservableObject {
             activeDeck.play()
             playbackState = .playing
             applyRateToActiveEngine()
+            audioSourceReadyToken &+= 1
             publishNowPlayingInfo()
         } catch {
             playLocalViaAVPlayerFallback(fileURL: fileURL, generation: generation, seekTo: nil)
@@ -929,12 +987,17 @@ public final class AudioPlayerEngine: ObservableObject {
         activeStreamDeck = deck
         attachActiveObservers(to: deck, song: currentSong, generation: generation, allowRetry: false)
         if let seekTo, seekTo > 0 {
-            deck.player.seek(to: CMTime(seconds: seekTo, preferredTimescale: 600))
+            deck.player.seek(
+                to: CMTime(seconds: seekTo, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
         }
         deck.player.play()
         if playbackSpeed != 1.0 {
             deck.player.rate = playbackSpeed
         }
+        audioSourceReadyToken &+= 1
         publishNowPlayingInfo()
     }
 
@@ -944,11 +1007,13 @@ public final class AudioPlayerEngine: ObservableObject {
         deck: AVAudioPlayerNode,
         crossfadeIn: Bool
     ) {
+        invalidateScheduledDeckCallbacks()
         deck.stop()
         let safeStart = min(max(startingFrame, 0), max(0, file.length - 1))
         let remaining = AVAudioFrameCount(max(1, file.length - safeStart))
         scheduleBaseFrame = safeStart
         let gen = activeGeneration
+        let token = deckScheduleToken
 
         deck.scheduleSegment(
             file,
@@ -958,7 +1023,15 @@ public final class AudioPlayerEngine: ObservableObject {
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.activeGeneration == gen else { return }
+                guard let self else { return }
+                let sinceSeek = ProcessInfo.processInfo.systemUptime - self.lastSeekUptime
+                guard Self.shouldHandleDeckCompletion(
+                    capturedGeneration: gen,
+                    currentGeneration: self.activeGeneration,
+                    capturedToken: token,
+                    currentToken: self.deckScheduleToken,
+                    timeSinceSeek: sinceSeek
+                ) else { return }
                 self.handleDeckSegmentCompleted()
             }
         }
@@ -994,6 +1067,7 @@ public final class AudioPlayerEngine: ObservableObject {
             isGaplessScheduled = false
             activeGeneration += 1
             discontinuityCount &+= 1
+            audioSourceReadyToken &+= 1
             publishNowPlayingInfo()
             prefetchNextTrackIfNeeded()
             Task { await appendAutoplayIfNeeded() }
@@ -1165,6 +1239,7 @@ public final class AudioPlayerEngine: ObservableObject {
             if playbackSpeed != 1.0 {
                 deck.player.rate = playbackSpeed
             }
+            audioSourceReadyToken &+= 1
             publishNowPlayingInfo()
 
         case .needsRemuxFallback(let origStream):
@@ -1388,6 +1463,17 @@ public final class AudioPlayerEngine: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeGeneration == generation, self.activeStreamDeck === deck else { return }
+                let sinceSeek = ProcessInfo.processInfo.systemUptime - self.lastSeekUptime
+                if Self.shouldIgnoreSpuriousEndAfterSeek(
+                    currentTime: self.currentTime,
+                    duration: self.duration,
+                    timeSinceSeek: sinceSeek
+                ) {
+                    if self.isPlaying && deck.player.timeControlStatus == .paused {
+                        deck.player.play()
+                    }
+                    return
+                }
                 if self.sleepTimer.afterTrack {
                     self.sleepTimer.cancel()
                     self.pause()
@@ -1492,10 +1578,19 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func scheduleGaplessSegment(_ nextFile: AVAudioFile) {
         isGaplessScheduled = true
-        let gen = activeGeneration
+        let expectedGenAfterPromote = activeGeneration + 1
+        let token = deckScheduleToken
         activeDeck.scheduleFile(nextFile, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.activeGeneration == gen else { return }
+                guard let self else { return }
+                let sinceSeek = ProcessInfo.processInfo.systemUptime - self.lastSeekUptime
+                guard Self.shouldHandleDeckCompletion(
+                    capturedGeneration: expectedGenAfterPromote,
+                    currentGeneration: self.activeGeneration,
+                    capturedToken: token,
+                    currentToken: self.deckScheduleToken,
+                    timeSinceSeek: sinceSeek
+                ) else { return }
                 self.handleDeckSegmentCompleted()
             }
         }
@@ -1579,6 +1674,8 @@ public final class AudioPlayerEngine: ObservableObject {
                 let startFrame = AVAudioFramePosition(plan.incomingStartSec * preparedFile.file.processingFormat.sampleRate)
                 let safeFrame = min(max(0, startFrame), max(0, preparedFile.file.length - 1))
                 let remFrames = AVAudioFrameCount(max(1, preparedFile.file.length - safeFrame))
+                self.invalidateScheduledDeckCallbacks()
+                let token = self.deckScheduleToken
                 self.activeGeneration = newGen
                 self.scheduleBaseFrame = safeFrame
                 targetDeck.scheduleSegment(
@@ -1589,7 +1686,15 @@ public final class AudioPlayerEngine: ObservableObject {
                     completionCallbackType: .dataPlayedBack
                 ) { [weak self] _ in
                     Task { @MainActor [weak self] in
-                        guard let self, self.activeGeneration == newGen else { return }
+                        guard let self else { return }
+                        let sinceSeek = ProcessInfo.processInfo.systemUptime - self.lastSeekUptime
+                        guard Self.shouldHandleDeckCompletion(
+                            capturedGeneration: newGen,
+                            currentGeneration: self.activeGeneration,
+                            capturedToken: token,
+                            currentToken: self.deckScheduleToken,
+                            timeSinceSeek: sinceSeek
+                        ) else { return }
                         self.handleDeckSegmentCompleted()
                     }
                 }
@@ -1695,6 +1800,7 @@ public final class AudioPlayerEngine: ObservableObject {
                     }
                     self.activeStreamInfo = incomingInfo
                     self.discontinuityCount &+= 1
+                    self.audioSourceReadyToken &+= 1
                     self.publishNowPlayingInfo()
                 }
             }

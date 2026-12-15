@@ -77,11 +77,14 @@ public struct LyricsShareSheetView: View {
             FullCoverBlurredBackdrop(
                 image: artworkImage,
                 blurredImage: blurredImage,
+                appleMusicImage: nil,
                 palette: palette,
+                seed: nil,
                 topBandLuminance: nil,
                 isDark: true,
                 reduceAnimation: true,
-                isPlaying: false
+                isPlaying: false,
+                style: .appleMusic
             )
             .overlay(Color.black.opacity(0.32))
             .ignoresSafeArea()

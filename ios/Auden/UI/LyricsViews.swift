@@ -86,7 +86,36 @@ public struct SyncedLyricsPanelView: View {
                         }
                 )
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if lyrics.isAudioAligning {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .scaleEffect(0.72)
+                            .tint(.white)
+                        Text("Sincronizando audio…")
+                            .audenFont(.labelMedium)
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .audenGlass(in: Capsule(), interactive: false, solidFill: Color.white.opacity(0.16))
+                    .audenSpecularRim(cornerRadius: 20, opacity: 0.18)
+                    .transition(.scale(scale: 0.88).combined(with: .opacity))
+                } else if !lyrics.isNativeWordSynced && lyrics.isAudioAligned && !userPausedAutoScroll {
+                    HStack(spacing: 5) {
+                        Image(systemName: "waveform.and.mic")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Sync IA")
+                            .audenFont(.labelMedium)
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .audenGlass(in: Capsule(), interactive: false, solidFill: Color.white.opacity(0.14))
+                    .audenSpecularRim(cornerRadius: 20, opacity: 0.16)
+                    .transition(.scale(scale: 0.88).combined(with: .opacity))
+                }
+
                 if userPausedAutoScroll && hasSyncedTiming {
                     Button {
                         AudenHaptics.light()
@@ -101,8 +130,10 @@ public struct SyncedLyricsPanelView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .audenGlass(in: Capsule(), interactive: true, solidFill: Color.white.opacity(0.18))
+                            .audenSpecularRim(cornerRadius: 20, opacity: 0.22)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AudenIconBounceButtonStyle(pressedScale: 0.94))
+                    .transition(.scale(scale: 0.88).combined(with: .opacity))
                 }
 
                 floatingControlsMenuButton
@@ -112,7 +143,10 @@ public struct SyncedLyricsPanelView: View {
             .opacity(immersiveChromeHidden ? 0 : 1)
             .scaleEffect(immersiveChromeHidden ? 0.86 : 1.0)
             .allowsHitTesting(!immersiveChromeHidden)
-            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: immersiveChromeHidden)
+            .animation(reduceMotion ? nil : .audenInteractiveSpring, value: lyrics.isAudioAligning)
+            .animation(reduceMotion ? nil : .audenInteractiveSpring, value: lyrics.isAudioAligned)
+            .animation(reduceMotion ? nil : .audenInteractiveSpring, value: userPausedAutoScroll)
+            .animation(reduceMotion ? nil : .audenMorphSpring, value: immersiveChromeHidden)
         }
         .onAppear {
             let nowPlaying = player.isPlaying

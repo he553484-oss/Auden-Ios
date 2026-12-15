@@ -68,4 +68,42 @@ final class ArtworkPaletteTests: XCTestCase {
             )
         )
     }
+
+    func testExtractSeedPopulatesMeshColorsAndAppleMusicClouds() throws {
+        let width = 32
+        let height = 32
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = (y * width + x) * 4
+                if y < height / 2 {
+                    bytes[idx] = 240; bytes[idx + 1] = 48; bytes[idx + 2] = 90; bytes[idx + 3] = 255
+                } else {
+                    bytes[idx] = 28; bytes[idx + 1] = 175; bytes[idx + 2] = 235; bytes[idx + 3] = 255
+                }
+            }
+        }
+        let data = Data(bytes)
+        let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))
+        let image = try XCTUnwrap(CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        let seed = try XCTUnwrap(ArtworkColorMath.extractSeed(from: image))
+        XCTAssertEqual(seed.meshColors.count, 5)
+        XCTAssertEqual(seed.appleMusicCloudColors(isDark: true).count, 6)
+        XCTAssertEqual(seed.appleMusicCloudColors(isDark: false).count, 6)
+        XCTAssertEqual(PlayerBackdropStyle.allCases, [.appleMusic, .classic])
+        XCTAssertEqual(PlayerBackdropStyle.appleMusic.displayName, "Apple Music (Nuevo)")
+        XCTAssertEqual(PlayerBackdropStyle.classic.displayName, "Normal (Clásico)")
+    }
 }

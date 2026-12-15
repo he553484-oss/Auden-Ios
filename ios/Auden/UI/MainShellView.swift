@@ -346,10 +346,12 @@ private struct MiniPlayerContent: View {
                     withAnimation(.audenBouncySpring) {
                         dragOffsetX = 0
                     }
-                    if value.translation.height < -24 && abs(value.translation.height) > abs(value.translation.width) {
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    if value.translation.height < -24 && dy > dx * 1.15 {
                         AudenHaptics.light()
                         open()
-                    } else if abs(value.translation.width) > 42 && abs(value.translation.width) > abs(value.translation.height) * 1.3 {
+                    } else if dx > 64 && dx > dy * 1.65 {
                         AudenHaptics.light()
                         if value.translation.width < 0 {
                             skipDirection = 1
@@ -453,6 +455,7 @@ private struct MiniPlayerPill: View {
                 edgeWidth: AudenMetrics.miniEdgeWidth,
                 edgeOpacity: AudenMetrics.miniEdgeOpacity
             )
+            .audenSpecularRim(cornerRadius: 32, opacity: 0.22)
     }
 }
 
@@ -531,6 +534,7 @@ private struct FloatingPillTabBar: View {
         .padding(AudenMetrics.pillInset)
         .animation(reduceMotion ? nil : .audenGlassSpring, value: selected)
         .audenGlass(in: Capsule(), solidFill: colorScheme == .dark ? Color(rgb: 0x0D0D0F) : Color(rgb: 0xF7F7F9))
+        .audenSpecularRim(cornerRadius: 32, opacity: 0.24)
     }
 }
 

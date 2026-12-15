@@ -491,12 +491,10 @@ public struct HomeShelfSectionView: View {
                                 }
                                 .frame(width: featuredSize.width, height: featuredSize.height)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                                )
+                                .audenSpecularRim(cornerRadius: 18, opacity: 0.20)
                                 .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                                 .audenEditorialScrollEffect()
+                                .audenScrollDepth()
                                 .audenStaggeredAppear(index: itemIdx, offsetY: 16)
                             }
                             .buttonStyle(AudenCardPressStyle())
@@ -542,6 +540,7 @@ public struct HomeShelfSectionView: View {
                                     }
                                 }
                                 .frame(width: cardWidth, alignment: .leading)
+                                .audenScrollDepth()
                                 .audenStaggeredAppear(index: itemIdx, offsetY: 14)
                             }
                             .buttonStyle(AudenCardPressStyle())
@@ -1035,6 +1034,8 @@ public struct BrowseDetailView: View {
                                         Image(systemName: allDownloaded ? "checkmark" : "arrow.down")
                                             .font(.system(size: 17, weight: .semibold))
                                             .foregroundStyle(palette.onBackground)
+                                            .audenSymbolReplace()
+                                            .animation(.audenInteractiveSpring, value: allDownloaded)
                                             .frame(width: 46, height: 46)
                                             .audenGlass(in: Circle(), interactive: true, solidFill: palette.elevated)
                                     }
@@ -1552,6 +1553,8 @@ public struct ArtistDetailView: View {
                                         Image(systemName: subscription?.subscribed == true ? "star.fill" : "star")
                                             .font(.system(size: 18, weight: .semibold))
                                             .foregroundStyle(subscription?.subscribed == true ? Color(rgb: 0xFFD60A) : .white)
+                                            .audenSymbolReplace()
+                                            .animation(.audenInteractiveSpring, value: subscription?.subscribed == true)
                                             .frame(width: 46, height: 46)
                                             .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
                                     }

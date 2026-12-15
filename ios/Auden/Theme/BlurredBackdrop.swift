@@ -103,11 +103,13 @@ public enum ArtworkPresetSample: String, CaseIterable, Identifiable, Hashable, S
 public final class ArtworkController: ObservableObject {
     @Published public private(set) var image: UIImage?
     @Published public private(set) var blurredImage: UIImage?
+    @Published public private(set) var appleMusicBackdropImage: UIImage?
     @Published public private(set) var seed: ArtworkSeed?
 
     private var activeTask: Task<Void, Never>?
     private var activeSourceToken: String = ""
     private var blurCache: [String: UIImage] = [:]
+    private var appleMusicCache: [String: UIImage] = [:]
 
     public init() {}
 
@@ -118,6 +120,7 @@ public final class ArtworkController: ObservableObject {
             activeSourceToken = ""
             image = nil
             blurredImage = nil
+            appleMusicBackdropImage = nil
             seed = nil
         case .generatedPreset(let preset):
             let cacheKey = "preset:\(preset.rawValue)"
@@ -130,14 +133,18 @@ public final class ArtworkController: ObservableObject {
             if let cachedBlur = blurCache[cacheKey] {
                 blurredImage = cachedBlur
             }
+            if let cachedAM = appleMusicCache[cacheKey] {
+                appleMusicBackdropImage = cachedAM
+            }
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
-            let hasBlur = blurCache[cacheKey] != nil
+            let hasBlur = blurCache[cacheKey] != nil && appleMusicCache[cacheKey] != nil
             if cachedSeed == nil || !hasBlur {
                 activeTask = Task {
-                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage) in
+                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage) in
                         let s = cachedSeed ?? rendered.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                         let b = AudenImageCache.makeBlurredBackdrop(from: rendered)
-                        return (s, b)
+                        let am = AudenImageCache.makeAppleMusicBackdrop(from: rendered)
+                        return (s, b, am)
                     }.value
                     guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
                     if let s = computed.0 {
@@ -146,6 +153,8 @@ public final class ArtworkController: ObservableObject {
                     }
                     self.blurCache[cacheKey] = computed.1
                     self.blurredImage = computed.1
+                    self.appleMusicCache[cacheKey] = computed.2
+                    self.appleMusicBackdropImage = computed.2
                 }
             }
         case .asset(let name):
@@ -156,17 +165,20 @@ public final class ArtworkController: ObservableObject {
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             if let cachedSeed { seed = cachedSeed }
             if let cachedBlur = blurCache[cacheKey] { blurredImage = cachedBlur }
+            if let cachedAM = appleMusicCache[cacheKey] { appleMusicBackdropImage = cachedAM }
             guard let loaded else {
                 blurredImage = nil
+                appleMusicBackdropImage = nil
                 seed = nil
                 return
             }
-            if cachedSeed == nil || blurCache[cacheKey] == nil {
+            if cachedSeed == nil || blurCache[cacheKey] == nil || appleMusicCache[cacheKey] == nil {
                 activeTask = Task {
-                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage) in
+                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage) in
                         let s = cachedSeed ?? loaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                         let b = AudenImageCache.makeBlurredBackdrop(from: loaded)
-                        return (s, b)
+                        let am = AudenImageCache.makeAppleMusicBackdrop(from: loaded)
+                        return (s, b, am)
                     }.value
                     guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
                     if let s = computed.0 {
@@ -175,6 +187,8 @@ public final class ArtworkController: ObservableObject {
                     }
                     self.blurCache[cacheKey] = computed.1
                     self.blurredImage = computed.1
+                    self.appleMusicCache[cacheKey] = computed.2
+                    self.appleMusicBackdropImage = computed.2
                 }
             }
         case .remote(let url):
@@ -190,9 +204,10 @@ public final class ArtworkController: ObservableObject {
             if let cachedBlur = blurCache[cacheKey] {
                 self.blurredImage = cachedBlur
             }
-            if let cachedMemImage, let cachedBlur = blurCache[cacheKey], cachedSeed != nil {
-                _ = cachedMemImage
-                _ = cachedBlur
+            if let cachedAM = appleMusicCache[cacheKey] {
+                self.appleMusicBackdropImage = cachedAM
+            }
+            if cachedMemImage != nil && blurCache[cacheKey] != nil && appleMusicCache[cacheKey] != nil && cachedSeed != nil {
                 return
             }
 
@@ -205,10 +220,11 @@ public final class ArtworkController: ObservableObject {
                 }
                 guard !Task.isCancelled, self.activeSourceToken == cacheKey, let downloaded = loaded else { return }
                 self.image = downloaded
-                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage) in
+                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage) in
                     let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                     let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
-                    return (s, b)
+                    let am = AudenImageCache.makeAppleMusicBackdrop(from: downloaded)
+                    return (s, b, am)
                 }.value
                 guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
                 if let s = computed.0 {
@@ -217,6 +233,8 @@ public final class ArtworkController: ObservableObject {
                 }
                 self.blurCache[cacheKey] = computed.1
                 self.blurredImage = computed.1
+                self.appleMusicCache[cacheKey] = computed.2
+                self.appleMusicBackdropImage = computed.2
             }
         }
     }
@@ -226,35 +244,240 @@ public final class ArtworkController: ObservableObject {
     }
 }
 
-/// Full-cover blurred backdrop inspired by Apple Music & `BlurredBackdrop.kt` / `ArtworkMeshBackdrop.kt`.
+/// Full-cover backdrop supporting 1:1 Apple Music fluid mesh/bloom (`style == .appleMusic`)
+/// and the classic blurred backdrop (`style == .classic`).
 public struct FullCoverBlurredBackdrop: View {
     public let image: UIImage?
     public let blurredImage: UIImage?
+    public let appleMusicImage: UIImage?
     public let palette: ArtworkPalette
+    public let seed: ArtworkSeed?
     public let topBandLuminance: Double?
     public let isDark: Bool
     public let reduceAnimation: Bool
     public let isPlaying: Bool
+    public let style: PlayerBackdropStyle
 
     public init(
         image: UIImage?,
         blurredImage: UIImage? = nil,
+        appleMusicImage: UIImage? = nil,
         palette: ArtworkPalette,
+        seed: ArtworkSeed? = nil,
         topBandLuminance: Double?,
         isDark: Bool,
         reduceAnimation: Bool,
-        isPlaying: Bool = true
+        isPlaying: Bool = true,
+        style: PlayerBackdropStyle = .appleMusic
     ) {
         self.image = image
         self.blurredImage = blurredImage
+        self.appleMusicImage = appleMusicImage
         self.palette = palette
+        self.seed = seed
         self.topBandLuminance = topBandLuminance
         self.isDark = isDark
         self.reduceAnimation = reduceAnimation
         self.isPlaying = isPlaying
+        self.style = style
     }
 
     public var body: some View {
+        Group {
+            if style == .appleMusic {
+                appleMusicBackdropLayer
+            } else {
+                classicBackdropLayer
+            }
+        }
+        .ignoresSafeArea()
+        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.48), value: palette)
+        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.42), value: style)
+    }
+
+    private var resolvedCloudColors: [Color] {
+        if let seed {
+            return seed.appleMusicCloudColors(isDark: isDark)
+        }
+        return [
+            palette.background,
+            palette.wash,
+            palette.accent,
+            palette.elevated,
+            palette.wash,
+            palette.accent
+        ]
+    }
+
+    @ViewBuilder
+    private var appleMusicBackdropLayer: some View {
+        let clouds = resolvedCloudColors
+        let activeImage = appleMusicImage ?? blurredImage
+        ZStack {
+            clouds[0]
+
+            if let activeImage {
+                appleMusicBloomLayers(image: activeImage)
+            } else if let image {
+                GeometryReader { proxy in
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width * 1.24, height: proxy.size.height * 1.24)
+                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                        .blur(radius: 36, opaque: true)
+                        .saturation(isDark ? 1.50 : 1.18)
+                        .opacity(isDark ? 0.72 : 0.46)
+                }
+                .clipped()
+            }
+
+            if #available(iOS 18, *) {
+                appleMusicMeshLayer(clouds: clouds)
+            } else {
+                appleMusicRadialFallback(clouds: clouds)
+            }
+
+            // Soft vignette keeping luminous center/top Apple Music glow alive without dark muddiness
+            LinearGradient(
+                stops: [
+                    .init(color: clouds[0].opacity(isDark ? 0.08 : 0.14), location: 0.0),
+                    .init(color: clouds[0].opacity(isDark ? 0.14 : 0.22), location: 0.48),
+                    .init(color: clouds[0].opacity(isDark ? 0.36 : 0.42), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            // Adaptive top contrast scrim solely behind Dynamic Island / status bar
+            LinearGradient(
+                colors: [
+                    (isDark ? Color.black : Color.white)
+                        .opacity(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: topBandLuminance) * (isDark ? 0.44 : 0.22)),
+                    .clear
+                ],
+                startPoint: .top,
+                endPoint: UnitPoint(x: 0.5, y: 0.32)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func appleMusicBloomLayers(image: UIImage) -> some View {
+        GeometryReader { proxy in
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
+                let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.26
+                let dx1 = CGFloat(sin(t * 0.91) * 34.0)
+                let dy1 = CGFloat(cos(t * 0.71) * 30.0)
+                let s1 = CGFloat(1.30 + 0.09 * sin(t * 0.53))
+                let dx2 = CGFloat(cos(t * 0.83) * 38.0)
+                let dy2 = CGFloat(sin(t * 0.59) * 34.0)
+                let s2 = CGFloat(1.36 + 0.08 * cos(t * 0.47))
+                let rot1 = Angle.degrees(reduceAnimation ? 0 : sin(t * 0.37) * 14.0)
+                let rot2 = Angle.degrees(reduceAnimation ? 0 : cos(t * 0.31) * -18.0)
+
+                ZStack {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width * s1, height: proxy.size.height * s1)
+                        .rotationEffect(rot1)
+                        .position(x: proxy.size.width / 2 + dx1, y: proxy.size.height / 2 + dy1)
+                        .saturation(isDark ? 1.54 : 1.24)
+                        .opacity(isDark ? 0.78 : 0.48)
+
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width * s2, height: proxy.size.height * s2)
+                        .rotationEffect(rot2)
+                        .position(x: proxy.size.width / 2 + dx2, y: proxy.size.height / 2 + dy2)
+                        .saturation(isDark ? 1.62 : 1.28)
+                        .blendMode(.softLight)
+                        .opacity(isDark ? 0.56 : 0.36)
+                }
+            }
+        }
+        .clipped()
+        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.6), value: image)
+    }
+
+    @available(iOS 18, *)
+    @ViewBuilder
+    private func appleMusicMeshLayer(clouds: [Color]) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
+            let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.42
+            let ax = Float(sin(t) * 0.16)
+            let ay = Float(cos(t * 0.83) * 0.15)
+            let bx = Float(cos(t * 0.71) * 0.16)
+            let by = Float(sin(t * 1.13) * 0.15)
+            let cx = Float(sin(t * 0.63 + 1.4) * 0.15)
+            let cy = Float(cos(t * 0.91 + 0.8) * 0.16)
+            let dx = Float(cos(t * 0.87 + 2.1) * 0.16)
+            let dy = Float(sin(t * 0.73 + 1.9) * 0.15)
+
+            MeshGradient(
+                width: 4,
+                height: 4,
+                points: [
+                    [0.0, 0.0], [0.33, 0.0], [0.67, 0.0], [1.0, 0.0],
+                    [0.0, 0.33], [0.34 + ax, 0.34 + ay], [0.66 + bx, 0.33 + by], [1.0, 0.33],
+                    [0.0, 0.67], [0.33 + cx, 0.66 + cy], [0.67 + dx, 0.67 + dy], [1.0, 0.67],
+                    [0.0, 1.0], [0.33, 1.0], [0.67, 1.0], [1.0, 1.0]
+                ],
+                colors: [
+                    clouds[1], clouds[2], clouds[5], clouds[1],
+                    clouds[3], clouds[5], clouds[1], clouds[2],
+                    clouds[0], clouds[2], clouds[4], clouds[3],
+                    clouds[0], clouds[3], clouds[0], clouds[4]
+                ]
+            )
+            .opacity(isDark ? 0.72 : 0.52)
+        }
+    }
+
+    @ViewBuilder
+    private func appleMusicRadialFallback(clouds: [Color]) -> some View {
+        GeometryReader { proxy in
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
+                let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.38
+                let w = proxy.size.width
+                let h = proxy.size.height
+                ZStack {
+                    RadialGradient(
+                        colors: [clouds[1].opacity(0.85), .clear],
+                        center: UnitPoint(x: 0.25 + 0.18 * sin(t), y: 0.22 + 0.14 * cos(t * 0.8)),
+                        startRadius: 12,
+                        endRadius: w * 0.85
+                    )
+                    RadialGradient(
+                        colors: [clouds[5].opacity(0.75), .clear],
+                        center: UnitPoint(x: 0.78 + 0.16 * cos(t * 0.7), y: 0.34 + 0.16 * sin(t * 0.9)),
+                        startRadius: 12,
+                        endRadius: w * 0.82
+                    )
+                    RadialGradient(
+                        colors: [clouds[2].opacity(0.72), .clear],
+                        center: UnitPoint(x: 0.30 + 0.18 * cos(t * 0.6), y: 0.70 + 0.14 * sin(t * 0.75)),
+                        startRadius: 10,
+                        endRadius: max(w, h) * 0.55
+                    )
+                    RadialGradient(
+                        colors: [clouds[4].opacity(0.68), .clear],
+                        center: UnitPoint(x: 0.72 + 0.16 * sin(t * 0.85), y: 0.78 + 0.12 * cos(t * 0.65)),
+                        startRadius: 10,
+                        endRadius: max(w, h) * 0.52
+                    )
+                }
+            }
+        }
+        .opacity(isDark ? 0.76 : 0.56)
+    }
+
+    @ViewBuilder
+    private var classicBackdropLayer: some View {
         ZStack {
             palette.background
 
@@ -341,7 +564,6 @@ public struct FullCoverBlurredBackdrop: View {
                 endPoint: .bottom
             )
 
-            // Adaptive top scrim so status bar & header glyphs keep contrast over bright covers.
             LinearGradient(
                 colors: [
                     (isDark ? Color.black : Color.white)
@@ -352,7 +574,5 @@ public struct FullCoverBlurredBackdrop: View {
                 endPoint: .center
             )
         }
-        .ignoresSafeArea()
-        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.45), value: palette)
     }
 }

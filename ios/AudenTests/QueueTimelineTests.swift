@@ -49,4 +49,62 @@ final class QueueTimelineTests: XCTestCase {
         XCTAssertEqual(rebuilt?.map(\.videoId), ["a1", "u1", "a2"])
         XCTAssertEqual(rebuilt?.first?.queueTier, .context)
     }
+
+    func testClampedSeekTargetStaysSafelyBeforeEOF() {
+        XCTAssertEqual(AudioPlayerEngine.clampedSeekTarget(-10, duration: 180), 0)
+        let edgeSeek = AudioPlayerEngine.clampedSeekTarget(180, duration: 180)
+        XCTAssertLessThan(edgeSeek, 180)
+        XCTAssertEqual(edgeSeek, 179.85, accuracy: 0.001)
+        XCTAssertEqual(AudioPlayerEngine.clampedSeekTarget(42.5, duration: 180), 42.5, accuracy: 0.001)
+        XCTAssertEqual(AudioPlayerEngine.clampedSeekTarget(0.5, duration: 0.25), 0.25, accuracy: 0.001)
+    }
+
+    func testShouldHandleDeckCompletionRejectsStaleTokensAndPostSeekCallbacks() {
+        XCTAssertFalse(AudioPlayerEngine.shouldHandleDeckCompletion(
+            capturedGeneration: 1,
+            currentGeneration: 1,
+            capturedToken: 4,
+            currentToken: 5,
+            timeSinceSeek: 2.0
+        ))
+        XCTAssertFalse(AudioPlayerEngine.shouldHandleDeckCompletion(
+            capturedGeneration: 1,
+            currentGeneration: 2,
+            capturedToken: 5,
+            currentToken: 5,
+            timeSinceSeek: 2.0
+        ))
+        XCTAssertFalse(AudioPlayerEngine.shouldHandleDeckCompletion(
+            capturedGeneration: 2,
+            currentGeneration: 2,
+            capturedToken: 5,
+            currentToken: 5,
+            timeSinceSeek: 0.08
+        ))
+        XCTAssertTrue(AudioPlayerEngine.shouldHandleDeckCompletion(
+            capturedGeneration: 2,
+            currentGeneration: 2,
+            capturedToken: 5,
+            currentToken: 5,
+            timeSinceSeek: 1.5
+        ))
+    }
+
+    func testShouldIgnoreSpuriousEndAfterSeek() {
+        XCTAssertTrue(AudioPlayerEngine.shouldIgnoreSpuriousEndAfterSeek(
+            currentTime: 54.0,
+            duration: 180.0,
+            timeSinceSeek: 0.12
+        ))
+        XCTAssertFalse(AudioPlayerEngine.shouldIgnoreSpuriousEndAfterSeek(
+            currentTime: 179.6,
+            duration: 180.0,
+            timeSinceSeek: 0.12
+        ))
+        XCTAssertFalse(AudioPlayerEngine.shouldIgnoreSpuriousEndAfterSeek(
+            currentTime: 54.0,
+            duration: 180.0,
+            timeSinceSeek: 1.4
+        ))
+    }
 }

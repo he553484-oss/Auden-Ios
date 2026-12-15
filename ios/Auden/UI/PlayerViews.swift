@@ -71,11 +71,14 @@ public struct NowPlayingSheetView: View {
                 FullCoverBlurredBackdrop(
                     image: artworkController.image,
                     blurredImage: artworkController.blurredImage,
+                    appleMusicImage: artworkController.appleMusicBackdropImage,
                     palette: palette,
+                    seed: artworkController.seed,
                     topBandLuminance: artworkController.seed?.topBandLuminance,
                     isDark: isDark,
                     reduceAnimation: effectiveReduceMotion,
-                    isPlaying: player.isPlaying
+                    isPlaying: player.isPlaying,
+                    style: theme.playerBackdropStyle
                 )
                 .frame(width: fullWidth, height: fullHeight)
 
@@ -174,7 +177,13 @@ public struct NowPlayingSheetView: View {
                                 immersiveChromeHidden: $lyricsChromeHidden
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                            .transition(
+                                effectiveReduceMotion
+                                    ? .identity
+                                    : .opacity
+                                        .combined(with: .move(edge: .bottom))
+                                        .combined(with: .scale(scale: 0.96))
+                            )
                         } else {
                             InlineQueuePanelView(
                                 player: player,
@@ -182,7 +191,13 @@ public struct NowPlayingSheetView: View {
                                 reduceMotion: effectiveReduceMotion
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(effectiveReduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                            .transition(
+                                effectiveReduceMotion
+                                    ? .identity
+                                    : .opacity
+                                        .combined(with: .move(edge: .bottom))
+                                        .combined(with: .scale(scale: 0.96))
+                            )
                         }
                     } else if isFullBleed {
                         Color.clear
@@ -205,21 +220,21 @@ public struct NowPlayingSheetView: View {
                                     : .asymmetric(
                                         insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading)
                                             .combined(with: .opacity)
-                                            .combined(with: .scale(scale: 0.92)),
+                                            .combined(with: .scale(scale: 0.90)),
                                         removal: .move(edge: skipDirection >= 0 ? .leading : .trailing)
                                             .combined(with: .opacity)
-                                            .combined(with: .scale(scale: 0.92))
+                                            .combined(with: .scale(scale: 0.90))
                                     )
                             )
-                            .scaleEffect(player.isPlaying ? 1.0 : 0.79)
+                            .scaleEffect(player.isPlaying ? 1.0 : 0.78)
                             .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.45)
                             .rotation3DEffect(
-                                .degrees(effectiveReduceMotion ? 0 : Double(coverDragX) / 22.0),
+                                .degrees(effectiveReduceMotion ? 0 : Double(coverDragX) / 20.0),
                                 axis: (x: 0, y: 1, z: 0),
                                 perspective: 0.65
                             )
-                            .animation(effectiveReduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: player.isPlaying)
-                            .animation(effectiveReduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: activeSong?.videoId)
+                            .animation(effectiveReduceMotion ? nil : .audenCoverSpring, value: player.isPlaying)
+                            .animation(effectiveReduceMotion ? nil : .audenMorphSpring, value: activeSong?.videoId)
                             .onTapGesture(count: 2) {
                                 toggleFavoriteWithBurst()
                             }
@@ -478,11 +493,15 @@ public struct NowPlayingSheetView: View {
                 effectiveReduceMotion
                     ? .identity
                     : .asymmetric(
-                        insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                        removal: .move(edge: skipDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+                        insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading)
+                            .combined(with: .opacity)
+                            .combined(with: .scale(scale: 0.96)),
+                        removal: .move(edge: skipDirection >= 0 ? .leading : .trailing)
+                            .combined(with: .opacity)
+                            .combined(with: .scale(scale: 0.96))
                     )
             )
-            .animation(effectiveReduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.86), value: activeSong?.videoId)
+            .animation(effectiveReduceMotion ? nil : .audenMorphSpring, value: activeSong?.videoId)
 
             trackActionIconsRow
         }
@@ -618,16 +637,17 @@ public struct NowPlayingSheetView: View {
     }
 
     private var artworkSkipGesture: some Gesture {
-        DragGesture(minimumDistance: 22)
+        DragGesture(minimumDistance: 28)
             .onChanged { value in
-                if abs(value.translation.width) > abs(value.translation.height) * 1.1 {
+                if abs(value.translation.width) > abs(value.translation.height) * 1.35 {
                     coverDragX = value.translation.width
                 }
             }
             .onEnded { value in
                 let dx = value.translation.width
+                let dy = abs(value.translation.height)
                 let predicted = value.predictedEndTranslation.width
-                if abs(dx) > abs(value.translation.height) * 1.1 && (abs(dx) > 58 || abs(predicted) > 140) {
+                if abs(dx) > dy * 1.35 && (abs(dx) > 68 || abs(predicted) > 155) {
                     AudenHaptics.light()
                     if dx < 0 {
                         skipDirection = 1
@@ -639,7 +659,7 @@ public struct NowPlayingSheetView: View {
                         player.previousTrack()
                     }
                 }
-                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) {
+                withAnimation(effectiveReduceMotion ? nil : .audenInteractiveSpring) {
                     coverDragX = 0
                 }
             }
@@ -738,6 +758,7 @@ public struct NowPlayingSheetView: View {
                 }
             }
             .frame(width: side, height: side)
+            .audenSpecularRim(cornerRadius: 14, opacity: 0.24)
             .audenPulseGlow(active: player.isPlaying && !effectiveReduceMotion, color: palette.accent, radius: 28)
             .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
         } else {
@@ -755,6 +776,7 @@ public struct NowPlayingSheetView: View {
                         .font(.system(size: 74, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.88))
                 )
+                .audenSpecularRim(cornerRadius: 14, opacity: 0.24)
                 .audenPulseGlow(active: player.isPlaying && !effectiveReduceMotion, color: palette.accent, radius: 26)
                 .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
         }
@@ -909,6 +931,7 @@ private struct PlayerScrubberView: View {
     @State private var scrubPosition: TimeInterval = 0
     @State private var syncedTime: TimeInterval = 0
     @State private var hitEdge = false
+    @State private var edgeOverscroll: CGFloat = 0
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || isScrubbing)) { _ in
@@ -930,6 +953,12 @@ private struct PlayerScrubberView: View {
                             .shadow(color: .white.opacity(isScrubbing ? 0.35 : 0), radius: 6)
                     }
                     .frame(height: 22)
+                    .scaleEffect(
+                        x: reduceMotion ? 1.0 : (1.0 + min(0.032, abs(edgeOverscroll) * 0.003)),
+                        y: isScrubbing ? 1.04 : 1.0,
+                        anchor: edgeOverscroll < 0 ? .trailing : .leading
+                    )
+                    .offset(x: reduceMotion ? 0 : edgeOverscroll * 0.35)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -937,6 +966,13 @@ private struct PlayerScrubberView: View {
                                 if !isScrubbing { AudenHaptics.selection() }
                                 isScrubbing = true
                                 let rawPct = value.location.x / max(1, geo.size.width)
+                                if rawPct < 0 {
+                                    edgeOverscroll = max(-10, CGFloat(rawPct) * 30)
+                                } else if rawPct > 1 {
+                                    edgeOverscroll = min(10, CGFloat(rawPct - 1) * 30)
+                                } else {
+                                    edgeOverscroll = 0
+                                }
                                 let atEdge = rawPct <= 0.004 || rawPct >= 0.996
                                 if atEdge && !hitEdge {
                                     hitEdge = true
@@ -953,6 +989,9 @@ private struct PlayerScrubberView: View {
                                 isScrubbing = false
                                 hitEdge = false
                                 syncedTime = target
+                                withAnimation(reduceMotion ? nil : .audenInteractiveSpring) {
+                                    edgeOverscroll = 0
+                                }
                                 player.seek(to: target)
                             }
                     )
@@ -1375,7 +1414,12 @@ private struct AppleMusicVolumeRow: View {
                             .shadow(color: .white.opacity(isDragging ? 0.35 : 0), radius: 6)
                     }
                     .frame(height: 22)
-                    .offset(x: reduceMotion ? 0 : edgeNudge)
+                    .scaleEffect(
+                        x: reduceMotion ? 1.0 : (1.0 + min(0.032, abs(edgeNudge) * 0.008)),
+                        y: isDragging ? 1.04 : 1.0,
+                        anchor: edgeNudge < 0 ? .trailing : .leading
+                    )
+                    .offset(x: reduceMotion ? 0 : edgeNudge * 0.65)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -1387,13 +1431,13 @@ private struct AppleMusicVolumeRow: View {
                                 }
                                 let raw = value.location.x / max(1, geo.size.width)
                                 if raw < 0 {
-                                    edgeNudge = max(-4, raw * 14)
+                                    edgeNudge = max(-5, raw * 16)
                                     if !hitEdge {
                                         hitEdge = true
                                         AudenHaptics.light()
                                     }
                                 } else if raw > 1 {
-                                    edgeNudge = min(4, (raw - 1) * 14)
+                                    edgeNudge = min(5, (raw - 1) * 16)
                                     if !hitEdge {
                                         hitEdge = true
                                         AudenHaptics.light()
@@ -1410,7 +1454,7 @@ private struct AppleMusicVolumeRow: View {
                                 isDragging = false
                                 controller.isDragging = false
                                 hitEdge = false
-                                withAnimation(reduceMotion ? nil : .audenSnappySpring) {
+                                withAnimation(reduceMotion ? nil : .audenInteractiveSpring) {
                                     edgeNudge = 0
                                 }
                             }
@@ -1450,11 +1494,14 @@ public struct QueueSheetView: View {
                 FullCoverBlurredBackdrop(
                     image: artworkController.image,
                     blurredImage: artworkController.blurredImage,
+                    appleMusicImage: artworkController.appleMusicBackdropImage,
                     palette: palette,
+                    seed: artworkController.seed,
                     topBandLuminance: artworkController.seed?.topBandLuminance,
                     isDark: true,
                     reduceAnimation: theme.reduceAnimation,
-                    isPlaying: false
+                    isPlaying: false,
+                    style: theme.playerBackdropStyle
                 )
 
                 List {

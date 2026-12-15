@@ -240,6 +240,7 @@ public final class ActiveLyricsController: ObservableObject {
     @Published public private(set) var isNativeWordSynced = false
     @Published public private(set) var isAutoEstimated = false
     @Published public private(set) var isAudioAligned = false
+    @Published public private(set) var isAudioAligning = false
 
     private var rawActiveResult: LyricsResult?
     private weak var boundPlayer: AudioPlayerEngine?
@@ -287,6 +288,14 @@ public final class ActiveLyricsController: ObservableObject {
                 self?.onTrackDurationUpdated(durationMs)
             }
             .store(in: &cancellables)
+
+        resolvedPlayer.$audioSourceReadyToken
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.resyncWithAudio()
+            }
+            .store(in: &cancellables)
     }
 
     public func onSongChanged(_ song: Song?) {
@@ -300,6 +309,7 @@ public final class ActiveLyricsController: ObservableObject {
         isNativeWordSynced = false
         isAutoEstimated = false
         isAudioAligned = false
+        isAudioAligning = false
 
         guard let song else {
             currentKey = nil
@@ -330,6 +340,7 @@ public final class ActiveLyricsController: ObservableObject {
 
     private func applyDisplayResult(_ raw: LyricsResult, durationOverrideMs: Int64? = nil) {
         audioAlignTask?.cancel()
+        isAudioAligning = false
         rawActiveResult = raw
         let trackDurationMs = max(durationOverrideMs ?? 0, currentTrackDurationMs())
         let display = LyricsRepository.enrichForDisplay(raw, trackDurationMs: trackDurationMs)
@@ -344,31 +355,37 @@ public final class ActiveLyricsController: ObservableObject {
         }
     }
 
-    /// Runs audio-driven vDSP vocal-energy & spectral-flux alignment asynchronously when local/cached audio is present.
+    /// Runs audio-driven vDSP vocal-energy, center-isolation & spectral-flux DP alignment when local or direct-stream audio is ready.
     public func resyncWithAudio() {
         audioAlignTask?.cancel()
+        isAudioAligning = false
         let player = boundPlayer ?? AudioPlayerEngine.shared
         guard let raw = rawActiveResult,
               !raw.isNativeWordSynced,
+              !isAudioAligned,
               let song = player.currentSong else {
             return
         }
         let key = currentKey ?? LyricsStore.key(for: song)
-        let audioURL = player.activeAudioFileURL(for: song.videoId)
+        let source = player.currentPlayableAudioSource(for: song.videoId)
+        let localURL = source.localURL
             ?? (song.localPath ?? song.localUri).flatMap { resolveLocalFileURL($0) }
             ?? DownloadManager.shared.localFileURL(forVideoId: song.videoId)
-        guard let audioURL else { return }
+        let stream = (localURL == nil) ? source.stream : nil
+        guard localURL != nil || (stream != nil && !(stream?.isHLS ?? true)) else { return }
 
+        isAudioAligning = true
         audioAlignTask = Task { [weak self] in
-            guard let aligned = await AudioLyricsAligner.shared.align(
+            let aligned = await AudioLyricsAligner.shared.align(
                 result: raw,
                 videoId: song.videoId,
-                audioURL: audioURL
-            ) else {
-                return
-            }
+                audioURL: localURL,
+                stream: stream
+            )
             await MainActor.run { [weak self] in
-                guard let self, !Task.isCancelled, self.currentKey == key else { return }
+                guard let self, self.currentKey == key else { return }
+                self.isAudioAligning = false
+                guard !Task.isCancelled, let aligned else { return }
                 self.lines = aligned.lines
                 self.isAutoEstimated = aligned.isAutoEstimated
                 self.isAudioAligned = true

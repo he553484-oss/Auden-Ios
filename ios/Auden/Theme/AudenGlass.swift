@@ -566,4 +566,53 @@ public extension View {
             self
         }
     }
+
+    /// Subtle horizontal carousel scroll depth (iOS 17+), identity fallback on iOS 16 or Reduce Motion.
+    @ViewBuilder
+    func audenScrollDepth(reduceMotion: Bool = false) -> some View {
+        if #available(iOS 17, *), !reduceMotion {
+            self.scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                content
+                    .scaleEffect(phase.isIdentity ? 1.0 : 0.955)
+                    .opacity(phase.isIdentity ? 1.0 : 0.86)
+                    .offset(y: phase.isIdentity ? 0 : 4)
+            }
+        } else {
+            self
+        }
+    }
+
+    /// Crisp Apple Music top-leading specular glass edge highlight.
+    func audenSpecularRim(cornerRadius: CGFloat = 14, opacity: Double = 0.22) -> some View {
+        self.overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(opacity),
+                            Color.white.opacity(opacity * 0.18),
+                            Color.white.opacity(opacity * 0.45)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        )
+    }
+}
+
+public extension Animation {
+    static var audenInteractiveSpring: Animation {
+        .spring(response: 0.34, dampingFraction: 0.78)
+    }
+
+    static var audenCoverSpring: Animation {
+        .spring(response: 0.52, dampingFraction: 0.74)
+    }
+
+    static var audenMorphSpring: Animation {
+        .spring(response: 0.44, dampingFraction: 0.85)
+    }
 }

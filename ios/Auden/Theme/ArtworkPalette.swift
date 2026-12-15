@@ -66,12 +66,20 @@ public struct ArtworkSeed: Equatable, Sendable {
     public let vibrant: RGBAColor
     public let edge: RGBAColor
     public let topBandLuminance: Double
+    public let meshColors: [RGBAColor]
 
-    public init(dominant: RGBAColor, vibrant: RGBAColor, edge: RGBAColor, topBandLuminance: Double) {
+    public init(
+        dominant: RGBAColor,
+        vibrant: RGBAColor,
+        edge: RGBAColor,
+        topBandLuminance: Double,
+        meshColors: [RGBAColor] = []
+    ) {
         self.dominant = dominant
         self.vibrant = vibrant
         self.edge = edge
         self.topBandLuminance = topBandLuminance
+        self.meshColors = meshColors
     }
 
     public func toPalette(isDark: Bool) -> ArtworkPalette {
@@ -125,6 +133,40 @@ public struct ArtworkSeed: Equatable, Sendable {
                 ).swiftUIColor,
                 divider: Color.black.opacity(0.10)
             )
+        }
+    }
+
+    /// Returns 6 calibrated cloud colors (deep anchor, 4 quadrant/chromatic clouds, luminous highlight)
+    /// tuned for Apple Music's 1:1 fluid backdrop while keeping white player controls crisp and readable.
+    public func appleMusicCloudColors(isDark: Bool) -> [Color] {
+        let anchors: [RGBAColor] = meshColors.isEmpty
+            ? [dominant, vibrant, edge, dominant, vibrant]
+            : meshColors
+        let padded = (0..<5).map { idx in anchors[idx % anchors.count] }
+
+        func tuned(_ source: RGBAColor, minL: Double, maxL: Double, satFloor: Double, satCeil: Double) -> Color {
+            source.withHsl(
+                saturation: { ArtworkColorMath.adaptedArtworkSaturation($0 * 1.18, minimum: satFloor, maximum: satCeil) },
+                lightness: { min(max($0, minL), maxL) }
+            ).swiftUIColor
+        }
+
+        if isDark {
+            let deepAnchor = tuned(dominant, minL: 0.12, maxL: 0.20, satFloor: 0.38, satCeil: 0.78)
+            let c0 = tuned(padded[0], minL: 0.22, maxL: 0.38, satFloor: 0.58, satCeil: 0.96)
+            let c1 = tuned(padded[1], minL: 0.24, maxL: 0.42, satFloor: 0.62, satCeil: 0.98)
+            let c2 = tuned(padded[2], minL: 0.18, maxL: 0.34, satFloor: 0.52, satCeil: 0.92)
+            let c3 = tuned(padded[3], minL: 0.20, maxL: 0.36, satFloor: 0.55, satCeil: 0.94)
+            let highlight = tuned(padded[4], minL: 0.32, maxL: 0.48, satFloor: 0.68, satCeil: 1.0)
+            return [deepAnchor, c0, c1, c2, c3, highlight]
+        } else {
+            let lightAnchor = tuned(dominant, minL: 0.84, maxL: 0.92, satFloor: 0.22, satCeil: 0.55)
+            let c0 = tuned(padded[0], minL: 0.68, maxL: 0.84, satFloor: 0.35, satCeil: 0.75)
+            let c1 = tuned(padded[1], minL: 0.64, maxL: 0.80, satFloor: 0.40, satCeil: 0.82)
+            let c2 = tuned(padded[2], minL: 0.72, maxL: 0.86, satFloor: 0.32, satCeil: 0.72)
+            let c3 = tuned(padded[3], minL: 0.70, maxL: 0.85, satFloor: 0.34, satCeil: 0.76)
+            let highlight = tuned(padded[4], minL: 0.58, maxL: 0.74, satFloor: 0.45, satCeil: 0.88)
+            return [lightAnchor, c0, c1, c2, c3, highlight]
         }
     }
 }
@@ -194,9 +236,16 @@ public enum ArtworkColorMath {
         var buckets: [Int: Bucket] = [:]
         buckets.reserveCapacity(128)
 
+        var quadRSum = [0, 0, 0, 0]
+        var quadGSum = [0, 0, 0, 0]
+        var quadBSum = [0, 0, 0, 0]
+        var quadCount = [0, 0, 0, 0]
+
         let topBandRows = max(1, Int(Double(height) * topBandRatio))
         let edgeBandRows = max(1, Int(Double(height) * edgeBandRatio))
         let edgeStartRow = max(0, height - edgeBandRows)
+        let midX = max(1, width / 2)
+        let midY = max(1, height / 2)
 
         var topLuminanceSum: Double = 0
         var topPixelCount = 0
@@ -225,6 +274,12 @@ public enum ArtworkColorMath {
                     g = buffer[offset + 1]
                     b = buffer[offset + 2]
                 }
+
+                let qIdx = (y >= midY ? 2 : 0) + (x >= midX ? 1 : 0)
+                quadRSum[qIdx] += Int(r)
+                quadGSum[qIdx] += Int(g)
+                quadBSum[qIdx] += Int(b)
+                quadCount[qIdx] += 1
 
                 if y < topBandRows {
                     topLuminanceSum += relativeLuminance(r: r, g: g, b: b)
@@ -276,6 +331,18 @@ public enum ArtworkColorMath {
             return lScore < rScore
         }?.color ?? dominant
 
+        // Pick a contrasting secondary vibrant swatch for Apple Music multi-color depth
+        let vHue = vibrant.toHSL().h
+        let secondaryVibrant = accentCandidates.max { lhs, rhs in
+            let lHsl = lhs.color.toHSL()
+            let rHsl = rhs.color.toHSL()
+            let lHueDist = min(abs(lHsl.h - vHue), 1.0 - abs(lHsl.h - vHue))
+            let rHueDist = min(abs(rHsl.h - vHue), 1.0 - abs(rHsl.h - vHue))
+            let lScore = lHsl.s * (0.4 + 1.6 * lHueDist) * sqrt(Double(lhs.count))
+            let rScore = rHsl.s * (0.4 + 1.6 * rHueDist) * sqrt(Double(rhs.count))
+            return lScore < rScore
+        }?.color ?? vibrant
+
         let edge: RGBAColor
         if edgePixelCount > 0 {
             edge = RGBAColor(
@@ -287,12 +354,24 @@ public enum ArtworkColorMath {
             edge = dominant
         }
 
+        let quadrants: [RGBAColor] = (0..<4).map { q in
+            let c = quadCount[q]
+            guard c > 0 else { return q.isMultiple(of: 2) ? dominant : vibrant }
+            return RGBAColor(
+                r: Double(quadRSum[q]) / Double(c) / 255.0,
+                g: Double(quadGSum[q]) / Double(c) / 255.0,
+                b: Double(quadBSum[q]) / Double(c) / 255.0
+            )
+        }
+        let meshColors = [quadrants[0], vibrant, quadrants[3], secondaryVibrant, edge]
+
         let topLuminance = topPixelCount > 0 ? topLuminanceSum / Double(topPixelCount) : 0
         return ArtworkSeed(
             dominant: dominant,
             vibrant: vibrant,
             edge: edge,
-            topBandLuminance: topLuminance
+            topBandLuminance: topLuminance,
+            meshColors: meshColors
         )
     }
 
@@ -304,7 +383,8 @@ public enum ArtworkColorMath {
             dominant: keyColors.background,
             vibrant: keyColors.accent,
             edge: keyColors.background,
-            topBandLuminance: relativeLuminance(r: r, g: g, b: b)
+            topBandLuminance: relativeLuminance(r: r, g: g, b: b),
+            meshColors: [keyColors.background, keyColors.accent, keyColors.background, keyColors.accent, keyColors.background]
         )
     }
 }

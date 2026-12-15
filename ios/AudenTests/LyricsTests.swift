@@ -503,4 +503,108 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(reduced.stop1, reduced.stop2, accuracy: 0.0001)
         XCTAssertEqual(reduced.stop1, 0.5, accuracy: 0.0001)
     }
+
+    func testStanzaAwarePlainAlignerPlacesChorusAfterInstrumentalBreak() {
+        let fps = 50.0
+        let totalFrames = 24 * 50
+        var energy = [Float](repeating: 0.02, count: totalFrames)
+        var onsets = [Float](repeating: 0.02, count: totalFrames)
+        // Island 0 (Verse 1): 1.5s .. 6.5s
+        for f in 75..<325 { energy[f] = 0.78 }
+        onsets[75] = 0.9; onsets[195] = 0.85
+        // Long instrumental solo 6.5s .. 13.0s
+        // Island 1 (Chorus): 13.0s .. 21.0s
+        for f in 650..<1050 { energy[f] = 0.88 }
+        onsets[650] = 0.95; onsets[850] = 0.90
+
+        let envelope = VocalEnvelope(
+            frameRate: fps,
+            durationMs: 24_000,
+            vocalEnergy: energy,
+            onsetStrength: onsets,
+            vocalConfidence: [Float](repeating: 0.9, count: totalFrames),
+            adaptiveThreshold: 0.18
+        )
+
+        let plainLines = [
+            LyricLine(id: 0, timeMs: 0, text: "Primer verso suave"),
+            LyricLine(id: 1, timeMs: 0, text: "Segundo verso largo"),
+            LyricLine(id: 2, timeMs: 0, text: ""),
+            LyricLine(id: 3, timeMs: 0, text: "Coro fuerte que entra después"),
+            LyricLine(id: 4, timeMs: 0, text: "Final del coro cantado")
+        ]
+        let aligned = AudioLyricsAligner.alignPlainLyrics(plainLines, envelope: envelope).filter { !$0.isGap }
+        XCTAssertEqual(aligned.count, 4)
+        XCTAssertLessThan(aligned[1].timeMs, 7_000)
+        XCTAssertGreaterThanOrEqual(aligned[2].timeMs, 12_500)
+        XCTAssertLessThan(aligned[2].timeMs, aligned[3].timeMs)
+    }
+
+    func testMonotonicDPWordAlignerSnapsAcrossSyncopatedPause() {
+        let fps = 50.0
+        let totalFrames = 10 * 50
+        var energy = [Float](repeating: 0.04, count: totalFrames)
+        var onsets = [Float](repeating: 0.02, count: totalFrames)
+        // Line from 1000ms to 4200ms: words "Espera", "silencio", "y", "canta"
+        for f in 50..<95 { energy[f] = 0.85 }      // word 0
+        for f in 100..<140 { energy[f] = 0.82 }    // word 1 at 2000ms
+        onsets[100] = 0.95
+        // Dip/pause at 2800..3100ms, then strong vocal attack at 3200ms (frame 160) for words 2+3
+        for f in 141..<159 { energy[f] = 0.05 }
+        for f in 160..<205 { energy[f] = 0.92 }
+        onsets[160] = 0.98
+        onsets[178] = 0.88
+
+        let envelope = VocalEnvelope(
+            frameRate: fps,
+            durationMs: 10_000,
+            vocalEnergy: energy,
+            onsetStrength: onsets,
+            vocalConfidence: [Float](repeating: 0.92, count: totalFrames),
+            adaptiveThreshold: 0.16
+        )
+
+        let synced = [
+            LyricLine(id: 0, timeMs: 1_000, text: "Espera silencio ya canta"),
+            LyricLine(id: 1, timeMs: 5_000, text: "Otra línea")
+        ]
+        let aligned = AudioLyricsAligner.alignLineWords(synced, envelope: envelope)
+        let words = aligned[0].words
+        XCTAssertEqual(words.count, 4)
+        // Strictly monotonic & multi-syllable words retain valid syllable subdivisions
+        for i in 1..<words.count {
+            XCTAssertGreaterThanOrEqual(words[i].startMs, words[i - 1].startMs + 70)
+            XCTAssertGreaterThan(words[i].endMs, words[i].startMs)
+        }
+        XCTAssertGreaterThanOrEqual(words[0].syllables.count, 2)
+    }
+
+    func testComputeEnvelopeFromPCMIsolatesCenterVocalVsWideStereoSide() {
+        let sr = 16_000.0
+        let totalSamples = Int(sr * 3.0) // 3 seconds
+        var mid = [Float](repeating: 0, count: totalSamples)
+        var side = [Float](repeating: 0, count: totalSamples)
+
+        // First 1.2s: wide stereo side synth (high side energy, lower mid) -> suppressed vocal score
+        // 1.5s .. 2.7s: strong center 1.1 kHz vocal tone in mid only (side ~ 0) -> high vocal score
+        for i in 0..<totalSamples {
+            let t = Double(i) / sr
+            if t < 1.2 {
+                let sVal = Float(0.75 * sin(2.0 * Double.pi * 1100.0 * t))
+                side[i] = sVal
+                mid[i] = sVal * 0.25
+            } else if t >= 1.5 && t <= 2.7 {
+                mid[i] = Float(0.80 * sin(2.0 * Double.pi * 1100.0 * t))
+                side[i] = 0.0
+            }
+        }
+
+        let env = AudioLyricsAligner.computeEnvelopeFromPCM(mid: mid, side: side)
+        XCTAssertNotNil(env)
+        guard let env else { return }
+        let wideFrame = env.frameIndex(forMs: 600)
+        let centerFrame = env.frameIndex(forMs: 2_100)
+        XCTAssertGreaterThan(env.vocalEnergy[centerFrame], env.vocalEnergy[wideFrame] * 1.4)
+        XCTAssertGreaterThan(env.confidence(at: centerFrame), env.confidence(at: wideFrame))
+    }
 }

@@ -914,11 +914,14 @@ public struct ReleaseDetailPreviewView: View {
             FullCoverBlurredBackdrop(
                 image: artworkController.image,
                 blurredImage: artworkController.blurredImage,
+                appleMusicImage: artworkController.appleMusicBackdropImage,
                 palette: palette,
+                seed: artworkController.seed,
                 topBandLuminance: artworkController.seed?.topBandLuminance,
                 isDark: isDark,
                 reduceAnimation: theme.reduceAnimation,
-                isPlaying: false
+                isPlaying: false,
+                style: theme.playerBackdropStyle
             )
 
             ScrollView {
@@ -1087,34 +1090,68 @@ public struct SettingsSectionView: View {
         case .appearance:
             Form {
                 Section {
-                    HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(LinearGradient(colors: [accent, accent.opacity(0.45), .black.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 48, height: 48)
-                            .overlay(Image(systemName: "music.note").foregroundStyle(.white))
-                            .audenPulseGlow(active: true, color: accent, radius: 10)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Auden · Estilo Apple Music")
-                                .audenFont(.titleMedium)
-                                .foregroundStyle(colors.onBackground)
-                            Text("\(theme.typography.displayName) · \(theme.accent.displayName)")
-                                .audenFont(.labelSmall)
-                                .foregroundStyle(colors.onSurfaceVariant)
+                    ZStack {
+                        FullCoverBlurredBackdrop(
+                            image: nil,
+                            blurredImage: nil,
+                            appleMusicImage: nil,
+                            palette: ArtworkPalette.fallback(isDark: isDark, accent: accent),
+                            seed: ArtworkSeed(
+                                dominant: RGBAColor(r: 0.24, g: 0.14, b: 0.56),
+                                vibrant: RGBAColor(r: 0.96, g: 0.26, b: 0.45),
+                                edge: RGBAColor(r: 0.12, g: 0.44, b: 0.86),
+                                topBandLuminance: isDark ? 0.22 : 0.72,
+                                meshColors: [
+                                    RGBAColor(r: 0.96, g: 0.26, b: 0.45),
+                                    RGBAColor(r: 0.25, g: 0.46, b: 0.94),
+                                    RGBAColor(r: 0.64, g: 0.22, b: 0.84),
+                                    RGBAColor(r: 0.16, g: 0.74, b: 0.80)
+                                ]
+                            ),
+                            topBandLuminance: isDark ? 0.22 : 0.72,
+                            isDark: isDark,
+                            reduceAnimation: theme.reduceAnimation,
+                            isPlaying: true,
+                            style: theme.playerBackdropStyle
+                        )
+
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(LinearGradient(colors: [accent, accent.opacity(0.45), .black.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 48, height: 48)
+                                .overlay(Image(systemName: "music.note").foregroundStyle(.white))
+                                .audenSpecularRim(cornerRadius: 10, opacity: 0.26)
+                                .audenPulseGlow(active: true, color: accent, radius: 10)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Auden · Estilo Apple Music")
+                                    .audenFont(.titleMedium)
+                                    .foregroundStyle(isDark ? .white : colors.onBackground)
+                                Text("\(theme.playerBackdropStyle.displayName) · \(theme.typography.displayName) · \(theme.accent.displayName)")
+                                    .audenFont(.labelSmall)
+                                    .foregroundStyle(isDark ? .white.opacity(0.78) : colors.onSurfaceVariant)
+                            }
+                            Spacer()
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(accent, in: Circle())
+                                .audenSpecularRim(cornerRadius: 15, opacity: 0.28)
                         }
-                        Spacer()
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(accent, in: Circle())
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
                     }
-                    .padding(.vertical, 4)
+                    .frame(height: 82)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .audenSpecularRim(cornerRadius: 16, opacity: 0.20)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
                     .animation(.audenAppleSpring, value: theme.accent)
+                    .animation(.audenAppleSpring, value: theme.playerBackdropStyle)
                     .animation(.audenSnappySpring, value: theme.typography)
                 } header: {
                     Text("Vista previa")
                 }
-                .listRowBackground(colors.surface)
+                .listRowBackground(Color.clear)
 
                 Section("Tema") {
                     Picker("Modo", selection: $theme.mode.animation(.audenAppleSpring)) {
@@ -1123,6 +1160,22 @@ public struct SettingsSectionView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Fondo del reproductor")
+                            .audenFont(.bodyMedium)
+                            .foregroundStyle(colors.onBackground)
+                        Picker("Fondo del reproductor", selection: $theme.playerBackdropStyle.animation(.audenAppleSpring)) {
+                            ForEach(PlayerBackdropStyle.allCases) { style in
+                                Text(style.displayName).tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(theme.playerBackdropStyle.subtitle)
+                            .audenFont(.labelSmall)
+                            .foregroundStyle(colors.onSurfaceVariant)
+                    }
+                    .padding(.vertical, 2)
 
                     Picker("Tipografía", selection: $theme.typography) {
                         ForEach(AppTypographyMode.allCases) { mode in

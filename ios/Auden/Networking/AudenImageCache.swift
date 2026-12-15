@@ -120,4 +120,36 @@ public final class AudenImageCache: @unchecked Sendable {
         }
         return UIImage(cgImage: cgOut)
     }
+
+    /// Pre-computes Apple Music's creamy luminous color-field backdrop (boosted vibrance + wide Gaussian diffusion).
+    public static func makeAppleMusicBackdrop(from image: UIImage) -> UIImage {
+        let size = CGSize(width: 96, height: 96)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgInput = small.cgImage else { return small }
+        let ciInput = CIImage(cgImage: cgInput)
+        let boosted: CIImage
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ciInput, forKey: kCIInputImageKey)
+            controls.setValue(1.58, forKey: kCIInputSaturationKey)
+            controls.setValue(1.10, forKey: kCIInputContrastKey)
+            controls.setValue(-0.04, forKey: kCIInputBrightnessKey)
+            boosted = controls.outputImage ?? ciInput
+        } else {
+            boosted = ciInput
+        }
+        let clamped = boosted.clampedToExtent()
+        guard let blur = CIFilter(name: "CIGaussianBlur") else { return small }
+        blur.setValue(clamped, forKey: kCIInputImageKey)
+        blur.setValue(38.0, forKey: kCIInputRadiusKey)
+        guard let output = blur.outputImage,
+              let cgOut = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
+            return small
+        }
+        return UIImage(cgImage: cgOut)
+    }
 }
