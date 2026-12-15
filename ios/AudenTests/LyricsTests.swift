@@ -704,16 +704,22 @@ final class LyricsTests: XCTestCase {
 
         let aligned = AudioLyricsAligner.alignPlainLyrics(plainLines, envelope: envelope)
             .filter { !$0.isGap }
-        XCTAssertEqual(aligned.count, 14)
+        XCTAssertEqual(aligned.count, 18)
+        let headers = aligned.filter { isGeniusSectionHeader($0.text) }
+        let singable = aligned.filter { !isGeniusSectionHeader($0.text) }
+        XCTAssertEqual(headers.count, 4)
+        XCTAssertEqual(singable.count, 14)
 
-        // Must skip 15s intro and reach final chorus cleanly (> 120s), not compress into ~30s
-        XCTAssertGreaterThanOrEqual(aligned.first?.timeMs ?? 0, 14_000)
-        XCTAssertGreaterThanOrEqual(aligned.last?.timeMs ?? 0, 125_000)
+        // Must skip 15s intro, skip 74-96s guitar solo (Verse 2 line 7), and reach final chorus cleanly (> 125s)
+        XCTAssertGreaterThanOrEqual(singable.first?.timeMs ?? 0, 14_000)
+        XCTAssertGreaterThanOrEqual(singable[7].timeMs, 94_000)
+        XCTAssertGreaterThanOrEqual(singable.last?.timeMs ?? 0, 125_000)
 
         for i in 1..<aligned.count {
             XCTAssertGreaterThan(aligned[i].timeMs, aligned[i - 1].timeMs)
         }
-        XCTAssertTrue(aligned.allSatisfy { !$0.words.isEmpty })
+        XCTAssertTrue(singable.allSatisfy { !$0.words.isEmpty })
+        XCTAssertTrue(headers.allSatisfy { $0.words.isEmpty })
     }
 
     func testWordAlignerRespectsOnsetMicroRefinementAndMidLineBreathPause() {
