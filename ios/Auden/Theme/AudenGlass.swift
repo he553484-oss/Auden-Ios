@@ -645,6 +645,7 @@ public struct AudenReactiveAuraModifier: ViewModifier {
     public let baseRadius: CGFloat
     public let reduceMotion: Bool
 
+    @MainActor
     public func body(content: Content) -> some View {
         if active && reactive && !reduceMotion {
             TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: false)) { _ in

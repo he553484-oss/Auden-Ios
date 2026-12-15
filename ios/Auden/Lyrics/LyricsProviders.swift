@@ -1031,9 +1031,15 @@ public enum GeniusProvider {
 
     private static func stripBalancedDivs(in html: String, marker: String) -> String {
         var result = html
-        while let markerRange = result.range(of: marker, options: .caseInsensitive),
-              let openStart = result.range(of: "<div", options: [.backwards, .caseInsensitive], range: result.startIndex..<markerRange.lowerBound),
-              let openEnd = result.range(of: ">", range: markerRange.upperBound..<result.endIndex) {
+        var searchStart = result.startIndex
+        while searchStart < result.endIndex,
+              let markerRange = result.range(of: marker, options: .caseInsensitive, range: searchStart..<result.endIndex) {
+            guard let openStart = result.range(of: "<div", options: [.backwards, .caseInsensitive], range: result.startIndex..<markerRange.lowerBound),
+                  !result[openStart.upperBound..<markerRange.lowerBound].contains(">"),
+                  let openEnd = result.range(of: ">", range: markerRange.upperBound..<result.endIndex) else {
+                searchStart = markerRange.upperBound
+                continue
+            }
             var depth = 1
             var cursor = openEnd.upperBound
             var closeEnd = result.endIndex
@@ -1054,7 +1060,9 @@ public enum GeniusProvider {
                     break
                 }
             }
+            let resumeOffset = result.distance(from: result.startIndex, to: openStart.lowerBound)
             result.removeSubrange(openStart.lowerBound..<closeEnd)
+            searchStart = result.index(result.startIndex, offsetBy: min(resumeOffset, result.count))
         }
         return result
     }

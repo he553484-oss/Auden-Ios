@@ -107,6 +107,7 @@ final class ArtworkPaletteTests: XCTestCase {
         XCTAssertEqual(PlayerBackdropStyle.classic.displayName, "Normal (Clásico)")
     }
 
+    @MainActor
     func testThemeSettingsReactiveBackdropPreferencePersistence() throws {
         let suiteName = "auden.test.reactive.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
