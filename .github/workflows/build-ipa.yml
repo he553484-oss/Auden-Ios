@@ -7,6 +7,10 @@ on:
         description: Release tag (e.g. ios-v1.0.0)
         required: false
         default: ios-latest
+      runner:
+        description: macOS runner label (e.g. macos-26-intel or macos-15-intel)
+        required: false
+        default: macos-26-intel
 
 permissions:
   contents: write
@@ -14,7 +18,7 @@ permissions:
 jobs:
   build-ipa:
     name: Archive & Package Unsigned IPA
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@v4
 
