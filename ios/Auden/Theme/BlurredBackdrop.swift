@@ -246,6 +246,7 @@ public final class ArtworkController: ObservableObject {
 
 /// Full-cover backdrop supporting 1:1 Apple Music fluid mesh/bloom (`style == .appleMusic`)
 /// and the classic blurred backdrop (`style == .classic`).
+@MainActor
 public struct FullCoverBlurredBackdrop: View {
     public let image: UIImage?
     public let blurredImage: UIImage?
@@ -257,6 +258,9 @@ public struct FullCoverBlurredBackdrop: View {
     public let reduceAnimation: Bool
     public let isPlaying: Bool
     public let style: PlayerBackdropStyle
+    public let reactive: Bool
+    public let trackId: String?
+    public let player: AudioPlayerEngine?
 
     public init(
         image: UIImage?,
@@ -268,7 +272,10 @@ public struct FullCoverBlurredBackdrop: View {
         isDark: Bool,
         reduceAnimation: Bool,
         isPlaying: Bool = true,
-        style: PlayerBackdropStyle = .appleMusic
+        style: PlayerBackdropStyle = .appleMusic,
+        reactive: Bool = false,
+        trackId: String? = nil,
+        player: AudioPlayerEngine? = nil
     ) {
         self.image = image
         self.blurredImage = blurredImage
@@ -280,6 +287,9 @@ public struct FullCoverBlurredBackdrop: View {
         self.reduceAnimation = reduceAnimation
         self.isPlaying = isPlaying
         self.style = style
+        self.reactive = reactive
+        self.trackId = trackId
+        self.player = player
     }
 
     public var body: some View {
@@ -291,7 +301,8 @@ public struct FullCoverBlurredBackdrop: View {
             }
         }
         .ignoresSafeArea()
-        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.48), value: palette)
+        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.56), value: palette)
+        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.72), value: trackId)
         .animation(reduceAnimation ? nil : .easeInOut(duration: 0.42), value: style)
     }
 
@@ -313,37 +324,38 @@ public struct FullCoverBlurredBackdrop: View {
     private var appleMusicBackdropLayer: some View {
         let clouds = resolvedCloudColors
         let activeImage = appleMusicImage ?? blurredImage
+        let isReactivePlaying = reactive && isPlaying && !reduceAnimation
+        let fpsInterval = isReactivePlaying ? (1.0 / 30.0) : (1.0 / 20.0)
+
         ZStack {
             clouds[0]
 
-            if let activeImage {
-                appleMusicBloomLayers(image: activeImage)
-            } else if let image {
-                GeometryReader { proxy in
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width * 1.24, height: proxy.size.height * 1.24)
-                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        .blur(radius: 36, opaque: true)
-                        .saturation(isDark ? 1.50 : 1.18)
-                        .opacity(isDark ? 0.72 : 0.46)
-                }
-                .clipped()
+            TimelineView(.animation(minimumInterval: fpsInterval, paused: reduceAnimation || !isPlaying)) { ctx in
+                let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.28
+                let snap: AudioEnergySnapshot = isReactivePlaying
+                    ? AudioReactivityMonitor.shared.sample(
+                        videoId: trackId,
+                        atSeconds: (player ?? AudioPlayerEngine.shared).livePositionSeconds(),
+                        isPlaying: true,
+                        enabled: true
+                    )
+                    : .idle
+                appleMusicFluidField(activeImage: activeImage, clouds: clouds, time: t, snap: snap)
             }
 
-            if #available(iOS 18, *) {
-                appleMusicMeshLayer(clouds: clouds)
-            } else {
-                appleMusicRadialFallback(clouds: clouds)
-            }
+            // Anti-banding OLED micro-grain overlay
+            Image(uiImage: AudenImageCache.antiBandingGrainImage)
+                .resizable(resizingMode: .tile)
+                .opacity(0.026)
+                .blendMode(.overlay)
+                .allowsHitTesting(false)
 
             // Soft vignette keeping luminous center/top Apple Music glow alive without dark muddiness
             LinearGradient(
                 stops: [
-                    .init(color: clouds[0].opacity(isDark ? 0.08 : 0.14), location: 0.0),
-                    .init(color: clouds[0].opacity(isDark ? 0.14 : 0.22), location: 0.48),
-                    .init(color: clouds[0].opacity(isDark ? 0.36 : 0.42), location: 1.0)
+                    .init(color: clouds[0].opacity(isDark ? 0.06 : 0.12), location: 0.0),
+                    .init(color: clouds[0].opacity(isDark ? 0.14 : 0.22), location: 0.50),
+                    .init(color: clouds[0].opacity(isDark ? 0.34 : 0.40), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -353,7 +365,7 @@ public struct FullCoverBlurredBackdrop: View {
             LinearGradient(
                 colors: [
                     (isDark ? Color.black : Color.white)
-                        .opacity(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: topBandLuminance) * (isDark ? 0.44 : 0.22)),
+                        .opacity(ArtworkColorMath.topBandScrimAlpha(artworkLuminance: topBandLuminance) * (isDark ? 0.42 : 0.22)),
                     .clear
                 ],
                 startPoint: .top,
@@ -363,117 +375,175 @@ public struct FullCoverBlurredBackdrop: View {
     }
 
     @ViewBuilder
-    private func appleMusicBloomLayers(image: UIImage) -> some View {
-        GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
-                let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.26
-                let dx1 = CGFloat(sin(t * 0.91) * 34.0)
-                let dy1 = CGFloat(cos(t * 0.71) * 30.0)
-                let s1 = CGFloat(1.30 + 0.09 * sin(t * 0.53))
-                let dx2 = CGFloat(cos(t * 0.83) * 38.0)
-                let dy2 = CGFloat(sin(t * 0.59) * 34.0)
-                let s2 = CGFloat(1.36 + 0.08 * cos(t * 0.47))
-                let rot1 = Angle.degrees(reduceAnimation ? 0 : sin(t * 0.37) * 14.0)
-                let rot2 = Angle.degrees(reduceAnimation ? 0 : cos(t * 0.31) * -18.0)
-
-                ZStack {
+    private func appleMusicFluidField(
+        activeImage: UIImage?,
+        clouds: [Color],
+        time: TimeInterval,
+        snap: AudioEnergySnapshot
+    ) -> some View {
+        ZStack {
+            if let activeImage {
+                appleMusicPainterlyCoverLayers(image: activeImage, t: time, snap: snap)
+            } else if let image {
+                GeometryReader { proxy in
                     Image(uiImage: image)
                         .resizable()
-                        .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width * s1, height: proxy.size.height * s1)
-                        .rotationEffect(rot1)
-                        .position(x: proxy.size.width / 2 + dx1, y: proxy.size.height / 2 + dy1)
-                        .saturation(isDark ? 1.54 : 1.24)
-                        .opacity(isDark ? 0.78 : 0.48)
-
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width * s2, height: proxy.size.height * s2)
-                        .rotationEffect(rot2)
-                        .position(x: proxy.size.width / 2 + dx2, y: proxy.size.height / 2 + dy2)
-                        .saturation(isDark ? 1.62 : 1.28)
-                        .blendMode(.softLight)
-                        .opacity(isDark ? 0.56 : 0.36)
+                        .frame(width: proxy.size.width * 1.32, height: proxy.size.height * 1.32)
+                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                        .blur(radius: 34, opaque: true)
+                        .saturation(isDark ? 1.56 : 1.22)
+                        .opacity(isDark ? 0.74 : 0.48)
                 }
+                .clipped()
+            }
+
+            if #available(iOS 18, *) {
+                appleMusicMeshLayer(clouds: clouds, t: time * 1.45, snap: snap)
+            } else {
+                appleMusicRadialFallback(clouds: clouds, t: time * 1.35, snap: snap)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func appleMusicPainterlyCoverLayers(image: UIImage, t: TimeInterval, snap: AudioEnergySnapshot) -> some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let bassScale = CGFloat(snap.bass * 0.11)
+            let beatScale = CGFloat(snap.beatPulse * 0.10)
+            let midScale = CGFloat(snap.mid * 0.08)
+
+            let s1 = CGFloat(1.42 + 0.09 * sin(t * 0.53)) + bassScale
+            let dx1 = CGFloat(sin(t * 0.91) * 38.0)
+            let dy1 = CGFloat(cos(t * 0.71) * 34.0)
+            let rot1 = Angle.degrees(reduceAnimation ? 0 : sin(t * 0.37) * 16.0)
+
+            let s2 = CGFloat(1.56 + 0.09 * cos(t * 0.47)) + beatScale
+            let dx2 = CGFloat(cos(t * 0.83) * 44.0)
+            let dy2 = CGFloat(sin(t * 0.59) * 38.0)
+            let rot2 = Angle.degrees(reduceAnimation ? 0 : cos(t * 0.31) * -22.0)
+
+            let s3 = CGFloat(1.70 + 0.08 * sin(t * 0.61)) + midScale
+            let dx3 = CGFloat(sin(t * 0.67 + 1.1) * 36.0)
+            let dy3 = CGFloat(cos(t * 0.79 + 0.7) * 42.0)
+            let rot3 = Angle.degrees(reduceAnimation ? 0 : sin(t * 0.29 + 0.8) * 18.0)
+
+            ZStack {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: w * s1, height: h * s1)
+                    .rotationEffect(rot1)
+                    .position(x: w / 2 + dx1, y: h / 2 + dy1)
+                    .saturation(isDark ? 1.56 : 1.24)
+                    .opacity(isDark ? 0.78 : 0.48)
+
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: w * s2, height: h * s2)
+                    .rotationEffect(rot2)
+                    .position(x: w / 2 + dx2, y: h / 2 + dy2)
+                    .saturation(isDark ? 1.72 : 1.32)
+                    .blendMode(isDark ? .screen : .softLight)
+                    .opacity((isDark ? 0.42 : 0.34) + Double(snap.energy) * 0.18)
+
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: w * s3, height: h * s3)
+                    .rotationEffect(rot3)
+                    .position(x: w / 2 + dx3, y: h / 2 + dy3)
+                    .saturation(isDark ? 1.64 : 1.28)
+                    .blendMode(.softLight)
+                    .opacity((isDark ? 0.54 : 0.36) + Double(snap.treble) * 0.14)
             }
         }
         .clipped()
-        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.6), value: image)
+        .animation(reduceAnimation ? nil : .easeInOut(duration: 0.72), value: image)
     }
 
     @available(iOS 18, *)
     @ViewBuilder
-    private func appleMusicMeshLayer(clouds: [Color]) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
-            let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.42
-            let ax = Float(sin(t) * 0.16)
-            let ay = Float(cos(t * 0.83) * 0.15)
-            let bx = Float(cos(t * 0.71) * 0.16)
-            let by = Float(sin(t * 1.13) * 0.15)
-            let cx = Float(sin(t * 0.63 + 1.4) * 0.15)
-            let cy = Float(cos(t * 0.91 + 0.8) * 0.16)
-            let dx = Float(cos(t * 0.87 + 2.1) * 0.16)
-            let dy = Float(sin(t * 0.73 + 1.9) * 0.15)
+    private func appleMusicMeshLayer(clouds: [Color], t: TimeInterval, snap: AudioEnergySnapshot) -> some View {
+        let orbit = 0.15 + Double(snap.bass * 0.065 + snap.beatPulse * 0.045)
+        let ax = Float(sin(t) * orbit)
+        let ay = Float(cos(t * 0.83) * orbit)
+        let bx = Float(cos(t * 0.71) * orbit)
+        let by = Float(sin(t * 1.13) * orbit)
+        let cx = Float(sin(t * 0.63 + 1.4) * orbit)
+        let cy = Float(cos(t * 0.91 + 0.8) * orbit)
+        let dx = Float(cos(t * 0.87 + 2.1) * orbit)
+        let dy = Float(sin(t * 0.73 + 1.9) * orbit)
+        let edgeBreath = Float(sin(t * 0.55) * (0.04 + Double(snap.mid) * 0.05))
 
-            MeshGradient(
-                width: 4,
-                height: 4,
-                points: [
-                    [0.0, 0.0], [0.33, 0.0], [0.67, 0.0], [1.0, 0.0],
-                    [0.0, 0.33], [0.34 + ax, 0.34 + ay], [0.66 + bx, 0.33 + by], [1.0, 0.33],
-                    [0.0, 0.67], [0.33 + cx, 0.66 + cy], [0.67 + dx, 0.67 + dy], [1.0, 0.67],
-                    [0.0, 1.0], [0.33, 1.0], [0.67, 1.0], [1.0, 1.0]
-                ],
-                colors: [
-                    clouds[1], clouds[2], clouds[5], clouds[1],
-                    clouds[3], clouds[5], clouds[1], clouds[2],
-                    clouds[0], clouds[2], clouds[4], clouds[3],
-                    clouds[0], clouds[3], clouds[0], clouds[4]
-                ]
-            )
-            .opacity(isDark ? 0.72 : 0.52)
-        }
+        MeshGradient(
+            width: 4,
+            height: 4,
+            points: [
+                [0.0, 0.0], [max(0.1, min(0.55, 0.33 + edgeBreath)), 0.0], [max(0.45, min(0.9, 0.67 - edgeBreath)), 0.0], [1.0, 0.0],
+                [0.0, 0.33], [0.34 + ax, 0.34 + ay], [0.66 + bx, 0.33 + by], [1.0, 0.33],
+                [0.0, 0.67], [0.33 + cx, 0.66 + cy], [0.67 + dx, 0.67 + dy], [1.0, 0.67],
+                [0.0, 1.0], [0.33, 1.0], [0.67, 1.0], [1.0, 1.0]
+            ],
+            colors: [
+                clouds[1], clouds[2], clouds[5], clouds[1],
+                clouds[3], clouds[5], clouds[1], clouds[2],
+                clouds[0], clouds[2], clouds[4], clouds[3],
+                clouds[0], clouds[3], clouds[0], clouds[4]
+            ]
+        )
+        .saturation(1.0 + Double(snap.beatPulse * 0.24))
+        .brightness(isDark ? Double(snap.beatPulse * 0.045) : 0.0)
+        .opacity((isDark ? 0.72 : 0.52) + Double(snap.energy * 0.16))
     }
 
     @ViewBuilder
-    private func appleMusicRadialFallback(clouds: [Color]) -> some View {
+    private func appleMusicRadialFallback(clouds: [Color], t: TimeInterval, snap: AudioEnergySnapshot) -> some View {
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceAnimation || !isPlaying)) { ctx in
-                let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.38
-                let w = proxy.size.width
-                let h = proxy.size.height
-                ZStack {
-                    RadialGradient(
-                        colors: [clouds[1].opacity(0.85), .clear],
-                        center: UnitPoint(x: 0.25 + 0.18 * sin(t), y: 0.22 + 0.14 * cos(t * 0.8)),
-                        startRadius: 12,
-                        endRadius: w * 0.85
-                    )
-                    RadialGradient(
-                        colors: [clouds[5].opacity(0.75), .clear],
-                        center: UnitPoint(x: 0.78 + 0.16 * cos(t * 0.7), y: 0.34 + 0.16 * sin(t * 0.9)),
-                        startRadius: 12,
-                        endRadius: w * 0.82
-                    )
-                    RadialGradient(
-                        colors: [clouds[2].opacity(0.72), .clear],
-                        center: UnitPoint(x: 0.30 + 0.18 * cos(t * 0.6), y: 0.70 + 0.14 * sin(t * 0.75)),
-                        startRadius: 10,
-                        endRadius: max(w, h) * 0.55
-                    )
-                    RadialGradient(
-                        colors: [clouds[4].opacity(0.68), .clear],
-                        center: UnitPoint(x: 0.72 + 0.16 * sin(t * 0.85), y: 0.78 + 0.12 * cos(t * 0.65)),
-                        startRadius: 10,
-                        endRadius: max(w, h) * 0.52
-                    )
-                }
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let rScale = CGFloat(1.0 + snap.bass * 0.14 + snap.beatPulse * 0.12)
+            ZStack {
+                RadialGradient(
+                    colors: [clouds[1].opacity(0.86), .clear],
+                    center: UnitPoint(x: 0.25 + 0.18 * sin(t), y: 0.22 + 0.14 * cos(t * 0.8)),
+                    startRadius: 12,
+                    endRadius: w * 0.85 * rScale
+                )
+                RadialGradient(
+                    colors: [clouds[5].opacity(0.76), .clear],
+                    center: UnitPoint(x: 0.78 + 0.16 * cos(t * 0.7), y: 0.34 + 0.16 * sin(t * 0.9)),
+                    startRadius: 12,
+                    endRadius: w * 0.82 * rScale
+                )
+                RadialGradient(
+                    colors: [clouds[2].opacity(0.74), .clear],
+                    center: UnitPoint(x: 0.30 + 0.18 * cos(t * 0.6), y: 0.70 + 0.14 * sin(t * 0.75)),
+                    startRadius: 10,
+                    endRadius: max(w, h) * 0.56 * rScale
+                )
+                RadialGradient(
+                    colors: [clouds[4].opacity(0.70), .clear],
+                    center: UnitPoint(x: 0.72 + 0.16 * sin(t * 0.85), y: 0.78 + 0.12 * cos(t * 0.65)),
+                    startRadius: 10,
+                    endRadius: max(w, h) * 0.52 * rScale
+                )
+                RadialGradient(
+                    colors: [clouds[3].opacity(0.54 + Double(snap.mid) * 0.24), .clear],
+                    center: UnitPoint(x: 0.50 + 0.14 * sin(t * 0.5), y: 0.48 + 0.12 * cos(t * 0.55)),
+                    startRadius: 8,
+                    endRadius: w * 0.72 * rScale
+                )
             }
         }
-        .opacity(isDark ? 0.76 : 0.56)
+        .saturation(1.0 + Double(snap.beatPulse * 0.22))
+        .opacity((isDark ? 0.76 : 0.56) + Double(snap.energy * 0.14))
     }
 
     @ViewBuilder

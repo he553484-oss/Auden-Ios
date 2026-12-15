@@ -152,20 +152,20 @@ public struct ArtworkSeed: Equatable, Sendable {
         }
 
         if isDark {
-            let deepAnchor = tuned(dominant, minL: 0.12, maxL: 0.20, satFloor: 0.38, satCeil: 0.78)
-            let c0 = tuned(padded[0], minL: 0.22, maxL: 0.38, satFloor: 0.58, satCeil: 0.96)
-            let c1 = tuned(padded[1], minL: 0.24, maxL: 0.42, satFloor: 0.62, satCeil: 0.98)
-            let c2 = tuned(padded[2], minL: 0.18, maxL: 0.34, satFloor: 0.52, satCeil: 0.92)
-            let c3 = tuned(padded[3], minL: 0.20, maxL: 0.36, satFloor: 0.55, satCeil: 0.94)
-            let highlight = tuned(padded[4], minL: 0.32, maxL: 0.48, satFloor: 0.68, satCeil: 1.0)
+            let deepAnchor = tuned(dominant, minL: 0.10, maxL: 0.16, satFloor: 0.42, satCeil: 0.82)
+            let c0 = tuned(padded[0], minL: 0.24, maxL: 0.42, satFloor: 0.62, satCeil: 0.98)
+            let c1 = tuned(padded[1], minL: 0.28, maxL: 0.48, satFloor: 0.68, satCeil: 1.0)
+            let c2 = tuned(padded[2], minL: 0.16, maxL: 0.34, satFloor: 0.56, satCeil: 0.94)
+            let c3 = tuned(padded[3], minL: 0.22, maxL: 0.40, satFloor: 0.58, satCeil: 0.96)
+            let highlight = tuned(padded[4], minL: 0.34, maxL: 0.52, satFloor: 0.72, satCeil: 1.0)
             return [deepAnchor, c0, c1, c2, c3, highlight]
         } else {
-            let lightAnchor = tuned(dominant, minL: 0.84, maxL: 0.92, satFloor: 0.22, satCeil: 0.55)
-            let c0 = tuned(padded[0], minL: 0.68, maxL: 0.84, satFloor: 0.35, satCeil: 0.75)
-            let c1 = tuned(padded[1], minL: 0.64, maxL: 0.80, satFloor: 0.40, satCeil: 0.82)
-            let c2 = tuned(padded[2], minL: 0.72, maxL: 0.86, satFloor: 0.32, satCeil: 0.72)
-            let c3 = tuned(padded[3], minL: 0.70, maxL: 0.85, satFloor: 0.34, satCeil: 0.76)
-            let highlight = tuned(padded[4], minL: 0.58, maxL: 0.74, satFloor: 0.45, satCeil: 0.88)
+            let lightAnchor = tuned(dominant, minL: 0.86, maxL: 0.94, satFloor: 0.22, satCeil: 0.58)
+            let c0 = tuned(padded[0], minL: 0.66, maxL: 0.82, satFloor: 0.38, satCeil: 0.78)
+            let c1 = tuned(padded[1], minL: 0.62, maxL: 0.78, satFloor: 0.42, satCeil: 0.86)
+            let c2 = tuned(padded[2], minL: 0.72, maxL: 0.88, satFloor: 0.34, satCeil: 0.74)
+            let c3 = tuned(padded[3], minL: 0.68, maxL: 0.84, satFloor: 0.36, satCeil: 0.78)
+            let highlight = tuned(padded[4], minL: 0.56, maxL: 0.72, satFloor: 0.48, satCeil: 0.90)
             return [lightAnchor, c0, c1, c2, c3, highlight]
         }
     }
@@ -235,11 +235,7 @@ public enum ArtworkColorMath {
 
         var buckets: [Int: Bucket] = [:]
         buckets.reserveCapacity(128)
-
-        var quadRSum = [0, 0, 0, 0]
-        var quadGSum = [0, 0, 0, 0]
-        var quadBSum = [0, 0, 0, 0]
-        var quadCount = [0, 0, 0, 0]
+        var quadBuckets: [[Int: Bucket]] = Array(repeating: [:], count: 4)
 
         let topBandRows = max(1, Int(Double(height) * topBandRatio))
         let edgeBandRows = max(1, Int(Double(height) * edgeBandRatio))
@@ -275,11 +271,15 @@ public enum ArtworkColorMath {
                     b = buffer[offset + 2]
                 }
 
+                let key = ((Int(r) >> 3) << 10) | ((Int(g) >> 3) << 5) | (Int(b) >> 3)
+
                 let qIdx = (y >= midY ? 2 : 0) + (x >= midX ? 1 : 0)
-                quadRSum[qIdx] += Int(r)
-                quadGSum[qIdx] += Int(g)
-                quadBSum[qIdx] += Int(b)
-                quadCount[qIdx] += 1
+                var qb = quadBuckets[qIdx][key] ?? Bucket()
+                qb.count += 1
+                qb.rSum += Int(r)
+                qb.gSum += Int(g)
+                qb.bSum += Int(b)
+                quadBuckets[qIdx][key] = qb
 
                 if y < topBandRows {
                     topLuminanceSum += relativeLuminance(r: r, g: g, b: b)
@@ -292,7 +292,6 @@ public enum ArtworkColorMath {
                     edgePixelCount += 1
                 }
 
-                let key = ((Int(r) >> 3) << 10) | ((Int(g) >> 3) << 5) | (Int(b) >> 3)
                 var bucket = buckets[key] ?? Bucket()
                 bucket.count += 1
                 bucket.rSum += Int(r)
@@ -354,14 +353,27 @@ public enum ArtworkColorMath {
             edge = dominant
         }
 
+        // Saturation-weighted representative swatch per quadrant so distinct cover hues aren't dulled by pixel averaging.
         let quadrants: [RGBAColor] = (0..<4).map { q in
-            let c = quadCount[q]
-            guard c > 0 else { return q.isMultiple(of: 2) ? dominant : vibrant }
-            return RGBAColor(
-                r: Double(quadRSum[q]) / Double(c) / 255.0,
-                g: Double(quadGSum[q]) / Double(c) / 255.0,
-                b: Double(quadBSum[q]) / Double(c) / 255.0
-            )
+            let qList = quadBuckets[q].values.sorted { $0.count > $1.count }.prefix(12)
+            let qSwatches = qList.map { bucket -> (color: RGBAColor, count: Int) in
+                let c = RGBAColor(
+                    r: Double(bucket.rSum) / Double(bucket.count) / 255.0,
+                    g: Double(bucket.gSum) / Double(bucket.count) / 255.0,
+                    b: Double(bucket.bSum) / Double(bucket.count) / 255.0
+                )
+                return (c, bucket.count)
+            }
+            let nonExtreme = qSwatches.filter {
+                let l = $0.color.toHSL().l
+                return l > 0.08 && l < 0.92
+            }
+            let pool = nonExtreme.isEmpty ? Array(qSwatches) : nonExtreme
+            return pool.max { lhs, rhs in
+                let ls = (0.25 + lhs.color.toHSL().s * 1.45) * sqrt(Double(lhs.count))
+                let rs = (0.25 + rhs.color.toHSL().s * 1.45) * sqrt(Double(rhs.count))
+                return ls < rs
+            }?.color ?? (q.isMultiple(of: 2) ? dominant : vibrant)
         }
         let meshColors = [quadrants[0], vibrant, quadrants[3], secondaryVibrant, edge]
 

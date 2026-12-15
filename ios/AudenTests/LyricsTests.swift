@@ -607,4 +607,175 @@ final class LyricsTests: XCTestCase {
         XCTAssertGreaterThan(env.vocalEnergy[centerFrame], env.vocalEnergy[wideFrame] * 1.4)
         XCTAssertGreaterThan(env.confidence(at: centerFrame), env.confidence(at: wideFrame))
     }
+
+    func testGeniusParseHtmlStripsNestedExcludedHeaderAndBoilerplate() {
+        let html = """
+        <div data-lyrics-container="true" class="Lyrics__Container">
+            <div class="LyricsHeader__Container">
+                <div class="LyricsHeader__Title">My Test Track</div>
+                <span>ContributorsTranslations</span>
+            </div>
+            <div data-exclude-from-selection="true">
+                <div class="Contrib__Wrap"><span>12 Contributors</span></div>
+                <div class="Trans__Wrap"><span>Español</span></div>
+                <span>Read More</span>
+            </div>
+            My Test Track Lyrics<br>
+            [Verse 1]<br>
+            Caminando bajo luces de neón<br>
+            Siento el pulso dentro del corazón<br>
+            <div data-exclude-from-selection="true"><span>Get tickets as low as $45</span></div>
+            <br>
+            [Chorus]<br>
+            Todo vibra fuerte alrededor<br>
+            You might also like<br>
+            Sigue cantando sin temor
+        </div>
+        """
+
+        let parsed = GeniusProvider.parseHtml(html)
+        XCTAssertNotNil(parsed)
+        let texts = (parsed ?? []).map(\.text)
+        XCTAssertFalse(texts.contains(where: { $0.localizedCaseInsensitiveContains("Contributors") }))
+        XCTAssertFalse(texts.contains(where: { $0.localizedCaseInsensitiveContains("Get tickets") }))
+        XCTAssertFalse(texts.contains(where: { $0.localizedCaseInsensitiveContains("You might also like") }))
+        XCTAssertFalse(texts.contains("My Test Track Lyrics"))
+        XCTAssertTrue(texts.contains("Caminando bajo luces de neón"))
+        XCTAssertTrue(texts.contains("Sigue cantando sin temor"))
+    }
+
+    func testFullSongSkipCapablePlainAlignerHandlesIntroSolosQuietVersesAndOutro() {
+        let fps = 50.0
+        let totalSec = 180
+        let totalFrames = totalSec * 50
+        var energy = [Float](repeating: 0.02, count: totalFrames)
+        var onsets = [Float](repeating: 0.02, count: totalFrames)
+
+        // Quiet acoustic Verse 1 (15s .. 48s)
+        for f in (15 * 50)..<(48 * 50) { energy[f] = 0.34 }
+        for sec in stride(from: 15, to: 47, by: 8) { onsets[sec * 50] = 0.88 }
+
+        // Loud Chorus 1 (50s .. 74s)
+        for f in (50 * 50)..<(74 * 50) { energy[f] = 0.88 }
+        for sec in stride(from: 50, to: 73, by: 7) { onsets[sec * 50] = 0.95 }
+
+        // Guitar Solo (74s .. 96s -> silent vocal energy 0.02)
+
+        // Verse 2 (96s .. 128s)
+        for f in (96 * 50)..<(128 * 50) { energy[f] = 0.44 }
+        for sec in stride(from: 96, to: 127, by: 8) { onsets[sec * 50] = 0.90 }
+
+        // Final Chorus (130s .. 160s)
+        for f in (130 * 50)..<(160 * 50) { energy[f] = 0.92 }
+        for sec in stride(from: 130, to: 159, by: 9) { onsets[sec * 50] = 0.96 }
+
+        let envelope = VocalEnvelope(
+            frameRate: fps,
+            durationMs: Int64(totalSec) * 1_000,
+            vocalEnergy: energy,
+            onsetStrength: onsets,
+            vocalConfidence: [Float](repeating: 0.92, count: totalFrames),
+            adaptiveThreshold: 0.16
+        )
+
+        let plainLines = [
+            LyricLine(id: 0, timeMs: 0, text: "[Verse 1]"),
+            LyricLine(id: 1, timeMs: 0, text: "Primer verso acústico bajo la lluvia"),
+            LyricLine(id: 2, timeMs: 0, text: "Segundo verso lento en la habitación"),
+            LyricLine(id: 3, timeMs: 0, text: "Tercer verso guardando la calma"),
+            LyricLine(id: 4, timeMs: 0, text: "Cuarto verso mirando el reloj"),
+            LyricLine(id: 5, timeMs: 0, text: ""),
+            LyricLine(id: 6, timeMs: 0, text: "[Chorus]"),
+            LyricLine(id: 7, timeMs: 0, text: "Sube el volumen hasta romper la noche"),
+            LyricLine(id: 8, timeMs: 0, text: "Corre la música por toda la ciudad"),
+            LyricLine(id: 9, timeMs: 0, text: "Nada nos detiene cuando empieza a sonar"),
+            LyricLine(id: 10, timeMs: 0, text: ""),
+            LyricLine(id: 11, timeMs: 0, text: "[Verse 2]"),
+            LyricLine(id: 12, timeMs: 0, text: "Después del solo vuelve nuestra voz"),
+            LyricLine(id: 13, timeMs: 0, text: "Cada palabra cae justo en su lugar"),
+            LyricLine(id: 14, timeMs: 0, text: "Sigue latiendo el ritmo en la pista"),
+            LyricLine(id: 15, timeMs: 0, text: "Antes de llegar al último compás"),
+            LyricLine(id: 16, timeMs: 0, text: ""),
+            LyricLine(id: 17, timeMs: 0, text: "[Chorus]"),
+            LyricLine(id: 18, timeMs: 0, text: "Sube el volumen hasta romper la noche"),
+            LyricLine(id: 19, timeMs: 0, text: "Corre la música por toda la ciudad"),
+            LyricLine(id: 20, timeMs: 0, text: "Nada nos detiene cuando empieza a sonar")
+        ]
+
+        let aligned = AudioLyricsAligner.alignPlainLyrics(plainLines, envelope: envelope)
+            .filter { !$0.isGap }
+        XCTAssertEqual(aligned.count, 14)
+
+        // Must skip 15s intro and reach final chorus cleanly (> 120s), not compress into ~30s
+        XCTAssertGreaterThanOrEqual(aligned.first?.timeMs ?? 0, 14_000)
+        XCTAssertGreaterThanOrEqual(aligned.last?.timeMs ?? 0, 125_000)
+
+        for i in 1..<aligned.count {
+            XCTAssertGreaterThan(aligned[i].timeMs, aligned[i - 1].timeMs)
+        }
+        XCTAssertTrue(aligned.allSatisfy { !$0.words.isEmpty })
+    }
+
+    func testWordAlignerRespectsOnsetMicroRefinementAndMidLineBreathPause() {
+        let fps = 50.0
+        let totalFrames = 12 * 50
+        var energy = [Float](repeating: 0.03, count: totalFrames)
+        var onsets = [Float](repeating: 0.02, count: totalFrames)
+
+        // Line starts nominally at 2000ms, real vocal attack hits slightly later at 2120ms (frame 106)
+        for f in 106..<155 { energy[f] = 0.84 }
+        onsets[106] = 0.96
+        // Clear mid-line breath pause from 3100ms (f 155) to 3800ms (f 190)
+        for f in 190..<250 { energy[f] = 0.88 }
+        onsets[190] = 0.94
+
+        let envelope = VocalEnvelope(
+            frameRate: fps,
+            durationMs: 12_000,
+            vocalEnergy: energy,
+            onsetStrength: onsets,
+            vocalConfidence: [Float](repeating: 0.95, count: totalFrames),
+            adaptiveThreshold: 0.16
+        )
+
+        let lines = [
+            LyricLine(id: 0, timeMs: 2_000, text: "Canta conmigo ahora mismo"),
+            LyricLine(id: 1, timeMs: 6_000, text: "Siguiente línea")
+        ]
+        let aligned = AudioLyricsAligner.alignLineWords(lines, envelope: envelope)
+        let words = aligned[0].words
+        XCTAssertEqual(words.count, 4)
+        XCTAssertGreaterThanOrEqual(words[0].startMs, 2_060)
+        XCTAssertLessThanOrEqual(words[0].startMs, 2_250)
+        for i in 1..<words.count {
+            XCTAssertGreaterThanOrEqual(words[i].startMs, words[i - 1].startMs + 70)
+            XCTAssertGreaterThan(words[i].endMs, words[i].startMs)
+        }
+    }
+
+    func testComputeEnvelopeFromPCMPopulatesBassTrebleAndBeatGrid() {
+        let sr = 16_000.0
+        let durationSec = 7.0
+        let totalSamples = Int(sr * durationSec)
+        var mid = [Float](repeating: 0, count: totalSamples)
+        let side = [Float](repeating: 0, count: totalSamples)
+
+        // 120 BPM kick pulse (every 0.5s) in bass + vocal 950Hz + gentle treble 5.2kHz
+        for i in 0..<totalSamples {
+            let t = Double(i) / sr
+            let phaseInBeat = t.truncatingRemainder(dividingBy: 0.5)
+            let kickEnv = exp(-phaseInBeat * 14.0)
+            let kick = Float(0.75 * kickEnv * sin(2.0 * Double.pi * 80.0 * t))
+            let vocal = Float(0.35 * sin(2.0 * Double.pi * 950.0 * t))
+            let treble = Float(0.18 * sin(2.0 * Double.pi * 5_200.0 * t))
+            mid[i] = kick + vocal + treble
+        }
+
+        let env = AudioLyricsAligner.computeEnvelopeFromPCM(mid: mid, side: side)
+        XCTAssertNotNil(env)
+        guard let env else { return }
+        XCTAssertEqual(env.bassEnergy.count, env.vocalEnergy.count)
+        XCTAssertEqual(env.trebleEnergy.count, env.vocalEnergy.count)
+        XCTAssertFalse(env.beatTimesMs.isEmpty)
+    }
 }

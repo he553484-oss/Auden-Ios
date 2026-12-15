@@ -121,9 +121,10 @@ public final class AudenImageCache: @unchecked Sendable {
         return UIImage(cgImage: cgOut)
     }
 
-    /// Pre-computes Apple Music's creamy luminous color-field backdrop (boosted vibrance + wide Gaussian diffusion).
+    /// Pre-computes Apple Music's painterly luminous color-field backdrop (boosted vibrance + 30px Gaussian diffusion)
+    /// retaining rich saturated patches across quadrants instead of flattening into uniform grey.
     public static func makeAppleMusicBackdrop(from image: UIImage) -> UIImage {
-        let size = CGSize(width: 96, height: 96)
+        let size = CGSize(width: 128, height: 128)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
@@ -135,9 +136,9 @@ public final class AudenImageCache: @unchecked Sendable {
         let boosted: CIImage
         if let controls = CIFilter(name: "CIColorControls") {
             controls.setValue(ciInput, forKey: kCIInputImageKey)
-            controls.setValue(1.58, forKey: kCIInputSaturationKey)
-            controls.setValue(1.10, forKey: kCIInputContrastKey)
-            controls.setValue(-0.04, forKey: kCIInputBrightnessKey)
+            controls.setValue(1.70, forKey: kCIInputSaturationKey)
+            controls.setValue(1.14, forKey: kCIInputContrastKey)
+            controls.setValue(-0.02, forKey: kCIInputBrightnessKey)
             boosted = controls.outputImage ?? ciInput
         } else {
             boosted = ciInput
@@ -145,11 +146,47 @@ public final class AudenImageCache: @unchecked Sendable {
         let clamped = boosted.clampedToExtent()
         guard let blur = CIFilter(name: "CIGaussianBlur") else { return small }
         blur.setValue(clamped, forKey: kCIInputImageKey)
-        blur.setValue(38.0, forKey: kCIInputRadiusKey)
+        blur.setValue(30.0, forKey: kCIInputRadiusKey)
         guard let output = blur.outputImage,
               let cgOut = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
             return small
         }
         return UIImage(cgImage: cgOut)
     }
+
+    /// Deterministic subtle micro-grain texture preventing 8-bit OLED gradient banding on fluid backdrops.
+    public static let antiBandingGrainImage: UIImage = {
+        let side = 96
+        var pixels = [UInt8](repeating: 255, count: side * side * 4)
+        var state: UInt64 = 0x5EED_CAFE_BABE_1234
+        for y in 0..<side {
+            for x in 0..<side {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                let v = UInt8(116 + Int((state >> 56) % 25))
+                let idx = (y * side + x) * 4
+                pixels[idx] = v
+                pixels[idx + 1] = v
+                pixels[idx + 2] = v
+                pixels[idx + 3] = 255
+            }
+        }
+        let data = Data(pixels)
+        if let provider = CGDataProvider(data: data as CFData),
+           let cg = CGImage(
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+           ) {
+            return UIImage(cgImage: cg)
+        }
+        return UIImage()
+    }()
 }

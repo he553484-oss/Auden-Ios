@@ -356,13 +356,13 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     /// Runs audio-driven vDSP vocal-energy, center-isolation & spectral-flux DP alignment when local or direct-stream audio is ready.
-    public func resyncWithAudio() {
+    public func resyncWithAudio(force: Bool = false) {
         audioAlignTask?.cancel()
         isAudioAligning = false
         let player = boundPlayer ?? AudioPlayerEngine.shared
         guard let raw = rawActiveResult,
               !raw.isNativeWordSynced,
-              !isAudioAligned,
+              (force || !isAudioAligned),
               let song = player.currentSong else {
             return
         }
@@ -374,13 +374,18 @@ public final class ActiveLyricsController: ObservableObject {
         let stream = (localURL == nil) ? source.stream : nil
         guard localURL != nil || (stream != nil && !(stream?.isHLS ?? true)) else { return }
 
+        let expectedMs = currentTrackDurationMs(for: song)
         isAudioAligning = true
         audioAlignTask = Task { [weak self] in
+            if force {
+                await AudioLyricsAligner.shared.invalidateCache(for: song.videoId)
+            }
             let aligned = await AudioLyricsAligner.shared.align(
                 result: raw,
                 videoId: song.videoId,
                 audioURL: localURL,
-                stream: stream
+                stream: stream,
+                expectedDurationMs: expectedMs
             )
             await MainActor.run { [weak self] in
                 guard let self, self.currentKey == key else { return }
@@ -394,7 +399,11 @@ public final class ActiveLyricsController: ObservableObject {
     }
 
     private func onTrackDurationUpdated(_ durationMs: Int64) {
-        guard durationMs >= 15_000, let raw = rawActiveResult, !raw.isSynced else { return }
+        guard durationMs >= 15_000,
+              let raw = rawActiveResult,
+              !raw.isSynced,
+              !isAudioAligned,
+              !isAudioAligning else { return }
         applyDisplayResult(raw, durationOverrideMs: durationMs)
     }
 

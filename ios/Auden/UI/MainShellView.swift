@@ -240,8 +240,16 @@ private struct MiniPlayerContent: View {
             Button(action: open) {
                 HStack(spacing: titleGap) {
                     artwork
+                        .audenSpecularRim(cornerRadius: isNativeAccessory ? 8 : 9, opacity: 0.20)
                         .id("art-\(song?.videoId ?? router.activeCoverPreset.rawValue)")
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .transition(.asymmetric(
+                            insertion: .move(edge: skipDirection >= 0 ? .trailing : .leading)
+                                .combined(with: .scale(scale: 0.90))
+                                .combined(with: .opacity),
+                            removal: .move(edge: skipDirection >= 0 ? .leading : .trailing)
+                                .combined(with: .scale(scale: 0.90))
+                                .combined(with: .opacity)
+                        ))
                         .scaleEffect(player.isPlaying ? 1.0 : 0.94)
                         .animation(.audenSnappySpring, value: player.isPlaying)
                     VStack(alignment: .leading, spacing: isNativeAccessory ? 1 : 2) {
@@ -507,8 +515,8 @@ private struct FloatingPillTabBar: View {
                     VStack(spacing: 1) {
                         Image(systemName: isSelected ? tab.selectedSystemImage : tab.systemImage)
                             .font(.system(size: 22, weight: isSelected ? .semibold : .regular))
-                            .audenSymbolBounce(value: tabBounceCounts[tab, default: 0])
-                            .scaleEffect(isSelected ? 1.06 : 1.0)
+                            .audenTabBounce(value: tabBounceCounts[tab, default: 0])
+                            .scaleEffect(isSelected ? 1.07 : 1.0)
                             .frame(height: AudenMetrics.tabIconSize)
                         Text(tab.title)
                             .font(.system(size: AudenMetrics.tabLabelSize, weight: .medium))

@@ -29,6 +29,7 @@ public struct SyncedLyricsPanelView: View {
     let reduceMotion: Bool
     let artworkImage: UIImage?
     let blurredImage: UIImage?
+    let reactiveBackdrop: Bool
     @Binding private var immersiveChromeHidden: Bool
 
     @State private var showProviders = false
@@ -56,6 +57,7 @@ public struct SyncedLyricsPanelView: View {
         reduceMotion: Bool = false,
         artworkImage: UIImage? = nil,
         blurredImage: UIImage? = nil,
+        reactiveBackdrop: Bool = true,
         immersiveChromeHidden: Binding<Bool> = .constant(false)
     ) {
         self.player = player ?? AudioPlayerEngine.shared
@@ -65,6 +67,7 @@ public struct SyncedLyricsPanelView: View {
         self.reduceMotion = reduceMotion
         self.artworkImage = artworkImage
         self.blurredImage = blurredImage
+        self.reactiveBackdrop = reactiveBackdrop
         self._immersiveChromeHidden = immersiveChromeHidden
     }
 
@@ -499,7 +502,13 @@ public struct SyncedLyricsPanelView: View {
                     let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
                     let endMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
                     let progress = Float(max(0, pos - line.timeMs)) / Float(max(1, endMs - line.timeMs))
-                    InstrumentalDotsView(progress: progress, color: palette.onBackground)
+                    InstrumentalDotsView(
+                        progress: progress,
+                        color: palette.onBackground,
+                        videoId: player.currentSong?.videoId,
+                        reactive: reactiveBackdrop,
+                        timeSec: TimeInterval(pos) / 1000.0
+                    )
                         .frame(maxWidth: .infinity, alignment: frameAlign)
                         .padding(.vertical, 10)
                         .padding(.horizontal, 8)
@@ -529,10 +538,12 @@ public struct SyncedLyricsPanelView: View {
             .frame(maxWidth: .infinity, alignment: frameAlign)
             .opacity(rowAlpha)
             .scaleEffect(rowScale, anchor: isRight ? .trailing : .leading)
+            .offset(y: isActive && !reduceMotion ? -2.5 : 0)
             .blur(radius: rowBlur)
             .animation(lyricAnim, value: isActive)
             .animation(lyricAnim, value: distance)
             .animation(lyricAnim, value: userPausedAutoScroll)
+            .animation(lyricAnim, value: lyrics.isAudioAligned)
         }
     }
 
@@ -645,7 +656,7 @@ public struct SyncedLyricsPanelView: View {
             if !lyrics.isNativeWordSynced && player.currentSong != nil {
                 Button {
                     AudenHaptics.light()
-                    lyrics.resyncWithAudio()
+                    lyrics.resyncWithAudio(force: true)
                 } label: {
                     Label("Re-sincronizar con audio", systemImage: "waveform.and.magnifyingglass")
                 }
@@ -682,7 +693,9 @@ public struct SyncedLyricsPanelView: View {
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.18))
+                .audenSpecularRim(cornerRadius: 22, opacity: 0.22)
         }
+        .buttonStyle(AudenAppleHighlightButtonStyle())
         .accessibilityLabel("Controles de letras")
     }
 }
@@ -692,20 +705,33 @@ public struct SyncedLyricsPanelView: View {
 private struct InstrumentalDotsView: View {
     let progress: Float
     let color: Color
+    var videoId: String? = nil
+    var reactive: Bool = true
+    var timeSec: TimeInterval = 0
 
     var body: some View {
         let clamped = max(0, min(1, progress))
-        let finishSwell: CGFloat = clamped > 0.85 ? CGFloat(1.0 + (clamped - 0.85) * 0.9) : 1.0
+        let fadeIn: Double = clamped < 0.08 ? Double(clamped / 0.08) : 1.0
+        let snap: AudioEnergySnapshot = reactive
+            ? AudioReactivityMonitor.shared.sample(videoId: videoId, atSeconds: timeSec, isPlaying: true, enabled: true)
+            : .idle
+        let finishPop: CGFloat = clamped > 0.88
+            ? CGFloat(1.0 + sin(Double((clamped - 0.88) / 0.12) * .pi) * 0.24)
+            : 1.0
+        let beatScale = CGFloat(1.0 + snap.beatPulse * 0.14)
+
         HStack(spacing: 9) {
             ForEach(0..<3, id: \.self) { idx in
                 let phase = Double(clamped) * 3.0 - Double(idx) * 0.36
                 let wave = max(0.0, sin(max(0.0, min(1.0, phase)) * .pi))
-                let breath = 0.34 + 0.66 * wave
+                let bandBoost: Double = idx == 0 ? Double(snap.bass) : (idx == 1 ? Double(snap.mid) : Double(snap.treble))
+                let breath = (0.34 + 0.66 * wave) * fadeIn * (0.88 + bandBoost * 0.22)
                 Circle()
-                    .fill(color.opacity(breath))
+                    .fill(color.opacity(min(1.0, breath)))
                     .frame(width: 11, height: 11)
-                    .scaleEffect((0.80 + CGFloat(wave) * 0.38) * finishSwell)
-                    .offset(y: CGFloat(-wave * 3.5))
+                    .scaleEffect((0.80 + CGFloat(wave) * 0.38) * finishPop * beatScale)
+                    .offset(y: CGFloat(-wave * 3.8))
+                    .shadow(color: color.opacity(0.24 * wave), radius: 5)
             }
         }
     }

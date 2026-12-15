@@ -107,4 +107,52 @@ final class QueueTimelineTests: XCTestCase {
             timeSinceSeek: 1.4
         ))
     }
+
+    func testAudioReactivityMonitorAnalyzePCMFramesAndEnvelopeSampling() {
+        let sr = 44_100.0
+        let count = 1024
+        var bassWave = [Float](repeating: 0, count: count)
+        var trebleWave = [Float](repeating: 0, count: count)
+        for i in 0..<count {
+            let t = Double(i) / sr
+            bassWave[i] = Float(0.8 * sin(2.0 * Double.pi * 65.0 * t))
+            trebleWave[i] = Float(0.8 * sin(2.0 * Double.pi * 5_500.0 * t))
+        }
+
+        var l1: Float = 0
+        var m1: Float = 0
+        let bassBands = bassWave.withUnsafeBufferPointer { buf in
+            AudioReactivityMonitor.analyzePCMFrames(buf.baseAddress!, count: count, sampleRate: sr, lowState: &l1, midState: &m1)
+        }
+        var l2: Float = 0
+        var m2: Float = 0
+        let trebleBands = trebleWave.withUnsafeBufferPointer { buf in
+            AudioReactivityMonitor.analyzePCMFrames(buf.baseAddress!, count: count, sampleRate: sr, lowState: &l2, midState: &m2)
+        }
+
+        XCTAssertGreaterThan(bassBands.bass, trebleBands.bass * 3.0)
+        XCTAssertGreaterThan(trebleBands.treble, bassBands.treble * 3.0)
+
+        let monitor = AudioReactivityMonitor()
+        let env = VocalEnvelope(
+            frameRate: 50.0,
+            durationMs: 10_000,
+            vocalEnergy: [Float](repeating: 0.72, count: 500),
+            onsetStrength: [Float](repeating: 0.45, count: 500),
+            bassEnergy: [Float](repeating: 0.85, count: 500),
+            trebleEnergy: [Float](repeating: 0.55, count: 500),
+            beatTimesMs: [1_000, 1_500, 2_000]
+        )
+        monitor.setTrackEnvelope(videoId: "vid-react", envelope: env)
+
+        let offSnap = monitor.sample(videoId: "vid-react", atSeconds: 1.05, isPlaying: true, enabled: false, nowUptime: 100.0)
+        XCTAssertEqual(offSnap, .idle)
+
+        let pausedSnap = monitor.sample(videoId: "vid-react", atSeconds: 1.05, isPlaying: false, enabled: true, nowUptime: 100.0)
+        XCTAssertEqual(pausedSnap, .idle)
+
+        let activeSnap = monitor.sample(videoId: "vid-react", atSeconds: 1.04, isPlaying: true, enabled: true, nowUptime: 100.0)
+        XCTAssertGreaterThan(activeSnap.bass, 0.75)
+        XCTAssertGreaterThan(activeSnap.beatPulse, 0.50)
+    }
 }

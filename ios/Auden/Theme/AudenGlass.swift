@@ -601,6 +601,88 @@ public extension View {
                 .allowsHitTesting(false)
         )
     }
+
+    /// Audio-reactive luminous halo around artwork/DJ orb driven by live PCM / track beat pulse.
+    func audenReactiveAura(
+        active: Bool,
+        reactive: Bool,
+        videoId: String?,
+        color: Color = .accentColor,
+        baseRadius: CGFloat = 24,
+        reduceMotion: Bool = false
+    ) -> some View {
+        modifier(AudenReactiveAuraModifier(
+            active: active,
+            reactive: reactive,
+            videoId: videoId,
+            color: color,
+            baseRadius: baseRadius,
+            reduceMotion: reduceMotion
+        ))
+    }
+
+    /// Subtle upward-lift symbol bounce on iOS 17+, smooth spring scale fallback on iOS 16.
+    @ViewBuilder
+    func audenTabBounce<V: Equatable>(value: V) -> some View {
+        if #available(iOS 17, *) {
+            self.symbolEffect(.bounce.up, value: value)
+        } else {
+            self.animation(.audenBouncySpring, value: value)
+        }
+    }
+
+    /// Smooth editorial transition when async skeletons resolve to loaded content.
+    func audenSmoothReveal() -> some View {
+        self.transition(.opacity.combined(with: .scale(scale: 0.985)))
+    }
+}
+
+public struct AudenReactiveAuraModifier: ViewModifier {
+    public let active: Bool
+    public let reactive: Bool
+    public let videoId: String?
+    public let color: Color
+    public let baseRadius: CGFloat
+    public let reduceMotion: Bool
+
+    public func body(content: Content) -> some View {
+        if active && reactive && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: false)) { _ in
+                let pos = AudioPlayerEngine.shared.livePositionSeconds()
+                let snap = AudioReactivityMonitor.shared.sample(
+                    videoId: videoId,
+                    atSeconds: pos,
+                    isPlaying: true,
+                    enabled: true
+                )
+                let boost = CGFloat(snap.bass * 0.55 + snap.beatPulse * 0.45)
+                content
+                    .shadow(
+                        color: color.opacity(0.28 + Double(boost) * 0.34),
+                        radius: baseRadius + boost * 16.0,
+                        y: 10
+                    )
+            }
+        } else {
+            content.audenPulseGlow(active: active && !reduceMotion, color: color, radius: baseRadius)
+        }
+    }
+}
+
+public struct AudenAppleHighlightButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                Circle()
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.16 : 0))
+                    .scaleEffect(configuration.isPressed ? 1.28 : 0.84)
+                    .padding(-10)
+            )
+            .scaleEffect(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.70), value: configuration.isPressed)
+    }
 }
 
 public extension Animation {

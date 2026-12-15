@@ -261,6 +261,12 @@ public final class ThemeSettings: ObservableObject {
     @Published public var playerBackdropStyle: PlayerBackdropStyle {
         didSet { defaults.set(playerBackdropStyle.rawValue, forKey: Keys.playerBackdropStyle) }
     }
+    @Published public var reactiveBackdrop: Bool {
+        didSet {
+            defaults.set(reactiveBackdrop, forKey: Keys.reactiveBackdrop)
+            AudioReactivityMonitor.shared.setEnabledPreference(reactiveBackdrop)
+        }
+    }
     @Published public var reduceAnimation: Bool {
         didSet { defaults.set(reduceAnimation, forKey: Keys.reduceAnimation) }
     }
@@ -284,6 +290,11 @@ public final class ThemeSettings: ObservableObject {
             self.dynamicArtworkTheme = defaults.bool(forKey: Keys.dynamicArtworkTheme)
         }
         self.playerBackdropStyle = PlayerBackdropStyle(rawValue: defaults.string(forKey: Keys.playerBackdropStyle) ?? "") ?? .appleMusic
+        let initialReactive: Bool = defaults.object(forKey: Keys.reactiveBackdrop) == nil
+            ? true
+            : defaults.bool(forKey: Keys.reactiveBackdrop)
+        self.reactiveBackdrop = initialReactive
+        AudioReactivityMonitor.shared.setEnabledPreference(initialReactive)
         self.reduceAnimation = defaults.bool(forKey: Keys.reduceAnimation)
         self.fullBleedArtwork = defaults.bool(forKey: Keys.fullBleedArtwork)
         if defaults.object(forKey: Keys.animatedCoverArt) == nil {
@@ -307,6 +318,7 @@ public final class ThemeSettings: ObservableObject {
         static let typography = "auden.theme.typography"
         static let dynamicArtworkTheme = "auden.theme.dynamicArtwork"
         static let playerBackdropStyle = "auden.theme.playerBackdropStyle"
+        static let reactiveBackdrop = "auden.theme.reactiveBackdrop"
         static let reduceAnimation = "auden.theme.reduceAnimation"
         static let fullBleedArtwork = "auden.theme.fullBleedArtwork"
         static let animatedCoverArt = "auden.theme.animatedCoverArt"

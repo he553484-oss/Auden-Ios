@@ -252,7 +252,15 @@ public struct DjHubView: View {
             tint: accent.opacity(0.10),
             solidFill: colors.surface
         )
-        .audenPulseGlow(active: dj.isRunning, color: accent, radius: 18)
+        .audenSpecularRim(cornerRadius: 20, opacity: 0.20)
+        .audenReactiveAura(
+            active: dj.isRunning,
+            reactive: theme.reactiveBackdrop,
+            videoId: player.currentSong?.videoId,
+            color: accent,
+            baseRadius: 18,
+            reduceMotion: theme.reduceAnimation
+        )
     }
 
     private func sectionView(_ section: DjSection, cards: [DjSetCard]) -> some View {

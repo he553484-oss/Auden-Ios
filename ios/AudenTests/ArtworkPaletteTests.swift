@@ -106,4 +106,20 @@ final class ArtworkPaletteTests: XCTestCase {
         XCTAssertEqual(PlayerBackdropStyle.appleMusic.displayName, "Apple Music (Nuevo)")
         XCTAssertEqual(PlayerBackdropStyle.classic.displayName, "Normal (Clásico)")
     }
+
+    func testThemeSettingsReactiveBackdropPreferencePersistence() throws {
+        let suiteName = "auden.test.reactive.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = ThemeSettings(defaults: defaults)
+        XCTAssertTrue(settings.reactiveBackdrop)
+
+        settings.reactiveBackdrop = false
+        let reloaded = ThemeSettings(defaults: defaults)
+        XCTAssertFalse(reloaded.reactiveBackdrop)
+
+        reloaded.reactiveBackdrop = true
+        XCTAssertTrue(ThemeSettings(defaults: defaults).reactiveBackdrop)
+    }
 }

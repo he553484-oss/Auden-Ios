@@ -78,7 +78,10 @@ public struct NowPlayingSheetView: View {
                     isDark: isDark,
                     reduceAnimation: effectiveReduceMotion,
                     isPlaying: player.isPlaying,
-                    style: theme.playerBackdropStyle
+                    style: theme.playerBackdropStyle,
+                    reactive: theme.reactiveBackdrop,
+                    trackId: activeSong?.videoId,
+                    player: player
                 )
                 .frame(width: fullWidth, height: fullHeight)
 
@@ -174,6 +177,7 @@ public struct NowPlayingSheetView: View {
                                 reduceMotion: effectiveReduceMotion,
                                 artworkImage: artworkController.image,
                                 blurredImage: artworkController.blurredImage,
+                                reactiveBackdrop: theme.reactiveBackdrop,
                                 immersiveChromeHidden: $lyricsChromeHidden
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -710,8 +714,10 @@ public struct NowPlayingSheetView: View {
         }
         .frame(width: width, height: heroHeight, alignment: .top)
         .clipped()
-        .scaleEffect(player.isPlaying ? 1.03 : 1.0, anchor: .top)
+        .offset(x: effectiveReduceMotion ? 0 : coverDragX * 0.14)
+        .scaleEffect(player.isPlaying ? 1.035 : 1.0, anchor: .top)
         .animation(effectiveReduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.78), value: player.isPlaying)
+        .animation(effectiveReduceMotion ? nil : .audenInteractiveSpring, value: coverDragX)
         .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeCanvas?.url)
         .mask(
             LinearGradient(
@@ -759,7 +765,14 @@ public struct NowPlayingSheetView: View {
             }
             .frame(width: side, height: side)
             .audenSpecularRim(cornerRadius: 14, opacity: 0.24)
-            .audenPulseGlow(active: player.isPlaying && !effectiveReduceMotion, color: palette.accent, radius: 28)
+            .audenReactiveAura(
+                active: player.isPlaying,
+                reactive: theme.reactiveBackdrop,
+                videoId: activeSong?.videoId,
+                color: palette.accent,
+                baseRadius: 28,
+                reduceMotion: effectiveReduceMotion
+            )
             .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
         } else {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -777,7 +790,14 @@ public struct NowPlayingSheetView: View {
                         .foregroundStyle(.white.opacity(0.88))
                 )
                 .audenSpecularRim(cornerRadius: 14, opacity: 0.24)
-                .audenPulseGlow(active: player.isPlaying && !effectiveReduceMotion, color: palette.accent, radius: 26)
+                .audenReactiveAura(
+                    active: player.isPlaying,
+                    reactive: theme.reactiveBackdrop,
+                    videoId: activeSong?.videoId,
+                    color: palette.accent,
+                    baseRadius: 26,
+                    reduceMotion: effectiveReduceMotion
+                )
                 .shadow(color: .black.opacity(player.isPlaying ? 0.50 : 0.24), radius: player.isPlaying ? 30 : 12, y: player.isPlaying ? 18 : 6)
         }
     }
@@ -873,6 +893,7 @@ public struct NowPlayingSheetView: View {
                             .fill(panelMode == .lyrics ? Color.white.opacity(0.76) : Color.clear)
                             .scaleEffect(panelMode == .lyrics ? 1.0 : 0.72)
                     )
+                    .audenSymbolBounce(value: panelMode == .lyrics)
                     .animation(effectiveReduceMotion ? nil : .audenBouncySpring, value: panelMode)
             }
             .buttonStyle(AudenIconBounceButtonStyle())
@@ -912,6 +933,7 @@ public struct NowPlayingSheetView: View {
                             .fill(panelMode == .queue ? Color.white.opacity(0.76) : Color.clear)
                             .scaleEffect(panelMode == .queue ? 1.0 : 0.72)
                     )
+                    .audenSymbolBounce(value: panelMode == .queue)
                     .animation(effectiveReduceMotion ? nil : .audenBouncySpring, value: panelMode)
             }
             .buttonStyle(AudenIconBounceButtonStyle())
@@ -1003,6 +1025,7 @@ private struct PlayerScrubberView: View {
                     Text(Self.formatTime(liveTime))
                         .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.50))
                         .scaleEffect(isScrubbing && !reduceMotion ? 1.06 : 1.0, anchor: .leading)
+                        .audenNumericTransition(value: reduceMotion ? 0 : Int(liveTime))
                     Spacer()
                     if let statusLabel = player.activeTransitionLabel ?? player.activeStreamInfo,
                        player.playbackState != .idle {
@@ -1016,6 +1039,7 @@ private struct PlayerScrubberView: View {
                     Text("−" + Self.formatTime(max(0, player.duration - liveTime)))
                         .foregroundStyle(.white.opacity(isScrubbing ? 0.95 : 0.50))
                         .scaleEffect(isScrubbing && !reduceMotion ? 1.06 : 1.0, anchor: .trailing)
+                        .audenNumericTransition(value: reduceMotion ? 0 : Int(max(0, player.duration - liveTime)))
                 }
                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .animation(reduceMotion ? nil : .audenSnappySpring, value: isScrubbing)
@@ -1462,10 +1486,16 @@ private struct AppleMusicVolumeRow: View {
                 }
                 .frame(height: 22)
 
-                Image(systemName: "speaker.wave.3.fill")
+                let trailingIcon: String = controller.volume <= 0.01
+                    ? "speaker.slash.fill"
+                    : (controller.volume < 0.34
+                       ? "speaker.wave.1.fill"
+                       : (controller.volume < 0.68 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"))
+                Image(systemName: trailingIcon)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(isDragging ? 0.92 : 0.58))
                     .scaleEffect(isDragging && !reduceMotion ? 1.18 : 1.0)
+                    .audenSymbolReplace()
             }
             .animation(reduceMotion ? nil : .audenSnappySpring, value: isDragging)
         }
@@ -1501,7 +1531,10 @@ public struct QueueSheetView: View {
                     isDark: true,
                     reduceAnimation: theme.reduceAnimation,
                     isPlaying: false,
-                    style: theme.playerBackdropStyle
+                    style: theme.playerBackdropStyle,
+                    reactive: false,
+                    trackId: player.currentSong?.videoId,
+                    player: player
                 )
 
                 List {

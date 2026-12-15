@@ -369,8 +369,10 @@ public final class AudioPlayerEngine: ObservableObject {
         engine.connect(timePitch, to: eqUnit, format: stereoFormat)
         engine.connect(eqUnit, to: engine.mainMixerNode, format: stereoFormat)
 
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
-            guard let self, self.skipSilenceFastFlag else { return }
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            guard let self else { return }
+            AudioReactivityMonitor.shared.ingestAudioBuffer(buffer)
+            guard self.skipSilenceFastFlag else { return }
             guard let channelData = buffer.floatChannelData else { return }
             let frames = Int(buffer.frameLength)
             guard frames > 0 else { return }
@@ -667,6 +669,7 @@ public final class AudioPlayerEngine: ObservableObject {
         activeStreamDeck?.player.pause()
         outgoingStreamDeck?.player.pause()
         playbackState = .paused
+        AudioReactivityMonitor.shared.resetLivePulse()
         publishNowPlayingInfo()
     }
 
@@ -800,10 +803,12 @@ public final class AudioPlayerEngine: ObservableObject {
         fallbackTriggeredGenerations.removeAll()
 
         guard let song = currentSong else {
+            AudioReactivityMonitor.shared.resetLivePulse(forVideoId: nil)
             playbackState = .idle
             return
         }
 
+        AudioReactivityMonitor.shared.resetLivePulse(forVideoId: song.videoId)
         AudioSessionHelper.configurePlaybackSession()
         activeGeneration += 1
         discontinuityCount &+= 1

@@ -1004,10 +1004,9 @@ public enum GeniusProvider {
 
         var combined = ""
         for container in rawContainers {
-            var block = container
-            // Strip excluded blocks (headers/contrib/buttons/scripts)
+            var block = stripBalancedDivs(in: container, marker: "data-exclude-from-selection=\"true\"")
+            block = stripBalancedDivs(in: block, marker: "LyricsHeader__Container")
             for pattern in [
-                #"<div[^>]*data-exclude-from-selection="true"[^>]*>.*?</div>"#,
                 #"<script[^>]*>.*?</script>"#,
                 #"<style[^>]*>.*?</style>"#,
                 #"<button[^>]*>.*?</button>"#
@@ -1028,6 +1027,36 @@ public enum GeniusProvider {
         let cleaned = stripArtifacts(combined)
         let lines = textToLyricLines(cleaned)
         return lines.isEmpty ? nil : lines.indexedIds()
+    }
+
+    private static func stripBalancedDivs(in html: String, marker: String) -> String {
+        var result = html
+        while let markerRange = result.range(of: marker, options: .caseInsensitive),
+              let openStart = result.range(of: "<div", options: [.backwards, .caseInsensitive], range: result.startIndex..<markerRange.lowerBound),
+              let openEnd = result.range(of: ">", range: markerRange.upperBound..<result.endIndex) {
+            var depth = 1
+            var cursor = openEnd.upperBound
+            var closeEnd = result.endIndex
+            while depth > 0 && cursor < result.endIndex {
+                let nextOpen = result.range(of: "<div", options: .caseInsensitive, range: cursor..<result.endIndex)
+                let nextClose = result.range(of: "</div>", options: .caseInsensitive, range: cursor..<result.endIndex)
+                if let c = nextClose, (nextOpen == nil || c.lowerBound < nextOpen!.lowerBound) {
+                    depth -= 1
+                    cursor = c.upperBound
+                    if depth == 0 {
+                        closeEnd = c.upperBound
+                        break
+                    }
+                } else if let o = nextOpen {
+                    depth += 1
+                    cursor = o.upperBound
+                } else {
+                    break
+                }
+            }
+            result.removeSubrange(openStart.lowerBound..<closeEnd)
+        }
+        return result
     }
 
     private static func extractDivContainers(html: String, marker: String) -> [String] {
@@ -1079,6 +1108,11 @@ public enum GeniusProvider {
         return s
     }
 
+    private static let geniusBoilerplateRegex = try! NSRegularExpression(
+        pattern: #"^(?:\d+\s+Contributors?|Contributors?|Translations|Read More|Get tickets as low as.*|See .* Live|.* Lyrics)$"#,
+        options: .caseInsensitive
+    )
+
     private static func textToLyricLines(_ text: String) -> [LyricLine] {
         var result: [LyricLine] = []
         var lastWasGap = false
@@ -1086,6 +1120,16 @@ public enum GeniusProvider {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             let clean = trailingEmbedRegex.stringByReplacingMatches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed), withTemplate: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                let nsClean = clean as NSString
+                let isLeadingBoilerplate = result.isEmpty || result.allSatisfy { $0.isGap }
+                if geniusBoilerplateRegex.firstMatch(in: clean, range: NSRange(location: 0, length: nsClean.length)) != nil {
+                    let lower = clean.lowercased()
+                    if !lower.hasSuffix("lyrics") || isLeadingBoilerplate {
+                        continue
+                    }
+                }
+            }
             if clean.isEmpty {
                 if !lastWasGap && !result.isEmpty {
                     result.append(LyricLine(timeMs: 0, text: ""))

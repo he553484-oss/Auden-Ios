@@ -50,6 +50,7 @@ public struct HomeRootView: View {
                             .padding(.leading, 20)
                         }
                     }
+                    .audenSmoothReveal()
                 } else if let err = viewModel.errorMessage, viewModel.shelves.isEmpty {
                     djHomeBanner
                         .padding(.horizontal, 20)
@@ -111,6 +112,7 @@ public struct HomeRootView: View {
             .padding(.top, 8)
             .padding(.bottom, AudenLayout.bottomScrollPadding)
             .animation(.audenAppleSpring, value: viewModel.shelves.count)
+            .animation(.audenMorphSpring, value: viewModel.isLoading)
         }
         .refreshable {
             await viewModel.reload()
@@ -1112,7 +1114,8 @@ public struct SettingsSectionView: View {
                             isDark: isDark,
                             reduceAnimation: theme.reduceAnimation,
                             isPlaying: true,
-                            style: theme.playerBackdropStyle
+                            style: theme.playerBackdropStyle,
+                            reactive: theme.reactiveBackdrop
                         )
 
                         HStack(spacing: 12) {
@@ -1147,6 +1150,7 @@ public struct SettingsSectionView: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
                     .animation(.audenAppleSpring, value: theme.accent)
                     .animation(.audenAppleSpring, value: theme.playerBackdropStyle)
+                    .animation(.audenAppleSpring, value: theme.reactiveBackdrop)
                     .animation(.audenSnappySpring, value: theme.typography)
                 } header: {
                     Text("Vista previa")
@@ -1176,6 +1180,14 @@ public struct SettingsSectionView: View {
                             .foregroundStyle(colors.onSurfaceVariant)
                     }
                     .padding(.vertical, 2)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle("Fondo reactivo al audio", isOn: $theme.reactiveBackdrop.animation(.audenAppleSpring))
+                            .disabled(theme.reduceAnimation)
+                        Text("El fondo respira y se mueve al ritmo de la canción")
+                            .audenFont(.labelSmall)
+                            .foregroundStyle(colors.onSurfaceVariant)
+                    }
 
                     Picker("Tipografía", selection: $theme.typography) {
                         ForEach(AppTypographyMode.allCases) { mode in

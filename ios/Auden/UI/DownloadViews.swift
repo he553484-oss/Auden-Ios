@@ -98,6 +98,8 @@ public struct TrackDownloadButton: View {
             .frame(width: 30, height: 30)
         }
         .buttonStyle(AudenIconBounceButtonStyle())
+        .audenSymbolBounce(value: isDownloaded)
+        .shadow(color: isDownloaded ? Color.accentColor.opacity(0.32) : .clear, radius: isDownloaded ? 8 : 0)
         .accessibilityLabel(isDownloaded ? "Descargado" : "Descargar canción")
         .animation(.audenBouncySpring, value: downloadState)
         .animation(.audenBouncySpring, value: isDownloaded)
