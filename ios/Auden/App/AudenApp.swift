@@ -11,6 +11,7 @@ public struct AudenApp: App {
     @StateObject private var authStore = YtMusicAuthStore.shared
     @StateObject private var player = AudioPlayerEngine.shared
     @State private var audioStatus: BackgroundAudioStatus
+    @Environment(\.scenePhase) private var scenePhase
 
     public init() {
         _audioStatus = State(initialValue: AudioSessionHelper.configurePlaybackSession())
@@ -26,6 +27,11 @@ public struct AudenApp: App {
                 .environmentObject(authStore)
                 .environmentObject(player)
                 .preferredColorScheme(theme.mode.colorScheme)
+                .onChange(of: scenePhase) { phase in
+                    if phase == .inactive || phase == .background {
+                        player.saveSessionSnapshot()
+                    }
+                }
         }
     }
 }

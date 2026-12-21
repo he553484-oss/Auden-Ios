@@ -154,4 +154,18 @@ final class ArtworkPaletteTests: XCTestCase {
         XCTAssertGreaterThan(soft.size.width, 0)
         XCTAssertGreaterThan(soft.size.height, 0)
     }
+
+    @MainActor
+    func testArtworkControllerPrewarmAndMemoryWarning() async throws {
+        let controller = ArtworkController()
+        controller.load(source: .generatedPreset(.midnightCobalt))
+        XCTAssertNotNil(controller.image)
+
+        AudenImageCache.shared.clearMemoryCache()
+        controller.clearCachedBackdrops()
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        await Task.yield()
+
+        XCTAssertNotNil(controller.image)
+    }
 }

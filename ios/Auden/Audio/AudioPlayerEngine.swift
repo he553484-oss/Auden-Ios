@@ -30,6 +30,20 @@ public enum CrossfadeMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
+    public let timeline: [Song]
+    public let currentIndex: Int
+    public let positionSeconds: TimeInterval
+    public let savedAt: Date
+
+    public init(timeline: [Song], currentIndex: Int, positionSeconds: TimeInterval, savedAt: Date = Date()) {
+        self.timeline = timeline
+        self.currentIndex = currentIndex
+        self.positionSeconds = positionSeconds
+        self.savedAt = savedAt
+    }
+}
+
 @MainActor
 public final class AudioPlayerEngine: ObservableObject {
     public static let shared = AudioPlayerEngine()
@@ -217,6 +231,7 @@ public final class AudioPlayerEngine: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var crossfadeTask: Task<Void, Never>?
+    private var sessionSaveTask: Task<Void, Never>?
     private var prefetchedStreamVideoId: String?
     private var cachedArtworkImage: (url: String, image: UIImage)?
     private var cachedLockScreenAnimated: (key: String, entries: [String: Any])?
@@ -230,6 +245,7 @@ public final class AudioPlayerEngine: ObservableObject {
     private let silenceTriggerSeconds: Double = 0.35
 
     private let audioCacheDirectory: URL
+    private let sessionSnapshotURL: URL
     private let limiter = PeakLimiter()
 
     private enum Keys {
@@ -242,11 +258,120 @@ public final class AudioPlayerEngine: ObservableObject {
         static let speed = "auden.player.speed"
     }
 
+    internal nonisolated static let maxPersistedQueueItems = 200
+    internal nonisolated static let sessionMaxAgeSeconds: TimeInterval = 14 * 24 * 3600
+
+    internal nonisolated static func sessionFileURL(in baseDir: URL) -> URL {
+        baseDir.appendingPathComponent("AudenPlaybackSession.json")
+    }
+
+    internal nonisolated static func shouldReusePrefetchedStream(
+        prefetchedVideoId: String?,
+        targetVideoId: String,
+        expiresAt: Date,
+        now: Date = Date()
+    ) -> Bool {
+        guard let prefetchedVideoId, prefetchedVideoId == targetVideoId else { return false }
+        return expiresAt > now.addingTimeInterval(30)
+    }
+
+    internal nonisolated static func trimmedSnapshot(
+        timeline: [Song],
+        currentIndex: Int,
+        positionSeconds: TimeInterval,
+        savedAt: Date = Date(),
+        limit: Int = maxPersistedQueueItems
+    ) -> PlaybackSessionSnapshot? {
+        guard !timeline.isEmpty, timeline.indices.contains(currentIndex) else { return nil }
+        let safePos = positionSeconds.isFinite ? max(0, positionSeconds) : 0
+        if timeline.count <= limit {
+            return PlaybackSessionSnapshot(
+                timeline: timeline,
+                currentIndex: currentIndex,
+                positionSeconds: safePos,
+                savedAt: savedAt
+            )
+        }
+        let half = limit / 2
+        var start = max(0, currentIndex - half)
+        var end = start + limit
+        if end > timeline.count {
+            end = timeline.count
+            start = max(0, end - limit)
+        }
+        let slice = Array(timeline[start..<end])
+        let adjustedIndex = min(max(0, currentIndex - start), slice.count - 1)
+        return PlaybackSessionSnapshot(
+            timeline: slice,
+            currentIndex: adjustedIndex,
+            positionSeconds: safePos,
+            savedAt: savedAt
+        )
+    }
+
+    internal nonisolated static func writeSessionSnapshot(_ snapshot: PlaybackSessionSnapshot, to url: URL) throws {
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(snapshot)
+        try data.write(to: url, options: .atomic)
+    }
+
+    internal nonisolated static func loadSessionSnapshot(
+        from url: URL,
+        maxAge: TimeInterval = sessionMaxAgeSeconds,
+        now: Date = Date()
+    ) -> PlaybackSessionSnapshot? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(PlaybackSessionSnapshot.self, from: data),
+              !decoded.timeline.isEmpty,
+              decoded.timeline.indices.contains(decoded.currentIndex),
+              now.timeIntervalSince(decoded.savedAt) <= maxAge else {
+            return nil
+        }
+        let clampedPos = decoded.positionSeconds.isFinite ? max(0, decoded.positionSeconds) : 0
+        return PlaybackSessionSnapshot(
+            timeline: decoded.timeline,
+            currentIndex: decoded.currentIndex,
+            positionSeconds: clampedPos,
+            savedAt: decoded.savedAt
+        )
+    }
+
+    public func saveSessionSnapshot(to customURL: URL? = nil) {
+        sessionSaveTask?.cancel()
+        let url = customURL ?? sessionSnapshotURL
+        let livePos = livePositionSeconds()
+        guard let snapshot = Self.trimmedSnapshot(
+            timeline: timeline,
+            currentIndex: currentIndex,
+            positionSeconds: livePos
+        ) else {
+            return
+        }
+        Task.detached(priority: .utility) {
+            try? Self.writeSessionSnapshot(snapshot, to: url)
+        }
+    }
+
+    private func scheduleSessionSave() {
+        sessionSaveTask?.cancel()
+        sessionSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.saveSessionSnapshot()
+        }
+    }
+
     private init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         self.audioCacheDirectory = caches.appendingPathComponent("AudenAudioCache", isDirectory: true)
         try? FileManager.default.createDirectory(at: audioCacheDirectory, withIntermediateDirectories: true)
+
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? caches
+        self.sessionSnapshotURL = Self.sessionFileURL(in: appSupport)
 
         let defaults = UserDefaults.standard
         if let rawRepeat = defaults.string(forKey: Keys.repeatMode), let mode = RepeatMode(rawValue: rawRepeat) {
@@ -274,6 +399,18 @@ public final class AudioPlayerEngine: ObservableObject {
         setupAudioLifecycleObservers()
         setupRemoteCommands()
         applyEqualizerCurve()
+
+        if let restored = Self.loadSessionSnapshot(from: sessionSnapshotURL) {
+            self.timeline = restored.timeline
+            self.currentIndex = restored.currentIndex
+            let song = restored.timeline[restored.currentIndex]
+            let dur = max(0, Double(song.durationMillis) / 1000.0)
+            self.duration = dur
+            self.currentTime = dur > 1 ? min(restored.positionSeconds, dur - 1) : max(0, restored.positionSeconds)
+            self.playbackState = .paused
+            publishNowPlayingInfo()
+        }
+
         startTicker()
     }
 
@@ -543,6 +680,7 @@ public final class AudioPlayerEngine: ObservableObject {
         timeline = next
         currentIndex = 0
         startCurrentTrack()
+        scheduleSessionSave()
         Task { await appendAutoplayIfNeeded() }
     }
 
@@ -563,6 +701,7 @@ public final class AudioPlayerEngine: ObservableObject {
             currentIndex = result.startIndex
         }
         startCurrentTrack()
+        scheduleSessionSave()
         Task { await appendAutoplayIfNeeded() }
     }
 
@@ -572,6 +711,7 @@ public final class AudioPlayerEngine: ObservableObject {
             timeline = [entry]
             currentIndex = 0
             startCurrentTrack()
+            scheduleSessionSave()
             return
         }
         let insertAt = QueueTimeline.findUserQueueInsertionIndex(
@@ -581,6 +721,7 @@ public final class AudioPlayerEngine: ObservableObject {
         )
         timeline.insert(entry, at: insertAt)
         prefetchNextTrackIfNeeded()
+        scheduleSessionSave()
     }
 
     public func removeQueueItem(at index: Int) {
@@ -673,6 +814,7 @@ public final class AudioPlayerEngine: ObservableObject {
         playbackState = .paused
         AudioReactivityMonitor.shared.resetLivePulse()
         publishNowPlayingInfo()
+        scheduleSessionSave()
     }
 
     public func resume() {
@@ -695,7 +837,17 @@ public final class AudioPlayerEngine: ObservableObject {
                     return
                 }
             }
-        } else if !engine.isRunning {
+            activeDeck.play()
+            playbackState = .playing
+            applyRateToActiveEngine()
+            publishNowPlayingInfo()
+            return
+        }
+        if currentSong != nil {
+            startCurrentTrack(initialSeekSeconds: currentTime)
+            return
+        }
+        if !engine.isRunning {
             try? engine.start()
         }
         activeDeck.play()
@@ -714,10 +866,12 @@ public final class AudioPlayerEngine: ObservableObject {
         if currentIndex + 1 < timeline.count {
             currentIndex += 1
             startCurrentTrack()
+            scheduleSessionSave()
         } else if repeatMode == .all {
             let firstContext = timeline.firstIndex(where: { $0.queueTier == .context }) ?? 0
             currentIndex = firstContext
             startCurrentTrack()
+            scheduleSessionSave()
         } else {
             pause()
             seek(to: 0)
@@ -733,6 +887,7 @@ public final class AudioPlayerEngine: ObservableObject {
         if currentIndex > 0 {
             currentIndex -= 1
             startCurrentTrack()
+            scheduleSessionSave()
         } else {
             seek(to: 0)
         }
@@ -746,6 +901,7 @@ public final class AudioPlayerEngine: ObservableObject {
         discontinuityCount &+= 1
         currentTime = clamped
         invalidateScheduledDeckCallbacks()
+        scheduleSessionSave()
         if let deck = activeStreamDeck {
             deck.player.seek(
                 to: CMTime(seconds: clamped, preferredTimescale: 600),
@@ -783,7 +939,7 @@ public final class AudioPlayerEngine: ObservableObject {
         activeSecurityScopedURL = url
     }
 
-    private func startCurrentTrack() {
+    private func startCurrentTrack(initialSeekSeconds: TimeInterval = 0) {
         loadTask?.cancel()
         crossfadeTask?.cancel()
         stopAllStreamDecks()
@@ -798,16 +954,30 @@ public final class AudioPlayerEngine: ObservableObject {
         isAutomixBlending = false
         activeTransitionLabel = nil
         isGaplessScheduled = false
-        prefetchedStreamVideoId = nil
-        nextPreparedStream = nil
         silenceRunSeconds = 0
         isSkippingSilenceNow = false
         fallbackTriggeredGenerations.removeAll()
 
         guard let song = currentSong else {
+            nextPreparedFile = nil
+            nextPreparedStream = nil
+            prefetchedStreamVideoId = nil
             AudioReactivityMonitor.shared.resetLivePulse(forVideoId: nil)
             playbackState = .idle
             return
+        }
+
+        if let preparedStream = nextPreparedStream,
+           !Self.shouldReusePrefetchedStream(
+            prefetchedVideoId: preparedStream.videoId,
+            targetVideoId: song.videoId,
+            expiresAt: preparedStream.stream.expiresAt
+           ) {
+            nextPreparedStream = nil
+            prefetchedStreamVideoId = nil
+        }
+        if let preparedFile = nextPreparedFile, preparedFile.videoId != song.videoId {
+            nextPreparedFile = nil
         }
 
         AudioReactivityMonitor.shared.resetLivePulse(forVideoId: song.videoId)
@@ -815,9 +985,10 @@ public final class AudioPlayerEngine: ObservableObject {
         activeGeneration += 1
         discontinuityCount &+= 1
         let generation = activeGeneration
+        let safeInitialSeek = max(0, initialSeekSeconds)
         playbackState = .loading
-        currentTime = 0
         duration = Double(song.durationMillis) / 1000.0
+        currentTime = safeInitialSeek > 0.5 ? min(safeInitialSeek, max(0, duration - 1)) : 0
         activeStreamInfo = nil
         publishNowPlayingInfo()
 
@@ -836,7 +1007,7 @@ public final class AudioPlayerEngine: ObservableObject {
                     self.setActiveSecurityScopedURL(scopedURL)
                     self.activeLocalFileURL = url
                     self.activeStreamInfo = info
-                    self.playAudioFile(file, fileURL: url, generation: generation)
+                    self.playAudioFile(file, fileURL: url, generation: generation, initialSeekSeconds: safeInitialSeek)
                     if crossfadeMode == .automix {
                         Task.detached(priority: .utility) {
                             _ = await AutomixAnalyzer.shared.analyzeIfNeeded(trackId: song.videoId, audioURL: url)
@@ -850,7 +1021,8 @@ public final class AudioPlayerEngine: ObservableObject {
                         stream: stream,
                         song: song,
                         generation: generation,
-                        allowRetry: true
+                        allowRetry: true,
+                        initialSeekSeconds: safeInitialSeek
                     )
                 }
                 guard !Task.isCancelled, generation == activeGeneration else { return }
@@ -958,15 +1130,17 @@ public final class AudioPlayerEngine: ObservableObject {
         return .remoteStream(stream, info)
     }
 
-    private func playAudioFile(_ file: AVAudioFile, fileURL: URL, generation: Int) {
+    private func playAudioFile(_ file: AVAudioFile, fileURL: URL, generation: Int, initialSeekSeconds: TimeInterval = 0) {
         activeFile = file
         activeSampleRate = file.processingFormat.sampleRate
         activeTotalFrames = file.length
         duration = activeSampleRate > 0 ? Double(activeTotalFrames) / activeSampleRate : duration
+        let safeSeek = initialSeekSeconds > 0.5 ? Self.clampedSeekTarget(initialSeekSeconds, duration: duration) : 0
+        let startFrame = AVAudioFramePosition(safeSeek * activeSampleRate)
 
         do {
             try ensureDeckReady(activeDeck, for: file.processingFormat)
-            schedulePlayback(of: file, startingFrame: 0, deck: activeDeck, crossfadeIn: false)
+            schedulePlayback(of: file, startingFrame: startFrame, deck: activeDeck, crossfadeIn: false)
             activeDeck.volume = 1.0
             activeDeck.play()
             playbackState = .playing
@@ -974,7 +1148,7 @@ public final class AudioPlayerEngine: ObservableObject {
             audioSourceReadyToken &+= 1
             publishNowPlayingInfo()
         } catch {
-            playLocalViaAVPlayerFallback(fileURL: fileURL, generation: generation, seekTo: nil)
+            playLocalViaAVPlayerFallback(fileURL: fileURL, generation: generation, seekTo: safeSeek > 0 ? safeSeek : nil)
         }
     }
 
@@ -1216,7 +1390,8 @@ public final class AudioPlayerEngine: ObservableObject {
         stream: ResolvedStream,
         song: Song?,
         generation: Int,
-        allowRetry: Bool
+        allowRetry: Bool,
+        initialSeekSeconds: TimeInterval = 0
     ) async {
         if let expectedMs = stream.approxDurationMs, expectedMs > 0 {
             let expectedSec = Double(expectedMs) / 1000.0
@@ -1241,6 +1416,15 @@ public final class AudioPlayerEngine: ObservableObject {
             activeStreamDeck?.invalidate()
             activeStreamDeck = deck
             attachActiveObservers(to: deck, song: song, generation: generation, allowRetry: allowRetry)
+
+            if initialSeekSeconds > 0.5 {
+                let target = Self.clampedSeekTarget(initialSeekSeconds, duration: duration > 0 ? duration : initialSeekSeconds + 1)
+                deck.player.seek(
+                    to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero,
+                    toleranceAfter: .zero
+                )
+            }
 
             deck.player.play()
             if playbackSpeed != 1.0 {
@@ -1504,7 +1688,9 @@ public final class AudioPlayerEngine: ObservableObject {
         tickerTask?.cancel()
         tickerTask = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                let active = isPlaying || sleepTimer.isRunning
+                let intervalNs: UInt64 = active ? 250_000_000 : 1_000_000_000
+                try? await Task.sleep(nanoseconds: intervalNs)
                 guard !Task.isCancelled else { break }
                 tickPlayback()
             }
@@ -1843,6 +2029,28 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func prefetchNextTrackIfNeeded() {
         guard let nextSong = nextCandidateSong() else { return }
+
+        // Prewarm next cover art + color seed and cached lyrics for instant track switches
+        if let artStr = nextSong.artworkAt(Song.cardArtPx) ?? nextSong.thumbnailUrl,
+           let artURL = URL(string: artStr) {
+            AudenImageCache.shared.prewarm(url: artURL, targetPx: Song.cardArtPx)
+            let cacheKey = artURL.absoluteString
+            if ArtworkSeedCache.shared.seed(for: cacheKey) == nil {
+                Task.detached(priority: .utility) {
+                    if let img = await AudenImageCache.shared.image(for: artURL, targetPx: Song.cardArtPx),
+                       let cg = img.cgImage,
+                       let seed = ArtworkColorMath.extractSeed(from: cg) {
+                        ArtworkSeedCache.shared.store(seed, for: cacheKey)
+                    }
+                }
+            }
+        }
+        if let heroStr = nextSong.artworkAt(Song.playerArtPx),
+           let heroURL = URL(string: heroStr) {
+            AudenImageCache.shared.prewarm(url: heroURL, targetPx: Song.playerArtPx)
+        }
+        ActiveLyricsController.shared.prefetch(song: nextSong)
+
         if nextPreparedFile?.videoId == nextSong.videoId || nextPreparedStream?.videoId == nextSong.videoId {
             return
         }
@@ -1860,6 +2068,7 @@ public final class AudioPlayerEngine: ObservableObject {
                 }
             case .remoteStream(let stream, let info):
                 self.nextPreparedStream = (nextSong.videoId, stream, info)
+                self.prefetchedStreamVideoId = nextSong.videoId
             }
         }
     }

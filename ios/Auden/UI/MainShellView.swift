@@ -80,7 +80,11 @@ public struct MainShellView: View {
                 handleNowPlayingPresentationChange(isPresented)
             }
             .onAppear {
-                if artworkController.image == nil {
+                if let restoredSong = AudioPlayerEngine.shared.currentSong,
+                   let urlStr = restoredSong.artworkAt(Song.cardArtPx) ?? restoredSong.thumbnailUrl,
+                   let url = URL(string: urlStr) {
+                    artworkController.load(source: .remote(url))
+                } else if artworkController.image == nil {
                     artworkController.load(source: .generatedPreset(router.activeCoverPreset))
                 }
                 if router.isNowPlayingPresented {
@@ -99,7 +103,6 @@ public struct MainShellView: View {
             if noMotion {
                 playerRevealProgress = 1
             } else {
-                playerRevealProgress = 0
                 Task { @MainActor in
                     await Task.yield()
                     guard router.isNowPlayingPresented else { return }

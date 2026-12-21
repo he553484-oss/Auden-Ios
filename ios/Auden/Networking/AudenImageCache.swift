@@ -48,8 +48,36 @@ public final class AudenImageCache: @unchecked Sendable {
 
     private let loader = InFlightLoader()
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private var memoryWarningObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clearMemoryCache()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    public func clearMemoryCache() {
+        memoryCache.removeAllObjects()
+    }
+
+    public func prewarm(url: URL, targetPx: Int) {
+        if cachedImage(for: url, targetPx: targetPx) != nil {
+            return
+        }
+        Task.detached(priority: .utility) { [self] in
+            _ = await self.image(for: url, targetPx: targetPx)
+        }
+    }
 
     public func cacheKey(for url: URL, targetPx: Int) -> String {
         "\(url.absoluteString)|\(targetPx)"

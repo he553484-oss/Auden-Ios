@@ -227,4 +227,67 @@ final class QueueTimelineTests: XCTestCase {
             XCTAssertEqual(Int(naturalSize.height.rounded()), 176)
         }
     }
+
+    func testPlaybackSessionSnapshotRoundTripAndClamping() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auden_session_test_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = AudioPlayerEngine.sessionFileURL(in: tempDir)
+        let songs = (0..<240).map { song("s\($0)") }
+        let now = Date()
+        let trimmed = try XCTUnwrap(
+            AudioPlayerEngine.trimmedSnapshot(
+                timeline: songs,
+                currentIndex: 180,
+                positionSeconds: 47.5,
+                savedAt: now,
+                limit: 200
+            )
+        )
+        XCTAssertEqual(trimmed.timeline.count, 200)
+        XCTAssertEqual(trimmed.timeline[trimmed.currentIndex].videoId, "s180")
+        XCTAssertEqual(trimmed.positionSeconds, 47.5, accuracy: 0.01)
+
+        try AudioPlayerEngine.writeSessionSnapshot(trimmed, to: fileURL)
+        let loaded = try XCTUnwrap(AudioPlayerEngine.loadSessionSnapshot(from: fileURL, now: now))
+        XCTAssertEqual(loaded.timeline.count, 200)
+        XCTAssertEqual(loaded.timeline[loaded.currentIndex].videoId, "s180")
+        XCTAssertEqual(loaded.positionSeconds, 47.5, accuracy: 0.01)
+
+        let expired = AudioPlayerEngine.loadSessionSnapshot(
+            from: fileURL,
+            maxAge: 60,
+            now: now.addingTimeInterval(120)
+        )
+        XCTAssertNil(expired)
+    }
+
+    func testPrefetchedStreamReuseCheck() {
+        let now = Date()
+        XCTAssertTrue(
+            AudioPlayerEngine.shouldReusePrefetchedStream(
+                prefetchedVideoId: "abc",
+                targetVideoId: "abc",
+                expiresAt: now.addingTimeInterval(300),
+                now: now
+            )
+        )
+        XCTAssertFalse(
+            AudioPlayerEngine.shouldReusePrefetchedStream(
+                prefetchedVideoId: "abc",
+                targetVideoId: "xyz",
+                expiresAt: now.addingTimeInterval(300),
+                now: now
+            )
+        )
+        XCTAssertFalse(
+            AudioPlayerEngine.shouldReusePrefetchedStream(
+                prefetchedVideoId: "abc",
+                targetVideoId: "abc",
+                expiresAt: now.addingTimeInterval(10),
+                now: now
+            )
+        )
+    }
 }

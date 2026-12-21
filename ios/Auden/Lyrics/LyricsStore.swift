@@ -246,6 +246,7 @@ public final class ActiveLyricsController: ObservableObject {
     private weak var boundPlayer: AudioPlayerEngine?
     private var cachedResults: [LyricsSource: LyricsResult] = [:]
     private var activeTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
     private var audioAlignTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private let preferences: LyricsPreferences
@@ -296,6 +297,38 @@ public final class ActiveLyricsController: ObservableObject {
                 self?.resyncWithAudio()
             }
             .store(in: &cancellables)
+    }
+
+    /// Pre-fetches and caches lyrics for the upcoming track in the background without altering active UI state.
+    public func prefetch(song: Song) {
+        let key = LyricsStore.key(for: song)
+        guard key != currentKey else { return }
+        if (try? store.active(songKey: key)) != nil {
+            return
+        }
+
+        let sources = preferences.enabledSources
+        let order = preferences.sourceOrder
+        let prioritize = preferences.prioritizeSyllableSync
+        let storeRef = store
+
+        prefetchTask?.cancel()
+        prefetchTask = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            guard let found = await LyricsRepository.shared.lookup(
+                videoId: song.videoId,
+                title: song.title,
+                artist: song.artist,
+                durationMs: song.durationMillis,
+                album: song.albumName,
+                sources: sources,
+                order: order,
+                prioritizeSyllableSync: prioritize,
+                onSourceState: { _, _ in }
+            ), !Task.isCancelled else { return }
+            let hasActive = (try? storeRef.activeProvider(songKey: key)) != nil
+            try? storeRef.save(songKey: key, artifact: found.artifact, makeActive: !hasActive)
+        }
     }
 
     public func onSongChanged(_ song: Song?) {

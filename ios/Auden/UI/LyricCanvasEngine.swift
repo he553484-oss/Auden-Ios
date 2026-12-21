@@ -85,15 +85,89 @@ public final class MonotonicLyricClock {
 // MARK: - <16ms Lyric Focus Driver (Single Shared 60Hz Clock for Active Row + Auto-Scroll)
 
 @MainActor
-private final class FocusDisplayLinkProxy: NSObject {
-    weak var owner: LyricFocusDriver?
+private final class HubDisplayLinkProxy: NSObject {
+    weak var hub: LyricDisplayLinkHub?
 
-    init(owner: LyricFocusDriver) {
-        self.owner = owner
+    init(hub: LyricDisplayLinkHub) {
+        self.hub = hub
     }
 
     @objc func handleTick(_ link: CADisplayLink) {
-        owner?.onTick(link)
+        hub?.broadcastTick(link)
+    }
+}
+
+/// Shared 120Hz `CADisplayLink` hub so active karaoke lines and the focus driver all share
+/// a single main-loop display link instead of allocating one per visible row.
+@MainActor
+private final class LyricDisplayLinkHub {
+    static let shared = LyricDisplayLinkHub()
+
+    private final class Subscriber {
+        weak var owner: AnyObject?
+        let handler: (CADisplayLink) -> Void
+
+        init(owner: AnyObject, handler: @escaping (CADisplayLink) -> Void) {
+            self.owner = owner
+            self.handler = handler
+        }
+    }
+
+    private var subscribers: [ObjectIdentifier: Subscriber] = [:]
+    private var displayLink: CADisplayLink?
+    private var proxy: HubDisplayLinkProxy?
+
+    private init() {}
+
+    func register(_ owner: AnyObject, handler: @escaping (CADisplayLink) -> Void) {
+        let key = ObjectIdentifier(owner)
+        subscribers[key] = Subscriber(owner: owner, handler: handler)
+        startIfNeeded()
+    }
+
+    func unregister(_ owner: AnyObject) {
+        subscribers.removeValue(forKey: ObjectIdentifier(owner))
+        stopIfEmpty()
+    }
+
+    func unregister(identifier: ObjectIdentifier) {
+        subscribers.removeValue(forKey: identifier)
+        stopIfEmpty()
+    }
+
+    private func startIfNeeded() {
+        guard displayLink == nil, !subscribers.isEmpty else { return }
+        let p = HubDisplayLinkProxy(hub: self)
+        let link = CADisplayLink(target: p, selector: #selector(HubDisplayLinkProxy.handleTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        proxy = p
+        displayLink = link
+    }
+
+    private func stopIfEmpty() {
+        guard subscribers.isEmpty else { return }
+        displayLink?.invalidate()
+        displayLink = nil
+        proxy = nil
+    }
+
+    fileprivate func broadcastTick(_ link: CADisplayLink) {
+        var deadKeys: [ObjectIdentifier] = []
+        let activeList = Array(subscribers)
+        for (key, sub) in activeList {
+            if sub.owner != nil {
+                sub.handler(link)
+            } else {
+                deadKeys.append(key)
+            }
+        }
+        if !deadKeys.isEmpty {
+            for key in deadKeys {
+                subscribers.removeValue(forKey: key)
+            }
+            stopIfEmpty()
+        }
     }
 }
 
@@ -112,15 +186,15 @@ public final class LyricFocusDriver: ObservableObject {
     private var isVisible: Bool = false
 
     private let clock = MonotonicLyricClock()
-    private var displayLink: CADisplayLink?
-    private var proxy: FocusDisplayLinkProxy?
+    private var isSubscribed = false
 
     public init() {}
 
     deinit {
-        displayLink?.invalidate()
-        displayLink = nil
-        proxy = nil
+        let id = ObjectIdentifier(self)
+        Task { @MainActor in
+            LyricDisplayLinkHub.shared.unregister(identifier: id)
+        }
     }
 
     public func configure(
@@ -162,13 +236,11 @@ public final class LyricFocusDriver: ObservableObject {
         let hasSynced = lines.contains { $0.timeMs > 0 }
         let shouldRun = isPlaying && isVisible && hasSynced
         if shouldRun {
-            if displayLink == nil {
-                let p = FocusDisplayLinkProxy(owner: self)
-                let link = CADisplayLink(target: p, selector: #selector(FocusDisplayLinkProxy.handleTick(_:)))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-                link.add(to: .main, forMode: .common)
-                proxy = p
-                displayLink = link
+            if !isSubscribed {
+                isSubscribed = true
+                LyricDisplayLinkHub.shared.register(self) { [weak self] link in
+                    self?.onTick(link)
+                }
             }
         } else {
             stopDisplayLink()
@@ -176,9 +248,10 @@ public final class LyricFocusDriver: ObservableObject {
     }
 
     private func stopDisplayLink() {
-        displayLink?.invalidate()
-        displayLink = nil
-        proxy = nil
+        if isSubscribed {
+            isSubscribed = false
+            LyricDisplayLinkHub.shared.unregister(self)
+        }
     }
 
     fileprivate func onTick(_ link: CADisplayLink) {
@@ -368,8 +441,7 @@ public final class SweptLyricUIView: UIView {
     private let litContainer = NSTextContainer()
 
     private let clock = MonotonicLyricClock()
-    private var displayLink: CADisplayLink?
-    private var displayLinkProxy: DisplayLinkProxy?
+    private var isDisplayLinkSubscribed = false
 
     private var line = LyricLine(timeMs: 0, text: "")
     private weak var player: AudioPlayerEngine?
@@ -410,9 +482,10 @@ public final class SweptLyricUIView: UIView {
     }
 
     deinit {
-        displayLink?.invalidate()
-        displayLink = nil
-        displayLinkProxy = nil
+        let id = ObjectIdentifier(self)
+        Task { @MainActor in
+            LyricDisplayLinkHub.shared.unregister(identifier: id)
+        }
     }
 
     private func commonInit() {
@@ -433,9 +506,10 @@ public final class SweptLyricUIView: UIView {
     }
 
     func stopDisplayLink() {
-        displayLink?.invalidate()
-        displayLink = nil
-        displayLinkProxy = nil
+        if isDisplayLinkSubscribed {
+            isDisplayLinkSubscribed = false
+            LyricDisplayLinkHub.shared.unregister(self)
+        }
     }
 
     override public func didMoveToWindow() {
@@ -893,14 +967,12 @@ public final class SweptLyricUIView: UIView {
     private func updateDisplayLinkState() {
         let shouldRun = isActive && isPlaying && window != nil && line.isWordSynced
         if shouldRun {
-            if displayLink == nil {
+            if !isDisplayLinkSubscribed {
                 syncClockImmediately()
-                let proxy = DisplayLinkProxy(owner: self)
-                let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleTick(_:)))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-                link.add(to: .main, forMode: .common)
-                displayLinkProxy = proxy
-                displayLink = link
+                isDisplayLinkSubscribed = true
+                LyricDisplayLinkHub.shared.register(self) { [weak self] link in
+                    self?.onDisplayLinkTick(link)
+                }
             }
         } else {
             stopDisplayLink()

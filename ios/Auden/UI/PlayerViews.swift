@@ -346,7 +346,10 @@ public struct NowPlayingSheetView: View {
             )
         }
         .ignoresSafeArea()
-        .onAppear { syncArtwork() }
+        .onAppear {
+            dragDismissOffset = 0
+            syncArtwork()
+        }
         .task(id: "\(activeSong?.videoId ?? "")-\(theme.animatedCoverArt)") {
             activeCanvas = nil
             guard theme.animatedCoverArt,
@@ -766,7 +769,7 @@ public struct NowPlayingSheetView: View {
                     .scaledToFill()
                     .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
                     .frame(width: width, height: height)
-                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .opacity(bleed ? 0.94 : 0.0)
                     .mask(
                         LinearGradient(
@@ -784,11 +787,18 @@ public struct NowPlayingSheetView: View {
 
             ZStack {
                 if let song = activeSong {
-                    RemoteArtworkView(
-                        urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
-                        px: Song.playerArtPx,
-                        cornerRadius: 0
-                    )
+                    ZStack {
+                        if let cachedCover = artworkController.image {
+                            Image(uiImage: cachedCover)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        }
+                        RemoteArtworkView(
+                            urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
+                            px: Song.playerArtPx,
+                            cornerRadius: 0
+                        )
+                    }
                     .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
                     .frame(width: width, height: height)
                     .clipped()

@@ -108,12 +108,85 @@ public final class ArtworkController: ObservableObject {
     @Published public private(set) var seed: ArtworkSeed?
 
     private var activeTask: Task<Void, Never>?
+    private var prewarmTask: Task<Void, Never>?
     private var activeSourceToken: String = ""
-    private var blurCache: [String: UIImage] = [:]
-    private var softBlurCache: [String: UIImage] = [:]
-    private var appleMusicCache: [String: UIImage] = [:]
+    private let blurCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private let softBlurCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private let appleMusicCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private var memoryWarningObserver: NSObjectProtocol?
 
-    public init() {}
+    public init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.clearCachedBackdrops()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+        prewarmTask?.cancel()
+        activeTask?.cancel()
+    }
+
+    public func clearCachedBackdrops() {
+        blurCache.removeAllObjects()
+        softBlurCache.removeAllObjects()
+        appleMusicCache.removeAllObjects()
+    }
+
+    public func prewarm(url: URL) {
+        let cacheKey = url.absoluteString
+        let nsKey = cacheKey as NSString
+        let hasSeed = ArtworkSeedCache.shared.seed(for: cacheKey) != nil
+        let hasAllBlurs = blurCache.object(forKey: nsKey) != nil
+            && softBlurCache.object(forKey: nsKey) != nil
+            && appleMusicCache.object(forKey: nsKey) != nil
+        let hasImage = AudenImageCache.shared.cachedImage(for: url, targetPx: Song.cardArtPx) != nil
+        if hasSeed && hasAllBlurs && hasImage {
+            return
+        }
+
+        prewarmTask?.cancel()
+        prewarmTask = Task(priority: .utility) { [weak self] in
+            let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
+            let downloaded = await AudenImageCache.shared.image(for: url, targetPx: Song.cardArtPx)
+            guard !Task.isCancelled, let downloaded else { return }
+            let computed = await Task.detached(priority: .utility) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
+                let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
+                let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
+                let sb = AudenImageCache.makePlayerSoftBlur(from: downloaded)
+                let am = AudenImageCache.makeAppleMusicBackdrop(from: downloaded)
+                return (s, b, sb, am)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let s = computed.0 {
+                ArtworkSeedCache.shared.store(s, for: cacheKey)
+            }
+            guard let self else { return }
+            self.blurCache.setObject(computed.1, forKey: nsKey)
+            self.softBlurCache.setObject(computed.2, forKey: nsKey)
+            self.appleMusicCache.setObject(computed.3, forKey: nsKey)
+        }
+    }
 
     public func load(source: ArtworkSource) {
         activeTask?.cancel()
@@ -127,23 +200,19 @@ public final class ArtworkController: ObservableObject {
             seed = nil
         case .generatedPreset(let preset):
             let cacheKey = "preset:\(preset.rawValue)"
+            let nsKey = cacheKey as NSString
             activeSourceToken = cacheKey
             let rendered = preset.renderUIImage()
             image = rendered
-            if let cached = ArtworkSeedCache.shared.seed(for: cacheKey) {
-                seed = cached
-            }
-            if let cachedBlur = blurCache[cacheKey] {
-                blurredImage = cachedBlur
-            }
-            if let cachedSoft = softBlurCache[cacheKey] {
-                softBlurImage = cachedSoft
-            }
-            if let cachedAM = appleMusicCache[cacheKey] {
-                appleMusicBackdropImage = cachedAM
-            }
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
-            let hasBlur = blurCache[cacheKey] != nil && softBlurCache[cacheKey] != nil && appleMusicCache[cacheKey] != nil
+            if let cachedSeed { seed = cachedSeed }
+            let cachedBlur = blurCache.object(forKey: nsKey)
+            let cachedSoft = softBlurCache.object(forKey: nsKey)
+            let cachedAM = appleMusicCache.object(forKey: nsKey)
+            if let cachedBlur { blurredImage = cachedBlur }
+            if let cachedSoft { softBlurImage = cachedSoft }
+            if let cachedAM { appleMusicBackdropImage = cachedAM }
+            let hasBlur = cachedBlur != nil && cachedSoft != nil && cachedAM != nil
             if cachedSeed == nil || !hasBlur {
                 activeTask = Task {
                     let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
@@ -158,24 +227,28 @@ public final class ArtworkController: ObservableObject {
                         ArtworkSeedCache.shared.store(s, for: cacheKey)
                         self.seed = s
                     }
-                    self.blurCache[cacheKey] = computed.1
+                    self.blurCache.setObject(computed.1, forKey: nsKey)
                     self.blurredImage = computed.1
-                    self.softBlurCache[cacheKey] = computed.2
+                    self.softBlurCache.setObject(computed.2, forKey: nsKey)
                     self.softBlurImage = computed.2
-                    self.appleMusicCache[cacheKey] = computed.3
+                    self.appleMusicCache.setObject(computed.3, forKey: nsKey)
                     self.appleMusicBackdropImage = computed.3
                 }
             }
         case .asset(let name):
             let cacheKey = "asset:\(name)"
+            let nsKey = cacheKey as NSString
             activeSourceToken = cacheKey
             let loaded = UIImage(named: name)
             image = loaded
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             if let cachedSeed { seed = cachedSeed }
-            if let cachedBlur = blurCache[cacheKey] { blurredImage = cachedBlur }
-            if let cachedSoft = softBlurCache[cacheKey] { softBlurImage = cachedSoft }
-            if let cachedAM = appleMusicCache[cacheKey] { appleMusicBackdropImage = cachedAM }
+            let cachedBlur = blurCache.object(forKey: nsKey)
+            let cachedSoft = softBlurCache.object(forKey: nsKey)
+            let cachedAM = appleMusicCache.object(forKey: nsKey)
+            if let cachedBlur { blurredImage = cachedBlur }
+            if let cachedSoft { softBlurImage = cachedSoft }
+            if let cachedAM { appleMusicBackdropImage = cachedAM }
             guard let loaded else {
                 blurredImage = nil
                 softBlurImage = nil
@@ -183,7 +256,7 @@ public final class ArtworkController: ObservableObject {
                 seed = nil
                 return
             }
-            if cachedSeed == nil || blurCache[cacheKey] == nil || softBlurCache[cacheKey] == nil || appleMusicCache[cacheKey] == nil {
+            if cachedSeed == nil || cachedBlur == nil || cachedSoft == nil || cachedAM == nil {
                 activeTask = Task {
                     let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
                         let s = cachedSeed ?? loaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
@@ -197,16 +270,17 @@ public final class ArtworkController: ObservableObject {
                         ArtworkSeedCache.shared.store(s, for: cacheKey)
                         self.seed = s
                     }
-                    self.blurCache[cacheKey] = computed.1
+                    self.blurCache.setObject(computed.1, forKey: nsKey)
                     self.blurredImage = computed.1
-                    self.softBlurCache[cacheKey] = computed.2
+                    self.softBlurCache.setObject(computed.2, forKey: nsKey)
                     self.softBlurImage = computed.2
-                    self.appleMusicCache[cacheKey] = computed.3
+                    self.appleMusicCache.setObject(computed.3, forKey: nsKey)
                     self.appleMusicBackdropImage = computed.3
                 }
             }
         case .remote(let url):
             let cacheKey = url.absoluteString
+            let nsKey = cacheKey as NSString
             activeSourceToken = cacheKey
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             if let cachedSeed { seed = cachedSeed }
@@ -215,16 +289,19 @@ public final class ArtworkController: ObservableObject {
             if let cachedMemImage {
                 self.image = cachedMemImage
             }
-            if let cachedBlur = blurCache[cacheKey] {
+            let cachedBlur = blurCache.object(forKey: nsKey)
+            let cachedSoft = softBlurCache.object(forKey: nsKey)
+            let cachedAM = appleMusicCache.object(forKey: nsKey)
+            if let cachedBlur {
                 self.blurredImage = cachedBlur
             }
-            if let cachedSoft = softBlurCache[cacheKey] {
+            if let cachedSoft {
                 self.softBlurImage = cachedSoft
             }
-            if let cachedAM = appleMusicCache[cacheKey] {
+            if let cachedAM {
                 self.appleMusicBackdropImage = cachedAM
             }
-            if cachedMemImage != nil && blurCache[cacheKey] != nil && softBlurCache[cacheKey] != nil && appleMusicCache[cacheKey] != nil && cachedSeed != nil {
+            if cachedMemImage != nil && cachedBlur != nil && cachedSoft != nil && cachedAM != nil && cachedSeed != nil {
                 return
             }
 
@@ -249,11 +326,11 @@ public final class ArtworkController: ObservableObject {
                     ArtworkSeedCache.shared.store(s, for: cacheKey)
                     self.seed = s
                 }
-                self.blurCache[cacheKey] = computed.1
+                self.blurCache.setObject(computed.1, forKey: nsKey)
                 self.blurredImage = computed.1
-                self.softBlurCache[cacheKey] = computed.2
+                self.softBlurCache.setObject(computed.2, forKey: nsKey)
                 self.softBlurImage = computed.2
-                self.appleMusicCache[cacheKey] = computed.3
+                self.appleMusicCache.setObject(computed.3, forKey: nsKey)
                 self.appleMusicBackdropImage = computed.3
             }
         }

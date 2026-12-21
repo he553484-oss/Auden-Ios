@@ -70,20 +70,17 @@ private struct CachedRemoteArtworkImage: View {
     }
 
     var body: some View {
+        let memHit = AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx)
+        let resolvedImage = (loadedKey == cacheKey ? loadedImage : nil) ?? memHit
+        let isInstant = memHit != nil || revealed
+
         Group {
-            if let uiImage = currentImage {
+            if let uiImage = resolvedImage {
                 Image(uiImage: uiImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .opacity(revealed ? 1 : 0.01)
-                    .scaleEffect(revealed ? 1.0 : 0.97)
-                    .onAppear {
-                        if !revealed {
-                            withAnimation(.easeOut(duration: 0.24)) {
-                                revealed = true
-                            }
-                        }
-                    }
+                    .opacity(isInstant ? 1 : 0.01)
+                    .scaleEffect(isInstant ? 1.0 : 0.97)
             } else {
                 Rectangle()
                     .fill(Color.secondary.opacity(0.18))
@@ -99,10 +96,11 @@ private struct CachedRemoteArtworkImage: View {
                 revealed = true
                 return
             }
+            revealed = false
             if let img = await AudenImageCache.shared.image(for: url, targetPx: targetPx), !Task.isCancelled {
                 loadedKey = key
                 loadedImage = img
-                withAnimation(.easeOut(duration: 0.24)) {
+                withAnimation(.easeOut(duration: 0.22)) {
                     revealed = true
                 }
             }
