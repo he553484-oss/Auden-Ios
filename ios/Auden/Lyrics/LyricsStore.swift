@@ -325,9 +325,9 @@ public final class ActiveLyricsController: ObservableObject {
                 order: order,
                 prioritizeSyllableSync: prioritize,
                 onSourceState: { _, _ in }
-            ), !Task.isCancelled else { return }
+            ), let artifact = found.artifact, !Task.isCancelled else { return }
             let hasActive = (try? storeRef.activeProvider(songKey: key)) != nil
-            try? storeRef.save(songKey: key, artifact: found.artifact, makeActive: !hasActive)
+            try? storeRef.save(songKey: key, artifact: artifact, makeActive: !hasActive)
         }
     }
 

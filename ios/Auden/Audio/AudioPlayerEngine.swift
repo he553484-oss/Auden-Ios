@@ -1423,7 +1423,7 @@ public final class AudioPlayerEngine: ObservableObject {
                     to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero,
                     toleranceAfter: .zero
-                )
+                ) { _ in }
             }
 
             deck.player.play()
