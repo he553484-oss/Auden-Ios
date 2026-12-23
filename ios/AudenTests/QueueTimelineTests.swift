@@ -332,10 +332,10 @@ final class QueueTimelineTests: XCTestCase {
     @MainActor
     func testSweptLyricMeasuredSizeInvariantAcrossFocus() {
         let words = [
-            LyricWord(text: "Hola", startMs: 0, endMs: 400),
-            LyricWord(text: "mundo", startMs: 400, endMs: 900),
-            LyricWord(text: "probando", startMs: 900, endMs: 1400),
-            LyricWord(text: "saltos", startMs: 1400, endMs: 1900)
+            LyricWord(startMs: 0, endMs: 400, text: "Hola"),
+            LyricWord(startMs: 400, endMs: 900, text: "mundo"),
+            LyricWord(startMs: 900, endMs: 1400, text: "probando"),
+            LyricWord(startMs: 1400, endMs: 1900, text: "saltos")
         ]
         let line = LyricLine(
             id: 1,
