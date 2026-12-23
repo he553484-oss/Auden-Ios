@@ -153,6 +153,16 @@ public final class ArtworkController: ObservableObject {
         appleMusicCache.removeAllObjects()
     }
 
+    public func activeSourceMatches(song: Song?) -> Bool {
+        guard let song, !activeSourceToken.isEmpty else { return false }
+        let candidates = [
+            song.artworkAt(Song.cardArtPx),
+            song.artworkAt(Song.playerArtPx),
+            song.thumbnailUrl
+        ].compactMap { $0 }
+        return candidates.contains(activeSourceToken)
+    }
+
     public func prewarm(url: URL) {
         let cacheKey = url.absoluteString
         let nsKey = cacheKey as NSString

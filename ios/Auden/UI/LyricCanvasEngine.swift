@@ -310,6 +310,7 @@ public struct SweptLyricCanvasView: UIViewRepresentable {
     public let isPlaying: Bool
     public let pausedPositionMs: Int64
     public let reduceMotion: Bool
+    public let isNearFocus: Bool
 
     public init(
         line: LyricLine,
@@ -323,7 +324,8 @@ public struct SweptLyricCanvasView: UIViewRepresentable {
         isPast: Bool,
         isPlaying: Bool,
         pausedPositionMs: Int64 = 0,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        isNearFocus: Bool = true
     ) {
         self.line = line
         self.player = player
@@ -337,6 +339,7 @@ public struct SweptLyricCanvasView: UIViewRepresentable {
         self.isPlaying = isPlaying
         self.pausedPositionMs = pausedPositionMs
         self.reduceMotion = reduceMotion
+        self.isNearFocus = isNearFocus
     }
 
     public func makeUIView(context: Context) -> SweptLyricUIView {
@@ -375,7 +378,8 @@ public struct SweptLyricCanvasView: UIViewRepresentable {
             isPast: isPast,
             isPlaying: isPlaying,
             pausedPositionMs: pausedPositionMs,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            isNearFocus: isNearFocus
         )
     }
 }
@@ -455,6 +459,7 @@ public final class SweptLyricUIView: UIView {
     private var isPlaying: Bool = false
     private var pausedPositionMs: Int64 = 0
     private var reduceMotion: Bool = false
+    private var isNearFocus: Bool = true
 
     private var currentPreciseDrawMs: Double = 0
     private var wordRanges: [NSRange] = []
@@ -568,14 +573,17 @@ public final class SweptLyricUIView: UIView {
         isPast: Bool,
         isPlaying: Bool,
         pausedPositionMs: Int64,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        isNearFocus: Bool = true
     ) {
         let lineChanged = self.line != line
+        let focusChanged = self.isNearFocus != isNearFocus
         let stateChanged = self.isActive != isActive
             || self.isPast != isPast
             || self.isPlaying != isPlaying
             || self.offsetMs != offsetMs
             || self.reduceMotion != reduceMotion
+            || focusChanged
             || (!isPlaying && self.pausedPositionMs != pausedPositionMs)
 
         self.line = line
@@ -590,6 +598,7 @@ public final class SweptLyricUIView: UIView {
         self.isPlaying = isPlaying
         self.pausedPositionMs = pausedPositionMs
         self.reduceMotion = reduceMotion
+        self.isNearFocus = isNearFocus
 
         rebuildTextIfNeeded(lineChanged: lineChanged)
         if bounds.width > 20 {
@@ -683,7 +692,8 @@ public final class SweptLyricUIView: UIView {
     private func rebuildLayersIfNeeded(forTotalWidth totalWidth: CGFloat) {
         let usableWidth = max(40, totalWidth - contentInsets.left - contentInsets.right)
         let scale = max(window?.screen.scale ?? traitCollection.displayScale, 2.0)
-        let buildSig = "\(lastTextConfigSignature)|\(Int(usableWidth.rounded()))|\(Int(scale * 10))"
+        let buildWordSlots = line.isWordSynced && !slices.isEmpty && (isActive || isNearFocus)
+        let buildSig = "\(lastTextConfigSignature)|\(Int(usableWidth.rounded()))|\(Int(scale * 10))|\(buildWordSlots ? 1 : 0)"
         guard buildSig != lastBuiltLayerSignature else { return }
         lastBuiltLayerSignature = buildSig
 
@@ -706,7 +716,7 @@ public final class SweptLyricUIView: UIView {
         fmt.scale = scale
         fmt.opaque = false
 
-        if !line.isWordSynced || slices.isEmpty {
+        if !buildWordSlots {
             let used = dimLayout.usedRect(for: dimContainer)
             let renderSize = CGSize(width: ceil(usableWidth + wordPadX * 2), height: ceil(used.height + wordPadY * 2))
             let frame = CGRect(x: contentInsets.left - wordPadX, y: contentInsets.top - wordPadY, width: renderSize.width, height: renderSize.height)

@@ -49,15 +49,24 @@ public struct NowPlayingSheetView: View {
 
     private let onDismiss: (() -> Void)?
     private let interactiveDismissProgress: Binding<CGFloat>?
+    private let onInteractiveDragChanged: ((CGFloat) -> Void)?
+    private let onInteractiveDragEnded: ((CGFloat, CGFloat) -> Void)?
+    private let overrideSafeInsets: EdgeInsets?
 
     public init(
         player: AudioPlayerEngine = .shared,
         onDismiss: (() -> Void)? = nil,
-        interactiveDismissProgress: Binding<CGFloat>? = nil
+        interactiveDismissProgress: Binding<CGFloat>? = nil,
+        onInteractiveDragChanged: ((CGFloat) -> Void)? = nil,
+        onInteractiveDragEnded: ((CGFloat, CGFloat) -> Void)? = nil,
+        overrideSafeInsets: EdgeInsets? = nil
     ) {
         self.player = player
         self.onDismiss = onDismiss
         self.interactiveDismissProgress = interactiveDismissProgress
+        self.onInteractiveDragChanged = onInteractiveDragChanged
+        self.onInteractiveDragEnded = onInteractiveDragEnded
+        self.overrideSafeInsets = overrideSafeInsets
     }
 
     private var effectiveReduceMotion: Bool { theme.reduceAnimation || sysReduceMotion }
@@ -87,13 +96,13 @@ public struct NowPlayingSheetView: View {
 
     public var body: some View {
         GeometryReader { screenGeo in
-            let realInsets = AudenDeviceLayout.realSafeAreaInsets(fallback: screenGeo.safeAreaInsets)
+            let realInsets = overrideSafeInsets ?? AudenDeviceLayout.realSafeAreaInsets(fallback: screenGeo.safeAreaInsets)
             let fullWidth = screenGeo.size.width
             let fullHeight = screenGeo.size.height
             let usableHeight = max(fullHeight - realInsets.top - realInsets.bottom, 420)
             let horizontalPad = AudenDeviceLayout.playerHorizontalPadding(for: fullWidth)
             let coverSide = AudenDeviceLayout.playerCoverSide(width: fullWidth, usableHeight: usableHeight)
-            let dismissProgress = min(max(dragDismissOffset / 280, 0), 1)
+            let dismissProgress = onInteractiveDragChanged == nil ? min(max(dragDismissOffset / 280, 0), 1) : 0
             let isImmersiveLyrics = (panelMode == .lyrics && lyricsChromeHidden)
 
             ZStack(alignment: .top) {
@@ -321,26 +330,37 @@ public struct NowPlayingSheetView: View {
                 }
             }
             .frame(width: fullWidth, height: fullHeight)
-            .clipShape(RoundedRectangle(cornerRadius: dragDismissOffset > 2 ? 38 : 0, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: (onInteractiveDragChanged == nil && dragDismissOffset > 2) ? 38 : 0, style: .continuous))
             .scaleEffect(1.0 - dismissProgress * 0.06, anchor: .top)
             .opacity(1.0 - Double(dismissProgress) * 0.15)
-            .offset(y: dragDismissOffset)
+            .offset(y: onInteractiveDragChanged == nil ? dragDismissOffset : 0)
             .gesture(
-                DragGesture(minimumDistance: 20)
+                DragGesture(minimumDistance: 14)
                     .onChanged { value in
-                        if panelMode == .artwork && !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.2 {
-                            dragDismissOffset = value.translation.height * 0.65
+                        if panelMode == .artwork && !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.15 {
+                            if let onInteractiveDragChanged {
+                                onInteractiveDragChanged(value.translation.height)
+                            } else {
+                                dragDismissOffset = value.translation.height * 0.65
+                            }
                         }
                     }
                     .onEnded { value in
+                        let dy = value.translation.height
                         let predicted = value.predictedEndTranslation.height
-                        if panelMode == .artwork && !isScrubbing && (value.translation.height > 110 || predicted > 220) {
-                            AudenHaptics.light()
-                            closePlayer()
-                        } else {
-                            withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
-                                dragDismissOffset = 0
+                        if panelMode == .artwork && !isScrubbing {
+                            if let onInteractiveDragEnded {
+                                onInteractiveDragEnded(dy, predicted)
+                            } else if dy > 110 || predicted > 220 {
+                                AudenHaptics.light()
+                                closePlayer()
+                            } else {
+                                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
+                                    dragDismissOffset = 0
+                                }
                             }
+                        } else if onInteractiveDragEnded != nil {
+                            onInteractiveDragEnded?(0, 0)
                         }
                     }
             )
@@ -415,15 +435,31 @@ public struct NowPlayingSheetView: View {
     }
 
     private var sheetHandleDismissGesture: some Gesture {
-        DragGesture(minimumDistance: 16)
+        DragGesture(minimumDistance: 12)
             .onChanged { value in
-                if !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.15 {
-                    dragDismissOffset = value.translation.height * 0.7
+                guard !isScrubbing,
+                      value.translation.height > 0,
+                      abs(value.translation.height) > abs(value.translation.width) * 1.1 else {
+                    return
+                }
+                if let onInteractiveDragChanged {
+                    onInteractiveDragChanged(value.translation.height)
+                } else {
+                    dragDismissOffset = value.translation.height * 0.72
                 }
             }
             .onEnded { value in
+                let dy = value.translation.height
                 let predicted = value.predictedEndTranslation.height
-                if !isScrubbing && (value.translation.height > 90 || predicted > 190) {
+                if let onInteractiveDragEnded {
+                    if !isScrubbing {
+                        onInteractiveDragEnded(dy, predicted)
+                    } else {
+                        onInteractiveDragEnded(0, 0)
+                    }
+                    return
+                }
+                if !isScrubbing && (dy > 90 || predicted > 190) {
                     AudenHaptics.light()
                     closePlayer()
                 } else {
@@ -439,14 +475,18 @@ public struct NowPlayingSheetView: View {
            let urlStr = song.artworkAt(Song.cardArtPx) ?? song.thumbnailUrl,
            let url = URL(string: urlStr) {
             artworkController.load(source: .remote(url))
+        } else {
+            artworkController.load(source: .none)
         }
     }
 
-    private func toggleFavoriteWithBurst() {
+    private func toggleFavoriteWithBurst(fireExternalBurst: Bool = true) {
         guard let song = activeSong else { return }
-        AudenHaptics.light()
+        if fireExternalBurst {
+            AudenHaptics.light()
+        }
         let nowLiked = favorites.toggle(song)
-        if nowLiked {
+        if nowLiked && fireExternalBurst {
             starBurstTrigger += 1
         }
         Task {
@@ -531,25 +571,17 @@ public struct NowPlayingSheetView: View {
         HStack(spacing: 6) {
             if let song = activeSong {
                 let isLiked = favorites.contains(song.videoId)
-                Button {
-                    toggleFavoriteWithBurst()
-                } label: {
-                    ZStack {
-                        if !effectiveReduceMotion {
-                            StarBurstOverlay(trigger: starBurstTrigger)
-                        }
-                        Image(systemName: isLiked ? "star.fill" : "star")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(isLiked ? Color(rgb: 0xFFD60A) : Color.white.opacity(0.90))
-                            .scaleEffect(isLiked ? 1.08 : 1.0)
-                            .animation(.audenBouncySpring, value: isLiked)
-                            .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
-                    }
-                    .frame(width: 34, height: 34)
-                    .contentShape(Circle())
+                AppleMusicStarButton(
+                    isLiked: isLiked,
+                    size: 17,
+                    hitSize: 34,
+                    inactiveColor: Color.white.opacity(0.90),
+                    activeColor: Color(rgb: 0xFFD60A),
+                    trigger: starBurstTrigger,
+                    accessibilityLabel: isLiked ? "Quitar de favoritos" : "Favorito"
+                ) {
+                    toggleFavoriteWithBurst(fireExternalBurst: false)
                 }
-                .buttonStyle(AudenCardPressStyle())
-                .accessibilityLabel(isLiked ? "Quitar de favoritos" : "Favorito")
             }
 
             Menu {
@@ -578,6 +610,14 @@ public struct NowPlayingSheetView: View {
                                 ))
                             } label: {
                                 Label("Ir al artista", systemImage: "person.wave.2")
+                            }
+                        }
+                        if song.isVideo {
+                            Button {
+                                AudenHaptics.selection()
+                                player.toggleVideoAudioMode()
+                            } label: {
+                                Label("Ver video", systemImage: "play.tv")
                             }
                         }
                         if !song.videoId.hasPrefix("local:") {
@@ -788,7 +828,8 @@ public struct NowPlayingSheetView: View {
             ZStack {
                 if let song = activeSong {
                     ZStack {
-                        if let cachedCover = artworkController.image {
+                        if artworkController.activeSourceMatches(song: activeSong),
+                           let cachedCover = artworkController.image {
                             Image(uiImage: cachedCover)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
@@ -2276,39 +2317,6 @@ public struct PlayingWaveformBarsView: View {
                 }
             }
             .frame(height: 16)
-        }
-    }
-}
-
-private struct StarBurstOverlay: View {
-    let trigger: Int
-    @State private var burstProgress: CGFloat = 0
-    @State private var burstOpacity: Double = 0
-
-    var body: some View {
-        ZStack {
-            ForEach(0..<6, id: \.self) { idx in
-                let angle = Double(idx) * (.pi / 3.0)
-                Circle()
-                    .fill(Color(rgb: 0xFFD60A))
-                    .frame(width: 4, height: 4)
-                    .offset(
-                        x: cos(angle) * (6 + 13 * burstProgress),
-                        y: sin(angle) * (6 + 13 * burstProgress)
-                    )
-                    .scaleEffect(max(0.2, 1.15 - burstProgress * 0.65))
-                    .opacity(burstOpacity)
-            }
-        }
-        .allowsHitTesting(false)
-        .onChange(of: trigger) { value in
-            guard value > 0 else { return }
-            burstProgress = 0
-            burstOpacity = 1.0
-            withAnimation(.easeOut(duration: 0.45)) {
-                burstProgress = 1.0
-                burstOpacity = 0.0
-            }
         }
     }
 }

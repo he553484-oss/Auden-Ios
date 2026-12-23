@@ -699,3 +699,195 @@ public extension Animation {
         .spring(response: 0.44, dampingFraction: 0.85)
     }
 }
+
+/// Multi-layered Apple Music golden glow bloom, expanding ring, and radial sparkles for favorite taps.
+public struct AppleMusicStarBurstOverlay: View {
+    public let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var ringScale: CGFloat = 0.35
+    @State private var ringOpacity: Double = 0
+    @State private var bloomScale: CGFloat = 0.2
+    @State private var bloomOpacity: Double = 0
+    @State private var particleProgress: CGFloat = 0
+    @State private var particleOpacity: Double = 0
+
+    public init(trigger: Int) {
+        self.trigger = trigger
+    }
+
+    public var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(rgb: 0xFFF3B0).opacity(0.95),
+                            Color(rgb: 0xFFD60A).opacity(0.55),
+                            Color(rgb: 0xFF9F0A).opacity(0.18),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 2,
+                        endRadius: 24
+                    )
+                )
+                .frame(width: 48, height: 48)
+                .scaleEffect(bloomScale)
+                .opacity(bloomOpacity)
+
+            Circle()
+                .strokeBorder(
+                    AngularGradient(
+                        colors: [
+                            Color(rgb: 0xFFF3B0),
+                            Color(rgb: 0xFFD60A),
+                            Color(rgb: 0xFF9F0A),
+                            Color(rgb: 0xFFD60A),
+                            Color(rgb: 0xFFF3B0)
+                        ],
+                        center: .center
+                    ),
+                    lineWidth: 2.0
+                )
+                .frame(width: 30, height: 30)
+                .scaleEffect(ringScale)
+                .opacity(ringOpacity)
+
+            ForEach(0..<8, id: \.self) { idx in
+                let angle = Double(idx) * (.pi / 4.0) + (idx.isMultiple(of: 2) ? 0.0 : 0.14)
+                let dist: CGFloat = idx.isMultiple(of: 2) ? 24 : 18
+                Group {
+                    if idx.isMultiple(of: 2) {
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(Color(rgb: 0xFFF3B0))
+                    } else {
+                        Circle()
+                            .fill(Color(rgb: 0xFFD60A))
+                            .frame(width: 3.6, height: 3.6)
+                    }
+                }
+                .offset(
+                    x: cos(angle) * (5 + dist * particleProgress),
+                    y: sin(angle) * (5 + dist * particleProgress)
+                )
+                .rotationEffect(.degrees(Double(particleProgress) * (idx.isMultiple(of: 2) ? 45 : -30)))
+                .scaleEffect(max(0.15, 1.15 - particleProgress * 0.72))
+                .opacity(particleOpacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .onChange(of: trigger) { value in
+            guard value > 0, !reduceMotion else { return }
+            bloomScale = 0.2
+            bloomOpacity = 0.92
+            ringScale = 0.35
+            ringOpacity = 0.90
+            particleProgress = 0
+            particleOpacity = 1.0
+
+            withAnimation(.easeOut(duration: 0.42)) {
+                bloomScale = 1.65
+                bloomOpacity = 0
+            }
+            withAnimation(.timingCurve(0.2, 0.9, 0.25, 1.0, duration: 0.46)) {
+                ringScale = 1.55
+                ringOpacity = 0
+            }
+            withAnimation(.easeOut(duration: 0.54)) {
+                particleProgress = 1.0
+                particleOpacity = 0
+            }
+        }
+    }
+}
+
+/// Reusable Apple Music star favorite toggle button with warm ambient glow and elastic pop burst.
+public struct AppleMusicStarButton: View {
+    public let isLiked: Bool
+    public let size: CGFloat
+    public let hitSize: CGFloat
+    public let inactiveColor: Color
+    public let activeColor: Color
+    public let trigger: Int
+    public let accessibilityLabel: String
+    public let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var localBurst = 0
+    @State private var popScale: CGFloat = 1.0
+    @State private var tiltDegrees: Double = 0
+
+    public init(
+        isLiked: Bool,
+        size: CGFloat = 17,
+        hitSize: CGFloat = 34,
+        inactiveColor: Color = Color.white.opacity(0.90),
+        activeColor: Color = Color(rgb: 0xFFD60A),
+        trigger: Int = 0,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) {
+        self.isLiked = isLiked
+        self.size = size
+        self.hitSize = hitSize
+        self.inactiveColor = inactiveColor
+        self.activeColor = activeColor
+        self.trigger = trigger
+        self.accessibilityLabel = accessibilityLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        Button {
+            if !isLiked {
+                AudenHaptics.medium()
+                firePop()
+            } else {
+                AudenHaptics.selection()
+            }
+            action()
+        } label: {
+            ZStack {
+                AppleMusicStarBurstOverlay(trigger: localBurst)
+
+                Image(systemName: isLiked ? "star.fill" : "star")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(isLiked ? activeColor : inactiveColor)
+                    .shadow(color: isLiked ? activeColor.opacity(0.58) : Color.black.opacity(0.24), radius: isLiked ? 9 : 3, y: isLiked ? 0 : 1)
+                    .shadow(color: isLiked ? Color(rgb: 0xFF9F0A).opacity(0.32) : .clear, radius: isLiked ? 16 : 0)
+                    .scaleEffect(popScale * (isLiked ? 1.04 : 1.0))
+                    .rotationEffect(.degrees(tiltDegrees))
+                    .audenSymbolReplace()
+                    .animation(.audenBouncySpring, value: isLiked)
+            }
+            .frame(width: hitSize, height: hitSize)
+            .contentShape(Circle())
+        }
+        .buttonStyle(AudenCardPressStyle())
+        .accessibilityLabel(accessibilityLabel)
+        .onChange(of: trigger) { value in
+            if value > 0 {
+                firePop()
+            }
+        }
+    }
+
+    private func firePop() {
+        localBurst += 1
+        guard !reduceMotion else { return }
+        popScale = 0.72
+        tiltDegrees = -10
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.45)) {
+            popScale = 1.24
+            tiltDegrees = 8
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 170_000_000)
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) {
+                popScale = 1.0
+                tiltDegrees = 0
+            }
+        }
+    }
+}

@@ -21,8 +21,10 @@ public struct MainShellView: View {
     @Namespace private var glassNamespace
     @State private var isPlayerMounted = false
     @State private var playerRevealProgress: CGFloat = 0
-    @State private var playerDragFraction: CGFloat = 0
+    @State private var playerDragOffset: CGFloat = 0
+    @State private var isDraggingPlayer = false
     @State private var playerDismissTask: Task<Void, Never>?
+    @ObservedObject private var player = AudioPlayerEngine.shared
 
     public init() {}
 
@@ -30,99 +32,114 @@ public struct MainShellView: View {
     private var colors: AppThemeColors { .resolve(isDark: isDark) }
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var navAccent: Color { theme.accent.navColor(isLightTheme: !isDark) }
+    private var activeDragFraction: CGFloat {
+        min(max(playerDragOffset / 300.0, 0), 1)
+    }
     private var effectivePlayerProgress: CGFloat {
         guard isPlayerMounted else { return 0 }
-        return max(0, min(1, playerRevealProgress * (1.0 - playerDragFraction * 0.48)))
+        return max(0, min(1, playerRevealProgress * (1.0 - activeDragFraction * 0.55)))
+    }
+    private var playerBackgroundTint: Color {
+        theme.dynamicArtworkTheme
+            ? artworkController.palette(isDark: true, fallbackAccent: accent).background
+            : Color.black
     }
 
     public var body: some View {
-        shell
-            .scaleEffect(1.0 - effectivePlayerProgress * 0.062, anchor: .center)
-            .clipShape(RoundedRectangle(cornerRadius: effectivePlayerProgress * 26, style: .continuous))
-            .brightness(-Double(effectivePlayerProgress) * 0.14)
-            .allowsHitTesting(!router.isNowPlayingPresented)
-            .tint(accent)
-            .sheet(isPresented: $router.isAccountSheetPresented) {
-                AccountSheetView()
-                    .environmentObject(router)
-                    .environmentObject(theme)
-                    .environmentObject(authStore)
-                    .audenSheetStyle()
-                    .preferredColorScheme(theme.mode.colorScheme)
-            }
-            .sheet(isPresented: Binding(
-                get: { automixEngine.promptVisible && !router.isNowPlayingPresented },
-                set: { if !$0 { automixEngine.dismissPrompt() } }
-            )) {
-                AutomixEngineAlertView()
-                    .presentationDetents([.fraction(0.56), .large])
-                    .audenSheetStyle()
-            }
-            .overlay {
-                if isPlayerMounted {
-                    GeometryReader { rootGeo in
-                        ZStack {
-                            Color.black
-                                .opacity(Double(effectivePlayerProgress) * 0.34)
-                                .ignoresSafeArea()
-                                .allowsHitTesting(false)
+        ZStack {
+            shell
+                .allowsHitTesting(!router.isNowPlayingPresented)
+                .tint(accent)
 
-                            nowPlayingPresentation(screenHeight: rootGeo.size.height)
-                        }
+            if isPlayerMounted {
+                GeometryReader { rootGeo in
+                    let screenSize = rootGeo.size
+                    let realInsets = AudenDeviceLayout.realSafeAreaInsets(fallback: rootGeo.safeAreaInsets)
+                    ZStack(alignment: .top) {
+                        Color.black
+                            .opacity(Double(effectivePlayerProgress) * 0.44)
+                            .frame(width: screenSize.width, height: screenSize.height)
+                            .allowsHitTesting(false)
+
+                        playerOverlayPresentation(screenSize: screenSize, safeInsets: realInsets)
                     }
-                    .ignoresSafeArea()
-                    .transition(.identity)
+                    .frame(width: screenSize.width, height: screenSize.height)
                 }
+                .ignoresSafeArea()
+                .zIndex(50)
+                .transition(.identity)
             }
-            .background(Color.black.ignoresSafeArea())
-            .preferredColorScheme(router.isNowPlayingPresented ? .dark : theme.mode.colorScheme)
-            .onChange(of: router.isNowPlayingPresented) { isPresented in
-                handleNowPlayingPresentationChange(isPresented)
+        }
+        .sheet(isPresented: $router.isAccountSheetPresented) {
+            AccountSheetView()
+                .environmentObject(router)
+                .environmentObject(theme)
+                .environmentObject(authStore)
+                .audenSheetStyle()
+                .preferredColorScheme(theme.mode.colorScheme)
+        }
+        .sheet(isPresented: Binding(
+            get: { automixEngine.promptVisible && !router.isNowPlayingPresented },
+            set: { if !$0 { automixEngine.dismissPrompt() } }
+        )) {
+            AutomixEngineAlertView()
+                .presentationDetents([.fraction(0.56), .large])
+                .audenSheetStyle()
+        }
+        .preferredColorScheme(router.isNowPlayingPresented ? .dark : theme.mode.colorScheme)
+        .onChange(of: router.isNowPlayingPresented) { isPresented in
+            handleNowPlayingPresentationChange(isPresented)
+        }
+        .onAppear {
+            if let restoredSong = AudioPlayerEngine.shared.currentSong,
+               let urlStr = restoredSong.artworkAt(Song.cardArtPx) ?? restoredSong.thumbnailUrl,
+               let url = URL(string: urlStr) {
+                artworkController.load(source: .remote(url))
+            } else if artworkController.image == nil {
+                artworkController.load(source: .generatedPreset(router.activeCoverPreset))
             }
-            .onAppear {
-                if let restoredSong = AudioPlayerEngine.shared.currentSong,
-                   let urlStr = restoredSong.artworkAt(Song.cardArtPx) ?? restoredSong.thumbnailUrl,
-                   let url = URL(string: urlStr) {
-                    artworkController.load(source: .remote(url))
-                } else if artworkController.image == nil {
-                    artworkController.load(source: .generatedPreset(router.activeCoverPreset))
-                }
-                if router.isNowPlayingPresented {
-                    isPlayerMounted = true
-                    playerRevealProgress = 1
-                }
+            if router.isNowPlayingPresented {
+                isPlayerMounted = true
+                playerRevealProgress = 1
             }
+        }
     }
 
     private func handleNowPlayingPresentationChange(_ isPresented: Bool) {
         playerDismissTask?.cancel()
         let noMotion = reduceMotion || theme.reduceAnimation
         if isPresented {
-            playerDragFraction = 0
+            let wasMounted = isPlayerMounted
+            isDraggingPlayer = false
+            playerDragOffset = 0
             isPlayerMounted = true
             if noMotion {
                 playerRevealProgress = 1
+            } else if wasMounted {
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.90)) {
+                    playerRevealProgress = 1
+                }
             } else {
-                Task { @MainActor in
-                    await Task.yield()
+                DispatchQueue.main.async {
                     guard router.isNowPlayingPresented else { return }
-                    withAnimation(.spring(response: 0.48, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.44, dampingFraction: 0.90)) {
                         playerRevealProgress = 1
                     }
                 }
             }
         } else {
+            isDraggingPlayer = false
             if noMotion {
                 playerRevealProgress = 0
-                playerDragFraction = 0
+                playerDragOffset = 0
                 isPlayerMounted = false
             } else {
-                withAnimation(.spring(response: 0.44, dampingFraction: 0.88)) {
+                withAnimation(.spring(response: 0.40, dampingFraction: 0.90)) {
                     playerRevealProgress = 0
-                    playerDragFraction = 0
+                    playerDragOffset = 0
                 }
                 playerDismissTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 470_000_000)
+                    try? await Task.sleep(nanoseconds: 450_000_000)
                     guard !Task.isCancelled, !router.isNowPlayingPresented else { return }
                     isPlayerMounted = false
                 }
@@ -130,30 +147,73 @@ public struct MainShellView: View {
         }
     }
 
-    @ViewBuilder
-    private func nowPlayingPresentation(screenHeight: CGFloat) -> some View {
-        let p = playerRevealProgress
-        let noMotion = reduceMotion || theme.reduceAnimation
-        let scale = 0.90 + 0.10 * p
-        let yOffset = (1.0 - p) * max(360, screenHeight - 136)
-        let corner = (1.0 - p) * 34.0
-        let visOpacity = noMotion ? Double(p) : min(1.0, Double(p) * 2.2)
+    private func handlePlayerDragChanged(_ translationY: CGFloat) {
+        isDraggingPlayer = true
+        playerDragOffset = max(0, translationY * 0.84)
+    }
 
-        NowPlayingSheetView(
-            player: AudioPlayerEngine.shared,
-            onDismiss: {
-                router.isNowPlayingPresented = false
-            },
-            interactiveDismissProgress: $playerDragFraction
-        )
+    private func handlePlayerDragEnded(translationY: CGFloat, predictedEndY: CGFloat) {
+        let noMotion = reduceMotion || theme.reduceAnimation
+        isDraggingPlayer = false
+        if translationY > 105 || predictedEndY > 230 {
+            AudenHaptics.light()
+            router.isNowPlayingPresented = false
+        } else {
+            withAnimation(noMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+                playerDragOffset = 0
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func playerOverlayPresentation(screenSize: CGSize, safeInsets: EdgeInsets) -> some View {
+        let p = playerRevealProgress
+        let pClamped = max(0, min(1, p))
+        let noMotion = reduceMotion || theme.reduceAnimation
+        let dragFrac = min(max(playerDragOffset / max(280, screenSize.height * 0.38), 0), 1)
+        let scale = (0.92 + 0.08 * pClamped) * (1.0 - dragFrac * 0.045)
+        let baseOffsetY = max(0, (1.0 - p) * max(320, screenSize.height - 92))
+        let totalYOffset = baseOffsetY + playerDragOffset
+        let revealCorner = (1.0 - pClamped) * 44.0
+        let dragCorner: CGFloat = dragFrac > 0.005 ? min(44.0, 24.0 + dragFrac * 20.0) : 0.0
+        let corner = max(revealCorner, dragCorner)
+        let visOpacity = noMotion ? Double(pClamped) : min(1.0, Double(pClamped) * 2.6)
+
+        Group {
+            if player.shouldShowVideoPlayer {
+                VideoPlayerSheetView(
+                    player: player,
+                    overrideSafeInsets: safeInsets,
+                    onDismiss: {
+                        router.isNowPlayingPresented = false
+                    },
+                    onInteractiveDragChanged: handlePlayerDragChanged,
+                    onInteractiveDragEnded: handlePlayerDragEnded
+                )
+                .transition(.opacity)
+            } else {
+                NowPlayingSheetView(
+                    player: player,
+                    onDismiss: {
+                        router.isNowPlayingPresented = false
+                    },
+                    interactiveDismissProgress: nil,
+                    onInteractiveDragChanged: handlePlayerDragChanged,
+                    onInteractiveDragEnded: handlePlayerDragEnded,
+                    overrideSafeInsets: safeInsets
+                )
+                .transition(.opacity)
+            }
+        }
+        .animation(noMotion ? nil : .easeInOut(duration: 0.24), value: player.shouldShowVideoPlayer)
         .environmentObject(router)
         .environmentObject(theme)
         .environmentObject(artworkController)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .frame(width: screenSize.width, height: screenSize.height)
+        .background(playerBackgroundTint)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .scaleEffect(scale, anchor: .bottom)
-        .offset(y: yOffset)
+        .offset(y: totalYOffset)
         .opacity(visOpacity)
     }
 

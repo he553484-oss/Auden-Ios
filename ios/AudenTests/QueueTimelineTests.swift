@@ -290,4 +290,95 @@ final class QueueTimelineTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testFavoriteArtistsStorePersistenceAndToggle() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auden_fav_artists_\(UUID().uuidString)", isDirectory: true)
+        let fileURL = dir.appendingPathComponent("favorite_artists.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = FavoriteArtistsStore(fileURL: fileURL)
+        XCTAssertFalse(store.contains("UC_TEST_1"))
+
+        let added = store.toggle(browseId: "UC_TEST_1", name: "Artista Uno", thumbnailUrl: "https://example.com/a.jpg")
+        XCTAssertTrue(added)
+        XCTAssertTrue(store.contains("UC_TEST_1"))
+
+        let reloaded = FavoriteArtistsStore(fileURL: fileURL)
+        XCTAssertTrue(reloaded.contains("UC_TEST_1"))
+        XCTAssertEqual(reloaded.artists.first?.name, "Artista Uno")
+
+        let removed = reloaded.toggle(browseId: "UC_TEST_1", name: "Artista Uno", thumbnailUrl: nil)
+        XCTAssertFalse(removed)
+        XCTAssertFalse(reloaded.contains("UC_TEST_1"))
+
+        let reloadedAfterRemove = FavoriteArtistsStore(fileURL: fileURL)
+        XCTAssertFalse(reloadedAfterRemove.contains("UC_TEST_1"))
+    }
+
+    func testStreamResolverMuxedVideoRanking() {
+        let candidates: [(itag: Int?, height: Int, kbps: Int, mime: String)] = [
+            (itag: 247, height: 720, kbps: 1200, mime: "video/webm; codecs=\"vp9\""),
+            (itag: 18, height: 360, kbps: 600, mime: "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\""),
+            (itag: 313, height: 2160, kbps: 8000, mime: "video/mp4; codecs=\"avc1.640028\""),
+            (itag: 22, height: 720, kbps: 2000, mime: "video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"")
+        ]
+        let ranked = StreamResolver.rankMuxedVideoCandidates(candidates, preferredMaxHeight: 1080)
+        XCTAssertEqual(ranked.first, 3) // 720p MP4 avc1 within 1080p cap beats 360p, 4K, and webm
+        XCTAssertEqual(ranked.last, 0)  // webm ranked last behind MP4 candidates
+    }
+
+    @MainActor
+    func testSweptLyricMeasuredSizeInvariantAcrossFocus() {
+        let words = [
+            LyricWord(text: "Hola", startMs: 0, endMs: 400),
+            LyricWord(text: "mundo", startMs: 400, endMs: 900),
+            LyricWord(text: "probando", startMs: 900, endMs: 1400),
+            LyricWord(text: "saltos", startMs: 1400, endMs: 1900)
+        ]
+        let line = LyricLine(
+            id: 1,
+            timeMs: 0,
+            text: "Hola mundo probando saltos",
+            words: words
+        )
+        let view = SweptLyricUIView(frame: CGRect(x: 0, y: 0, width: 320, height: 80))
+        view.configure(
+            line: line,
+            player: nil,
+            textColor: .white,
+            accentGlow: .white,
+            textAlignment: .left,
+            fontSize: 28,
+            offsetMs: 0,
+            isActive: true,
+            isPast: false,
+            isPlaying: false,
+            pausedPositionMs: 200,
+            reduceMotion: false,
+            isNearFocus: true
+        )
+        let activeSize = view.measuredSize(forTotalWidth: 320)
+
+        view.configure(
+            line: line,
+            player: nil,
+            textColor: .white,
+            accentGlow: .white,
+            textAlignment: .left,
+            fontSize: 28,
+            offsetMs: 0,
+            isActive: false,
+            isPast: false,
+            isPlaying: false,
+            pausedPositionMs: 200,
+            reduceMotion: false,
+            isNearFocus: false
+        )
+        let farSize = view.measuredSize(forTotalWidth: 320)
+
+        XCTAssertEqual(activeSize.width, farSize.width, accuracy: 0.5)
+        XCTAssertEqual(activeSize.height, farSize.height, accuracy: 0.5)
+    }
 }

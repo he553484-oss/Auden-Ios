@@ -116,6 +116,15 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] `AppIcon.png` (`1024x1024`) y Launch Screen (`AudenLogo` / `Logo.png` + `LaunchBackground` `#000000`) configurados en `Info.plist` y `Assets.xcassets`
 - [x] Tests unitarios finales (`PolishTests`)
 
+### Fase 19 — Correcciones críticas, Reproductor de Video con Letras Sync y Favoritos Apple Music
+- [x] Eliminación de franjas negras fuera del reproductor: retirado `.clipShape` y `.scaleEffect` de `shell` en `MainShellView.swift` y eliminadas transformaciones duplicadas en `NowPlayingSheetView`
+- [x] Letras sin reacomodo al avanzar: `SweptLyricCanvasView` montado en todas las filas palabra por palabra (`isNearFocus`) con `measuredSize` invariante y filas de pausa instrumental de altura fija (`36pt`)
+- [x] Aislamiento de colores y portadas: `ArtworkController` dedicado por vista de detalle (`BrowseDetailView` y `ArtistDetailView`), relleno de portada/álbum en pistas y `"Top canciones"` con miniatura de canción
+- [x] Reproductor dedicado de videos musicales (`VideoPlayerView.swift`): streaming HLS / MP4 muxed en `StreamResolver.resolveVideo`, modo retrato teatro + letras sincronizadas, modo cine pantalla completa con subtítulos karaoke flotantes, cambio Video↔Audio y sincronización IA en segundo plano sobre pista M4A
+- [x] Botón de estrella estilo Apple Music (`AppleMusicStarButton`) con halo dorado/partículas y soporte de artistas favoritos (`FavoriteArtistsStore` + carrusel en `FavoritesListView`, funcional sin cuenta)
+- [x] Transición unificada ultra fluida de abrir/cerrar reproductor con único driver de resorte y arrastre en `MainShellView.swift`
+- [x] Tests unitarios (`QueueTimelineTests`: persistencia `FavoriteArtistsStore`, ranking de video muxed y tamaño invariante de `SweptLyricUIView`)
+
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
 - Sin JIT; toda la lógica (`ZemerCipherService` vía `JavaScriptCore`), `OnnxRuntimeBindings` (`1.24.2`), DSP vocal/beats en `Accelerate/vDSP` y ecualización corren sin JIT.

@@ -131,6 +131,24 @@ public final class AudioPlayerEngine: ObservableObject {
     @Published public private(set) var isAutomixBlending: Bool = false
     @Published public private(set) var activeTransitionLabel: String?
     @Published public private(set) var activeStreamInfo: String?
+    @Published public private(set) var activeVideoPlayer: AVPlayer?
+    @Published public private(set) var isPlayingVideo: Bool = false
+    @Published public var preferAudioOnlyForVideo: Bool = false
+
+    public var shouldShowVideoPlayer: Bool {
+        (currentSong?.isVideo == true || isPlayingVideo) && !preferAudioOnlyForVideo
+    }
+
+    public func toggleVideoAudioMode() {
+        let savedPos = livePositionSeconds()
+        let wasPlaying = isPlaying
+        preferAudioOnlyForVideo.toggle()
+        guard currentSong?.isVideo == true else { return }
+        startCurrentTrack(initialSeekSeconds: savedPos)
+        if !wasPlaying {
+            pause()
+        }
+    }
 
     public let equalizerSettings = EqualizerSettings()
     public let sleepTimer = SleepTimerManager()
@@ -954,6 +972,8 @@ public final class AudioPlayerEngine: ObservableObject {
         isAutomixBlending = false
         activeTransitionLabel = nil
         isGaplessScheduled = false
+        activeVideoPlayer = nil
+        isPlayingVideo = false
         silenceRunSeconds = 0
         isSkippingSilenceNow = false
         fallbackTriggeredGenerations.removeAll()
@@ -1124,6 +1144,13 @@ public final class AudioPlayerEngine: ObservableObject {
             return .remoteStream(nextPreparedStream.stream, nextPreparedStream.info)
         }
 
+        // 4b. Dedicated native video stream (adaptive HLS / muxed MP4) for music videos
+        if song.isVideo && !preferAudioOnlyForVideo {
+            if let videoStream = try? await StreamResolver.shared.resolveVideo(videoId: song.videoId) {
+                return .remoteStream(videoStream, "Video · \(videoStream.clientName)")
+            }
+        }
+
         // 5. Resolve live stream across sources (Addons -> JioSaavn -> YouTube Music with Zemer/PoToken)
         let stream = try await MultiSourceStreamResolver.resolve(for: song)
         let info = "\(stream.clientName) · \(stream.kbps) kbps"
@@ -1266,7 +1293,8 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func resolvePlayableStream(for stream: ResolvedStream) async -> PlayableStreamResolution {
         let mimeLower = stream.mimeType.lowercased()
-        let isDirectContainer = stream.url.isFileURL
+        let isDirectContainer = stream.isVideoStream
+            || stream.url.isFileURL
             || stream.url.scheme?.lowercased() == "ipod-library"
             || stream.isHLS
             || stream.url.pathExtension.lowercased() == "m3u8"
@@ -1415,6 +1443,13 @@ public final class AudioPlayerEngine: ObservableObject {
             )
             activeStreamDeck?.invalidate()
             activeStreamDeck = deck
+            if effectiveStream.isVideoStream || origStream.isVideoStream {
+                activeVideoPlayer = deck.player
+                isPlayingVideo = true
+            } else {
+                activeVideoPlayer = nil
+                isPlayingVideo = false
+            }
             attachActiveObservers(to: deck, song: song, generation: generation, allowRetry: allowRetry)
 
             if initialSeekSeconds > 0.5 {
@@ -1680,6 +1715,8 @@ public final class AudioPlayerEngine: ObservableObject {
         activeStreamDeck = nil
         outgoingStreamDeck?.invalidate()
         outgoingStreamDeck = nil
+        activeVideoPlayer = nil
+        isPlayingVideo = false
     }
 
     // MARK: - Ticker, Gapless, Crossfade & Automix

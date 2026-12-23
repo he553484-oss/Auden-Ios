@@ -496,26 +496,27 @@ public struct SyncedLyricsPanelView: View {
         let lyricAnim: Animation? = reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.40)
 
         if line.isGap {
-            if isActive {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { _ in
-                    let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
-                    let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
-                    let endMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
-                    let progress = Float(max(0, pos - line.timeMs)) / Float(max(1, endMs - line.timeMs))
-                    InstrumentalDotsView(
-                        progress: progress,
-                        color: palette.onBackground,
-                        videoId: player.currentSong?.videoId,
-                        reactive: reactiveBackdrop,
-                        timeSec: TimeInterval(pos) / 1000.0
-                    )
-                        .frame(maxWidth: .infinity, alignment: frameAlign)
-                        .padding(.vertical, 10)
+            ZStack(alignment: frameAlign) {
+                if isActive {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { _ in
+                        let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
+                        let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
+                        let endMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
+                        let progress = Float(max(0, pos - line.timeMs)) / Float(max(1, endMs - line.timeMs))
+                        InstrumentalDotsView(
+                            progress: progress,
+                            color: palette.onBackground,
+                            videoId: player.currentSong?.videoId,
+                            reactive: reactiveBackdrop,
+                            timeSec: TimeInterval(pos) / 1000.0
+                        )
                         .padding(.horizontal, 8)
+                    }
+                    .transition(.opacity)
                 }
-            } else {
-                Color.clear.frame(height: 6)
             }
+            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36, alignment: frameAlign)
+            .animation(lyricAnim, value: isActive)
         } else {
             let rowAlpha: Double = userPausedAutoScroll
                 ? (isActive ? 1.0 : 0.80)
@@ -557,10 +558,10 @@ public struct SyncedLyricsPanelView: View {
         isRight: Bool
     ) -> some View {
         let offset = Int64(lyrics.effectiveOffsetMs)
-        let mountCanvas = line.isWordSynced && (isActive || distance <= 1)
+        let nearFocus = isActive || distance <= 2
 
         VStack(alignment: hAlign, spacing: 6) {
-            if mountCanvas {
+            if line.isWordSynced {
                 SweptLyricCanvasView(
                     line: line,
                     player: player,
@@ -573,7 +574,8 @@ public struct SyncedLyricsPanelView: View {
                     isPast: isPast,
                     isPlaying: isPlaying,
                     pausedPositionMs: pausedPositionMs,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    isNearFocus: nearFocus
                 )
             } else {
                 let litAlpha: Double = (isActive || isPast) ? 1.0 : 0.44
@@ -588,8 +590,7 @@ public struct SyncedLyricsPanelView: View {
             }
 
             if let bg = line.background {
-                let mountBgCanvas = bg.isWordSynced && (isActive || distance <= 1)
-                if mountBgCanvas {
+                if bg.isWordSynced {
                     SweptLyricCanvasView(
                         line: bg,
                         player: player,
@@ -602,7 +603,8 @@ public struct SyncedLyricsPanelView: View {
                         isPast: isPast,
                         isPlaying: isPlaying,
                         pausedPositionMs: pausedPositionMs,
-                        reduceMotion: reduceMotion
+                        reduceMotion: reduceMotion,
+                        isNearFocus: nearFocus
                     )
                 } else {
                     Text(bg.text)

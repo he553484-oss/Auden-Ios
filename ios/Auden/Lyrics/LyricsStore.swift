@@ -404,8 +404,9 @@ public final class ActiveLyricsController: ObservableObject {
         let localURL = source.localURL
             ?? (song.localPath ?? song.localUri).flatMap { resolveLocalFileURL($0) }
             ?? DownloadManager.shared.localFileURL(forVideoId: song.videoId)
-        let stream = (localURL == nil) ? source.stream : nil
-        guard localURL != nil || (stream != nil && !(stream?.isHLS ?? true)) else { return }
+        let initialStream = (localURL == nil) ? source.stream : nil
+        let isRemoteVideoOrHLS = localURL == nil && !song.videoId.hasPrefix("local:") && !song.videoId.hasPrefix("file:") && (initialStream == nil || initialStream?.isHLS == true || initialStream?.isVideoStream == true)
+        guard localURL != nil || (initialStream != nil && !(initialStream?.isHLS ?? true) && !(initialStream?.isVideoStream ?? false)) || isRemoteVideoOrHLS else { return }
 
         let expectedMs = currentTrackDurationMs(for: song)
         isAudioAligning = true
@@ -413,11 +414,23 @@ public final class ActiveLyricsController: ObservableObject {
             if force {
                 await AudioLyricsAligner.shared.invalidateCache(for: song.videoId)
             }
+            var alignStream: ResolvedStream? = (initialStream?.isHLS == false && initialStream?.isVideoStream == false) ? initialStream : nil
+            if localURL == nil && alignStream == nil && isRemoteVideoOrHLS {
+                alignStream = try? await StreamResolver.shared.resolve(videoId: song.videoId, requireM4a: true)
+            }
+            guard !Task.isCancelled else { return }
+            guard localURL != nil || (alignStream != nil && !(alignStream?.isHLS ?? true)) else {
+                await MainActor.run { [weak self] in
+                    guard let self, self.currentKey == key else { return }
+                    self.isAudioAligning = false
+                }
+                return
+            }
             let aligned = await AudioLyricsAligner.shared.align(
                 result: raw,
                 videoId: song.videoId,
                 audioURL: localURL,
-                stream: stream,
+                stream: alignStream,
                 expectedDurationMs: expectedMs
             )
             await MainActor.run { [weak self] in

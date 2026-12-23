@@ -136,3 +136,96 @@ public final class FavoriteSongsStore: ObservableObject {
         }
     }
 }
+
+public struct FavoriteArtist: Codable, Equatable, Identifiable, Hashable, Sendable {
+    public let browseId: String
+    public let name: String
+    public let thumbnailUrl: String?
+    public let addedAt: Date
+
+    public var id: String { browseId }
+
+    public init(browseId: String, name: String, thumbnailUrl: String?, addedAt: Date = Date()) {
+        self.browseId = browseId
+        self.name = name
+        self.thumbnailUrl = thumbnailUrl
+        self.addedAt = addedAt
+    }
+}
+
+/// Persistent local favorite artists store (`Application Support/Auden/favorite_artists.json`).
+/// Works seamlessly for guest, offline, and signed-in accounts.
+@MainActor
+public final class FavoriteArtistsStore: ObservableObject {
+    public static let shared = FavoriteArtistsStore()
+
+    @Published public private(set) var artists: [FavoriteArtist] = []
+    @Published public private(set) var ids: Set<String> = []
+
+    private let fileURL: URL
+    private let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
+    }()
+    private let decoder = JSONDecoder()
+
+    public init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.fileURL = base.appendingPathComponent("Auden", isDirectory: true)
+                .appendingPathComponent("favorite_artists.json")
+        }
+        loadFromDisk()
+        ids = Set(artists.map(\.browseId))
+    }
+
+    public func contains(_ browseId: String) -> Bool {
+        ids.contains(browseId)
+    }
+
+    @discardableResult
+    public func toggle(browseId: String, name: String, thumbnailUrl: String?) -> Bool {
+        guard !browseId.isEmpty else { return false }
+        if let idx = artists.firstIndex(where: { $0.browseId == browseId }) {
+            artists.remove(at: idx)
+            ids.remove(browseId)
+            persistToDisk()
+            return false
+        }
+        let item = FavoriteArtist(browseId: browseId, name: name, thumbnailUrl: thumbnailUrl)
+        artists.insert(item, at: 0)
+        ids.insert(browseId)
+        persistToDisk()
+        return true
+    }
+
+    public func remove(_ browseId: String) {
+        guard let idx = artists.firstIndex(where: { $0.browseId == browseId }) else { return }
+        artists.remove(at: idx)
+        ids.remove(browseId)
+        persistToDisk()
+    }
+
+    private func loadFromDisk() {
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? decoder.decode([FavoriteArtist].self, from: data) else {
+            return
+        }
+        var seen = Set<String>()
+        self.artists = decoded.filter { !$0.browseId.isEmpty && seen.insert($0.browseId).inserted }
+    }
+
+    private func persistToDisk() {
+        do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try encoder.encode(artists)
+            try data.write(to: fileURL, options: [.atomic])
+        } catch {
+            // Non-fatal persistence failure
+        }
+    }
+}

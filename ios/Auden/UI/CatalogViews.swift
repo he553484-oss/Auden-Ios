@@ -851,6 +851,7 @@ public struct BrowseDetailView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
+    @StateObject private var detailArtwork = ArtworkController()
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var favorites = FavoriteSongsStore.shared
     @ObservedObject private var downloadManager = DownloadManager.shared
@@ -877,7 +878,7 @@ public struct BrowseDetailView: View {
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var palette: ArtworkPalette {
         theme.dynamicArtworkTheme
-            ? artworkController.palette(isDark: isDark, fallbackAccent: accent)
+            ? detailArtwork.palette(isDark: isDark, fallbackAccent: accent)
             : ArtworkPalette.fallback(isDark: isDark, accent: accent)
     }
 
@@ -1366,7 +1367,9 @@ public struct BrowseDetailView: View {
         errorMessage = nil
         if let thumb = initialThumbnail,
            let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
-            artworkController.load(source: .remote(url))
+            detailArtwork.load(source: .remote(url))
+        } else {
+            detailArtwork.load(source: .none)
         }
         do {
             let loaded = try await YtMusicRepository.shared.browseSongs(browseId: browseId)
@@ -1376,7 +1379,7 @@ public struct BrowseDetailView: View {
             self.libraryState = loaded.library
             if let thumb = loaded.header?.thumbnailUrl,
                let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
-                artworkController.load(source: .remote(url))
+                detailArtwork.load(source: .remote(url))
             }
         } catch {
             self.errorMessage = error.localizedDescription
@@ -1406,9 +1409,36 @@ public struct BrowseDetailView: View {
     }
 
     private func selectAndProbe(_ song: Song) {
-        let idx = songs.firstIndex(where: { $0.videoId == song.videoId }) ?? 0
+        let enriched = songs.map { s -> Song in
+            guard s.thumbnailUrl == nil, let thumb = displayThumb else { return s }
+            return Song(
+                videoId: s.videoId,
+                title: s.title,
+                artist: s.artist,
+                thumbnailUrl: thumb,
+                durationText: s.durationText,
+                artistId: s.artistId,
+                artists: s.artists,
+                albumId: s.albumId ?? (browseId.hasPrefix("MPRE") ? browseId : nil),
+                albumName: s.albumName ?? (browseId.hasPrefix("MPRE") ? displayTitle : nil),
+                trackNumber: s.trackNumber,
+                discNumber: s.discNumber,
+                year: s.year,
+                isVideo: s.isVideo,
+                isVideoOrigin: s.isVideoOrigin,
+                setVideoId: s.setVideoId,
+                isExplicit: s.isExplicit,
+                feedbackToken: s.feedbackToken,
+                localUri: s.localUri,
+                localPath: s.localPath,
+                isDjClip: s.isDjClip,
+                queueTier: s.queueTier,
+                queueEntryId: s.queueEntryId
+            )
+        }
+        let idx = enriched.firstIndex(where: { $0.videoId == song.videoId }) ?? 0
         router.playContext(
-            songs: songs,
+            songs: enriched,
             startIndex: idx,
             artworkController: artworkController,
             source: QueueSource(title: displayTitle, type: .browse, id: browseId)
@@ -1424,8 +1454,10 @@ public struct ArtistDetailView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
     @EnvironmentObject private var artworkController: ArtworkController
+    @StateObject private var artistArtwork = ArtworkController()
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var favorites = FavoriteSongsStore.shared
+    @ObservedObject private var favoriteArtists = FavoriteArtistsStore.shared
     @ObservedObject private var downloadManager = DownloadManager.shared
 
     @State private var artistPage: ArtistPageData?
@@ -1446,7 +1478,7 @@ public struct ArtistDetailView: View {
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var palette: ArtworkPalette {
         theme.dynamicArtworkTheme
-            ? artworkController.palette(isDark: isDark, fallbackAccent: accent)
+            ? artistArtwork.palette(isDark: isDark, fallbackAccent: accent)
             : ArtworkPalette.fallback(isDark: isDark, accent: accent)
     }
 
@@ -1571,29 +1603,31 @@ public struct ArtistDetailView: View {
                                     .opacity((artistPage?.songs ?? []).isEmpty ? 0.55 : 1.0)
                                     .accessibilityLabel("Reproducir artista")
 
-                                    Button {
-                                        guard let sub = subscription else { return }
-                                        AudenHaptics.selection()
-                                        let next = !sub.subscribed
-                                        subscription = SubscriptionState(channelId: sub.channelId, subscribed: next)
-                                        Task {
-                                            if (try? await YtMusicRepository.shared.setSubscribed(channelId: sub.channelId, subscribed: next)) == nil {
-                                                subscription = sub
+                                    let isFavArtist = favoriteArtists.contains(browseId)
+                                    AppleMusicStarButton(
+                                        isLiked: isFavArtist,
+                                        size: 19,
+                                        hitSize: 46,
+                                        inactiveColor: .white,
+                                        activeColor: Color(rgb: 0xFFD60A),
+                                        accessibilityLabel: isFavArtist ? "Quitar artista de favoritos" : "Añadir artista a favoritos"
+                                    ) {
+                                        let nowFav = favoriteArtists.toggle(
+                                            browseId: browseId,
+                                            name: displayName,
+                                            thumbnailUrl: heroImageURL
+                                        )
+                                        if let sub = subscription {
+                                            subscription = SubscriptionState(channelId: sub.channelId, subscribed: nowFav)
+                                            Task {
+                                                _ = try? await YtMusicRepository.shared.setSubscribed(
+                                                    channelId: sub.channelId,
+                                                    subscribed: nowFav
+                                                )
                                             }
                                         }
-                                    } label: {
-                                        Image(systemName: subscription?.subscribed == true ? "star.fill" : "star")
-                                            .font(.system(size: 18, weight: .semibold))
-                                            .foregroundStyle(subscription?.subscribed == true ? Color(rgb: 0xFFD60A) : .white)
-                                            .audenSymbolReplace()
-                                            .animation(.audenInteractiveSpring, value: subscription?.subscribed == true)
-                                            .frame(width: 46, height: 46)
-                                            .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
                                     }
-                                    .buttonStyle(AudenCardPressStyle())
-                                    .disabled(subscription == nil)
-                                    .opacity(subscription == nil ? 0.45 : 1.0)
-                                    .accessibilityLabel(subscription?.subscribed == true ? "Siguiendo al artista" : "Seguir artista")
+                                    .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
                                 }
                             }
                         }
@@ -1694,7 +1728,7 @@ public struct ArtistDetailView: View {
                                         browseId: moreId,
                                         title: "Top canciones — \(displayName)",
                                         subtitle: displayName,
-                                        thumbnailUrl: heroImageURL
+                                        thumbnailUrl: artistPage.songs.first?.thumbnailUrl
                                     ))
                                 } else {
                                     let shelf = HomeShelf(
@@ -1985,7 +2019,9 @@ public struct ArtistDetailView: View {
                 self.subscription = page.subscription
                 if let thumb = page.thumbnailUrl ?? initialThumbnail,
                    let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
-                    artworkController.load(source: .remote(url))
+                    artistArtwork.load(source: .remote(url))
+                } else {
+                    artistArtwork.load(source: .none)
                 }
             } catch {
                 self.errorMessage = error.localizedDescription

@@ -140,24 +140,22 @@ public actor YtMusicRepository {
 
     public func browseSongs(browseId: String) async throws -> SongPage {
         let response = try await client.browse(browseId: browseId)
-        let page: SongPage
+        let rawPage: SongPage
         if browseId.hasPrefix("MPREb") {
-            page = await albumPageOf(response)
+            rawPage = await albumPageOf(response, browseId: browseId)
         } else {
-            page = pageOf(response)
+            rawPage = pageOf(response)
         }
-        if browseId.hasPrefix("VL") {
-            return SongPage(
-                songs: page.songs,
-                continuation: page.continuation,
-                suggestedSongs: page.suggestedSongs,
-                library: page.library,
-                owned: InnertubeParser.parsePlaylistOwned(response),
-                header: page.header,
-                description: page.description
-            )
-        }
-        return page
+        let filledSongs = backfillAlbumTrackMetadata(rawPage.songs, header: rawPage.header, browseId: browseId)
+        return SongPage(
+            songs: filledSongs,
+            continuation: rawPage.continuation,
+            suggestedSongs: rawPage.suggestedSongs,
+            library: rawPage.library,
+            owned: browseId.hasPrefix("VL") ? InnertubeParser.parsePlaylistOwned(response) : rawPage.owned,
+            header: rawPage.header,
+            description: rawPage.description
+        )
     }
 
     public func moreSongs(token: String) async throws -> SongPage {
@@ -170,14 +168,60 @@ public actor YtMusicRepository {
         return InnertubeParser.parseArtistPage(json)
     }
 
-    private func albumPageOf(_ albumResponse: [String: Any]) async -> SongPage {
+    private func backfillAlbumTrackMetadata(_ songs: [Song], header: BrowseHeader?, browseId: String? = nil) -> [Song] {
+        let isAlbumBrowse = browseId?.hasPrefix("MPRE") == true
+        let fallbackThumb = header?.thumbnailUrl
+        let fallbackAlbumId = isAlbumBrowse ? browseId : nil
+        let fallbackAlbumName = isAlbumBrowse ? header?.title : nil
+        return songs.map { s in
+            guard (s.thumbnailUrl == nil && fallbackThumb != nil)
+                || (s.albumId == nil && fallbackAlbumId != nil)
+                || (s.albumName == nil && fallbackAlbumName != nil) else {
+                return s
+            }
+            return Song(
+                videoId: s.videoId,
+                title: s.title,
+                artist: s.artist,
+                thumbnailUrl: s.thumbnailUrl ?? fallbackThumb,
+                durationText: s.durationText,
+                artistId: s.artistId,
+                artists: s.artists,
+                albumId: s.albumId ?? fallbackAlbumId,
+                albumName: s.albumName ?? fallbackAlbumName,
+                trackNumber: s.trackNumber,
+                discNumber: s.discNumber,
+                year: s.year,
+                isVideo: s.isVideo,
+                isVideoOrigin: s.isVideoOrigin,
+                setVideoId: s.setVideoId,
+                isExplicit: s.isExplicit,
+                feedbackToken: s.feedbackToken,
+                localUri: s.localUri,
+                localPath: s.localPath,
+                isDjClip: s.isDjClip,
+                queueTier: s.queueTier,
+                queueEntryId: s.queueEntryId
+            )
+        }
+    }
+
+    private func albumPageOf(_ albumResponse: [String: Any], browseId: String? = nil) async -> SongPage {
         let metadata = pageOf(albumResponse)
         guard let playlistResponse = await albumPlaylistOf(albumResponse, albumRowCount: metadata.songs.count) else {
-            return metadata
+            return SongPage(
+                songs: backfillAlbumTrackMetadata(metadata.songs, header: metadata.header, browseId: browseId),
+                continuation: metadata.continuation,
+                suggestedSongs: metadata.suggestedSongs,
+                library: metadata.library,
+                owned: metadata.owned,
+                header: metadata.header,
+                description: metadata.description
+            )
         }
         let playlistPage = pageOf(playlistResponse)
         return SongPage(
-            songs: playlistPage.songs,
+            songs: backfillAlbumTrackMetadata(playlistPage.songs, header: metadata.header, browseId: browseId),
             continuation: playlistPage.continuation,
             suggestedSongs: playlistPage.suggestedSongs,
             library: metadata.library,

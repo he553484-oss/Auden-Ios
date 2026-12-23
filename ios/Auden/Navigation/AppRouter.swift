@@ -112,9 +112,6 @@ public final class AppRouter: ObservableObject {
             } else {
                 push(.browseDetail(browseId: browseId, title: item.title, subtitle: item.subtitle, thumbnailUrl: item.thumbnailUrl))
             }
-            if let thumb = item.thumbnailUrl, let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
-                artworkController.load(source: .remote(url))
-            }
         } else if item.videoId != nil || item.localUri != nil {
             let vid = item.videoId ?? item.localUri ?? UUID().uuidString
             let song = Song(
@@ -137,16 +134,21 @@ public final class AppRouter: ObservableObject {
         case .album, .playlist, .other:
             push(.browseDetail(browseId: item.browseId, title: item.title, subtitle: item.subtitle, thumbnailUrl: item.thumbnailUrl))
         }
-        if let thumb = item.thumbnailUrl, let url = URL(string: ArtworkURLHelper.artworkAt(thumb, px: Song.cardArtPx) ?? thumb) {
-            artworkController.load(source: .remote(url))
-        }
     }
 
     public func selectSong(_ song: Song, artworkController: ArtworkController, source: QueueSource = QueueSource(title: "Auden", type: .home)) {
         activeSong = song
+        if song.isVideo {
+            AudioPlayerEngine.shared.preferAudioOnlyForVideo = false
+        }
         AudioPlayerEngine.shared.playSong(song, source: source)
         if let urlStr = song.artworkAt(Song.cardArtPx), let url = URL(string: urlStr) {
             artworkController.load(source: .remote(url))
+        } else {
+            artworkController.load(source: .none)
+        }
+        if song.isVideo {
+            isNowPlayingPresented = true
         }
     }
 
@@ -154,9 +156,17 @@ public final class AppRouter: ObservableObject {
         guard songs.indices.contains(startIndex) else { return }
         let song = songs[startIndex]
         activeSong = song
+        if song.isVideo {
+            AudioPlayerEngine.shared.preferAudioOnlyForVideo = false
+        }
         AudioPlayerEngine.shared.playContext(songs: songs, startIndex: startIndex, source: source)
         if let urlStr = song.artworkAt(Song.cardArtPx), let url = URL(string: urlStr) {
             artworkController.load(source: .remote(url))
+        } else {
+            artworkController.load(source: .none)
+        }
+        if song.isVideo {
+            isNowPlayingPresented = true
         }
     }
 

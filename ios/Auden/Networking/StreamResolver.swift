@@ -19,6 +19,7 @@ public struct ResolvedStream: Equatable, Sendable {
     public let indexRange: Range<Int64>?
     public let itag: Int?
     public let initialHeaderBytes: Data?
+    public let isVideoStream: Bool
 
     public init(
         videoId: String,
@@ -35,7 +36,8 @@ public struct ResolvedStream: Equatable, Sendable {
         initRange: Range<Int64>? = nil,
         indexRange: Range<Int64>? = nil,
         itag: Int? = nil,
-        initialHeaderBytes: Data? = nil
+        initialHeaderBytes: Data? = nil,
+        isVideoStream: Bool = false
     ) {
         self.videoId = videoId
         self.url = url
@@ -52,6 +54,7 @@ public struct ResolvedStream: Equatable, Sendable {
         self.indexRange = indexRange
         self.itag = itag
         self.initialHeaderBytes = initialHeaderBytes
+        self.isVideoStream = isVideoStream
     }
 
     public func withContentLength(_ length: Int64?) -> ResolvedStream {
@@ -70,7 +73,8 @@ public struct ResolvedStream: Equatable, Sendable {
             initRange: initRange,
             indexRange: indexRange,
             itag: itag,
-            initialHeaderBytes: initialHeaderBytes
+            initialHeaderBytes: initialHeaderBytes,
+            isVideoStream: isVideoStream
         )
     }
 
@@ -90,7 +94,8 @@ public struct ResolvedStream: Equatable, Sendable {
             initRange: initRange,
             indexRange: indexRange,
             itag: itag,
-            initialHeaderBytes: initialHeaderBytes
+            initialHeaderBytes: initialHeaderBytes,
+            isVideoStream: isVideoStream
         )
     }
 
@@ -110,7 +115,8 @@ public struct ResolvedStream: Equatable, Sendable {
             initRange: initRange,
             indexRange: indexRange,
             itag: itag,
-            initialHeaderBytes: initialHeaderBytes ?? self.initialHeaderBytes
+            initialHeaderBytes: initialHeaderBytes ?? self.initialHeaderBytes,
+            isVideoStream: isVideoStream
         )
     }
 }
@@ -292,6 +298,263 @@ public actor StreamResolver {
             throw StreamResolveError.unplayable(reason: reason)
         }
         throw StreamResolveError.noPlayableAudioStream
+    }
+
+    /// Resolves a natively playable iOS music video stream (adaptive HLS master playlist preferred,
+    /// falling back to muxed H.264/AAC MP4 `formats`).
+    public func resolveVideo(
+        videoId: String,
+        preferredMaxHeight: Int = 1080
+    ) async throws -> ResolvedStream {
+        pruneExpiredRefusals()
+        let cacheKey = "video:\(videoId):\(preferredMaxHeight)"
+        if let cached = cache[cacheKey],
+           cached.expiresAt > Date().addingTimeInterval(60),
+           !isRefused(videoId: videoId, clientName: "video:\(cached.clientName)") {
+            return cached
+        }
+
+        let signedIn = await client.isSignedIn()
+        var lastFailureReason: String?
+
+        var phaseA: [(profile: PlayerClientProfile, anonymous: Bool)] = [
+            (.ios, true),
+            (.iosRecent, true),
+            (.visionOS, true),
+            (.visionOS103, true),
+            (.androidVR161, true),
+            (.androidVR, true)
+        ]
+        if signedIn {
+            phaseA.insert((.ios, false), at: 0)
+        }
+
+        for attempt in phaseA {
+            if isRefused(videoId: videoId, clientName: "video:\(attempt.profile.clientName)") {
+                continue
+            }
+            if let hit = await tryVideoAttempt(
+                videoId: videoId,
+                profile: attempt.profile,
+                anonymous: attempt.anonymous,
+                signatureTimestamp: nil,
+                tokens: nil,
+                preferredMaxHeight: preferredMaxHeight,
+                lastFailureReason: &lastFailureReason
+            ) {
+                cache[cacheKey] = hit
+                return hit
+            }
+        }
+
+        async let stsTask = ZemerCipherService.shared.signatureTimestamp()
+        async let visitorTask = client.currentVisitorData(anonymous: false)
+        let sts = await stsTask
+        var vData = await visitorTask
+        if vData == nil {
+            vData = await client.ensureVisitorData(refresh: true)
+        }
+        let tokens: BotGuardTokens?
+        if let vData, !vData.isEmpty {
+            tokens = await BotGuardPoTokenService.shared.mintTokens(visitorData: vData, videoId: videoId)
+        } else {
+            tokens = nil
+        }
+
+        var phaseB: [(profile: PlayerClientProfile, anonymous: Bool)] = []
+        if signedIn {
+            phaseB.append(contentsOf: [
+                (.webRemix, false),
+                (.tvHTML5Simply, false),
+                (.tvHTML5, false)
+            ])
+        }
+        phaseB.append(contentsOf: [
+            (.webRemix, true),
+            (.tvHTML5Simply, true),
+            (.tvHTML5, true)
+        ])
+
+        for attempt in phaseB {
+            if isRefused(videoId: videoId, clientName: "video:\(attempt.profile.clientName)") {
+                continue
+            }
+            if let hit = await tryVideoAttempt(
+                videoId: videoId,
+                profile: attempt.profile,
+                anonymous: attempt.anonymous,
+                signatureTimestamp: sts,
+                tokens: tokens,
+                preferredMaxHeight: preferredMaxHeight,
+                lastFailureReason: &lastFailureReason
+            ) {
+                cache[cacheKey] = hit
+                return hit
+            }
+        }
+
+        if let reason = lastFailureReason {
+            throw StreamResolveError.unplayable(reason: reason)
+        }
+        throw StreamResolveError.noPlayableAudioStream
+    }
+
+    private func tryVideoAttempt(
+        videoId: String,
+        profile: PlayerClientProfile,
+        anonymous: Bool,
+        signatureTimestamp: Int?,
+        tokens: BotGuardTokens?,
+        preferredMaxHeight: Int,
+        lastFailureReason: inout String?
+    ) async -> ResolvedStream? {
+        guard let response = try? await client.player(
+            videoId: videoId,
+            profile: profile,
+            anonymous: anonymous,
+            signatureTimestamp: profile.requiresCipher ? signatureTimestamp : nil,
+            poToken: profile.requiresPoToken ? tokens?.playerRequestPoToken : nil
+        ) else {
+            return nil
+        }
+        if let playability = response["playabilityStatus"] as? [String: Any],
+           let status = playability["status"] as? String,
+           status != "OK" {
+            lastFailureReason = playability["reason"] as? String ?? status
+            return nil
+        }
+        guard let candidate = await extractVideoStream(
+            from: response,
+            videoId: videoId,
+            profile: profile,
+            poToken: profile.requiresPoToken ? tokens?.streamingDataPoToken : nil,
+            preferredMaxHeight: preferredMaxHeight
+        ) else {
+            return nil
+        }
+        if skipProbe {
+            return candidate
+        }
+        if let verified = await probeStream(candidate) {
+            return verified
+        }
+        markRefused(videoId: videoId, clientName: "video:\(profile.clientName)")
+        return nil
+    }
+
+    private func extractVideoStream(
+        from response: [String: Any],
+        videoId: String,
+        profile: PlayerClientProfile,
+        poToken: String?,
+        preferredMaxHeight: Int
+    ) async -> ResolvedStream? {
+        guard let streamingData = response["streamingData"] as? [String: Any] else {
+            return nil
+        }
+        let loudnessDb = ((response["playerConfig"] as? [String: Any])?["audioConfig"] as? [String: Any])?["loudnessDb"] as? Double
+        let expiresInSeconds = Double(streamingData["expiresInSeconds"] as? String ?? "") ?? 3600.0
+        let expiresAt = Date().addingTimeInterval(expiresInSeconds)
+        let detailsDurationMs = (Double((response["videoDetails"] as? [String: Any])?["lengthSeconds"] as? String ?? "")).map { Int64($0 * 1000.0) }
+
+        // 1. Prefer adaptive HLS master manifest (native H.264/AAC video + audio in AVPlayer, zero remux)
+        if let rawHls = streamingData["hlsManifestUrl"] as? String,
+           let masterURL = URL(string: rawHls) {
+            return ResolvedStream(
+                videoId: videoId,
+                url: masterURL,
+                kbps: 1500,
+                mimeType: "application/vnd.apple.mpegurl",
+                loudnessDb: loudnessDb,
+                clientName: "\(profile.clientName) HLS",
+                headers: profile.mediaHeaders(),
+                expiresAt: expiresAt,
+                isHLS: true,
+                contentLength: nil,
+                approxDurationMs: detailsDurationMs,
+                isVideoStream: true
+            )
+        }
+
+        // 2. Fallback to muxed progressive MP4 (`formats`, e.g., itag 22 720p / itag 18 360p)
+        let muxed = streamingData["formats"] as? [[String: Any]] ?? []
+        var rawEntries: [(rawURL: URL?, cipher: String?, itag: Int?, height: Int, kbps: Int, mime: String, contentLength: Int64?, approxMs: Int64?)] = []
+        for fmt in muxed {
+            guard let mime = fmt["mimeType"] as? String else { continue }
+            let lower = mime.lowercased()
+            guard lower.contains("video/") else { continue }
+            let rawURL = (fmt["url"] as? String).flatMap(URL.init(string:))
+            let cipher = (fmt["signatureCipher"] as? String) ?? (fmt["cipher"] as? String)
+            guard rawURL != nil || (cipher?.isEmpty == false) else { continue }
+            let height = (fmt["height"] as? NSNumber)?.intValue ?? 0
+            let bitrate = (fmt["bitrate"] as? NSNumber)?.intValue ?? 0
+            let kbps = max(1, bitrate / 1000)
+            let itag = (fmt["itag"] as? NSNumber)?.intValue
+            let len: Int64?
+            if let s = fmt["contentLength"] as? String, let v = Int64(s), v > 0 {
+                len = v
+            } else if let n = fmt["contentLength"] as? NSNumber, n.int64Value > 0 {
+                len = n.int64Value
+            } else {
+                len = rawURL.flatMap(Self.extractClen(from:))
+            }
+            let approxMs = Self.parseInt64Field(fmt["approxDurationMs"]) ?? detailsDurationMs
+            rawEntries.append((rawURL, cipher, itag, height, kbps, mime, len, approxMs))
+        }
+
+        let ranked = Self.rankMuxedVideoCandidates(
+            rawEntries.map { (itag: $0.itag, height: $0.height, kbps: $0.kbps, mime: $0.mime) },
+            preferredMaxHeight: preferredMaxHeight
+        )
+        for idx in ranked {
+            let picked = rawEntries[idx]
+            guard var finalURL = await ZemerCipherService.shared.deobfuscate(
+                url: picked.rawURL,
+                signatureCipher: picked.cipher
+            ) else {
+                continue
+            }
+            if let poToken, !poToken.isEmpty {
+                finalURL = Self.appendingQueryItemIfMissing(name: "pot", value: poToken, to: finalURL)
+            }
+            let clen = picked.contentLength ?? Self.extractClen(from: finalURL)
+            return ResolvedStream(
+                videoId: videoId,
+                url: finalURL,
+                kbps: picked.kbps,
+                mimeType: picked.mime,
+                loudnessDb: loudnessDb,
+                clientName: "\(profile.clientName) \(picked.height)p",
+                headers: profile.mediaHeaders(),
+                expiresAt: expiresAt,
+                isHLS: false,
+                contentLength: clen,
+                approxDurationMs: picked.approxMs,
+                itag: picked.itag,
+                isVideoStream: true
+            )
+        }
+        return nil
+    }
+
+    public nonisolated static func rankMuxedVideoCandidates(
+        _ candidates: [(itag: Int?, height: Int, kbps: Int, mime: String)],
+        preferredMaxHeight: Int = 1080
+    ) -> [Int] {
+        let scored: [(idx: Int, mp4: Int, avc: Int, withinCap: Int, height: Int, kbps: Int)] = candidates.enumerated().map { idx, c in
+            let lower = c.mime.lowercased()
+            let isMp4 = lower.contains("video/mp4") ? 1 : 0
+            let isAvc = lower.contains("avc1") ? 1 : 0
+            let withinCap = (c.height > 0 && c.height <= preferredMaxHeight) ? 1 : 0
+            return (idx, isMp4, isAvc, withinCap, c.height, c.kbps)
+        }
+        return scored.sorted { a, b in
+            if a.mp4 != b.mp4 { return a.mp4 > b.mp4 }
+            if a.avc != b.avc { return a.avc > b.avc }
+            if a.withinCap != b.withinCap { return a.withinCap > b.withinCap }
+            if a.height != b.height { return a.height > b.height }
+            return a.kbps > b.kbps
+        }.map(\.idx)
     }
 
     private func tryAttempt(
