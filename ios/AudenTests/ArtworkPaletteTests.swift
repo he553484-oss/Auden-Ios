@@ -103,9 +103,10 @@ final class ArtworkPaletteTests: XCTestCase {
         XCTAssertEqual(seed.meshColors.count, 5)
         XCTAssertEqual(seed.appleMusicCloudColors(isDark: true).count, 6)
         XCTAssertEqual(seed.appleMusicCloudColors(isDark: false).count, 6)
-        XCTAssertEqual(PlayerBackdropStyle.allCases, [.appleMusic, .classic])
-        XCTAssertEqual(PlayerBackdropStyle.appleMusic.displayName, "Apple Music (Nuevo)")
-        XCTAssertEqual(PlayerBackdropStyle.classic.displayName, "Normal (Clásico)")
+        XCTAssertEqual(PlayerBackdropStyle.allCases, [.appleMusic, .blurredArtwork, .classic])
+        XCTAssertEqual(PlayerBackdropStyle.appleMusic.displayName, "Apple Music")
+        XCTAssertEqual(PlayerBackdropStyle.blurredArtwork.displayName, "Portada")
+        XCTAssertEqual(PlayerBackdropStyle.classic.displayName, "Clásico")
     }
 
     @MainActor
