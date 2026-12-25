@@ -125,6 +125,16 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - [x] Transición unificada ultra fluida de abrir/cerrar reproductor con único driver de resorte y arrastre en `MainShellView.swift`
 - [x] Tests unitarios (`QueueTimelineTests`: persistencia `FavoriteArtistsStore`, ranking de video muxed y tamaño invariante de `SweptLyricUIView`)
 
+### Fase 20 — Auden Sing (DSP + IA Open-Unmix), Apertura/Cierre Hero Fluido, Fondo Portada Desenfocada y Animación AutoMix
+- [x] Auden Sing — Separador vocal/instrumental (`VocalSingEngine.swift` + `VocalSingControlView.swift`):
+  - DSP Mid-Side Butterworth en tiempo real (latencia cero, `VocalIsolationAudioUnit` `AUAudioUnit` in-process, corte 175 Hz / 4.4 kHz, bypass exacto al bit y `tanh` guard)
+  - Separación IA completa bajo demanda con `vocals_umxhq_int8.onnx` (Open-Unmix UMX-HQ, **licencia MIT**, compartido con el store de Automix sin descarga duplicada) vía `Accelerate/vDSP` STFT/iSTFT complejo + máscara suave tipo Wiener complementaria + caché LRU `Caches/AudenStems` (300 MB / 8 canciones) y reproducción dual sincronizada al sample (`activeDeck` + `stemVocalDeck`)
+  - Controles `AppleMusicSingButton`, panel táctil `AppleMusicSingPanelView` (fader vocal con háptica en 0/20/100%, 4 presets y tarjeta inline de descarga 9 MB) y `AudenSingSettingsRows` en Ajustes, Reproductor y Letras
+- [x] Apertura/cierre hero ultra fluido (`MainShellView.swift` + `PlayerViews.swift`): captura real de marcos `MiniPlayerFrameKey`/`MiniArtworkFrameKey`, arrastre vertical interactivo hacia arriba desde el mini reproductor (sin bloquear hit-testing), resortes calibrados por velocidad, máscara pill→fullscreen sin franjas negras, stagger de controles (`chromeAlpha`) y Hero Artwork Continuity Bridge
+- [x] Modo opcional "Portada desenfocada" (`AppTheme.swift`, `BlurredBackdrop.swift`, `RootPagesView.swift`, `PlayerViews.swift`, `VideoPlayerView.swift`): nuevo `PlayerBackdropStyle.blurredArtwork` sin capa mate opaca + toggle independiente `blurredArtworkInLyrics` ("Portada desenfocada en Letras")
+- [x] Animación AutoMix (`AutomixTransitionView.swift`, `AudioPlayerEngine.swift`, `PlayerViews.swift`, `MainShellView.swift`): aura líquida prismática, morph 3D de doble portada, destello/anillo radial en el beat-match (`t = 0.5`), banner flotante Liquid Glass con BPM/progreso y badge + barra iridiscente en el mini reproductor
+- [x] Tests unitarios (`VocalSingTests.swift`, `ArtworkPaletteTests.swift`, `AutomixTests.swift`): atenuación vocal DSP + preservación de graves/side, bypass bit-exact, máscara Wiener + SNR STFT/iSTFT > 45 dB, validación de store compartido, persistencia `blurredArtworkInLyrics` y handoff `AutomixVisualState`
+
 ## Limitaciones conocidas (LiveContainer / iOS)
 - Sin entitlements que requieran provisioning perfilado (App Groups, Push, CarPlay, iCloud, Siri).
 - Sin JIT; toda la lógica (`ZemerCipherService` vía `JavaScriptCore`), `OnnxRuntimeBindings` (`1.24.2`), DSP vocal/beats en `Accelerate/vDSP` y ecualización corren sin JIT.
@@ -133,4 +143,5 @@ Animación de letras basada en [am-lyrics](https://github.com/binimum/am-lyrics)
 - `FISH_API_KEY` (Auden DJ voz) y credenciales Last.fm/ListenBrainz deben configurarse en Ajustes (o como secretos en `build-ipa.yml` para `FISH_API_KEY`); sin clave, Auden DJ muestra el guion en pantalla sin bloquear la reproducción.
 - Musixmatch y PaxSenix no tienen cliente directo separado en `Yahel0506/Auden`; sus catálogos quedan cubiertos mediante `LyricsPlus` y `Unison`.
 - Discord Rich Presence omitido en iOS (no aplica).
+
 

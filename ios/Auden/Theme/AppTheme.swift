@@ -225,21 +225,24 @@ public extension View {
 
 public enum PlayerBackdropStyle: String, CaseIterable, Identifiable, Sendable {
     case appleMusic
+    case blurredArtwork
     case classic
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .appleMusic: return "Apple Music (Nuevo)"
-        case .classic: return "Normal (Clásico)"
+        case .appleMusic: return "Apple Music"
+        case .blurredArtwork: return "Portada"
+        case .classic: return "Clásico"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .appleMusic: return "Malla líquida vibrante 1:1 estilo Apple Music"
-        case .classic: return "Desenfoque de portada clásico"
+        case .blurredArtwork: return "La misma portada desenfocada en lugar de colores planos"
+        case .classic: return "Desenfoque de portada clásico con degradado"
         }
     }
 }
@@ -260,6 +263,9 @@ public final class ThemeSettings: ObservableObject {
     }
     @Published public var playerBackdropStyle: PlayerBackdropStyle {
         didSet { defaults.set(playerBackdropStyle.rawValue, forKey: Keys.playerBackdropStyle) }
+    }
+    @Published public var blurredArtworkInLyrics: Bool {
+        didSet { defaults.set(blurredArtworkInLyrics, forKey: Keys.blurredArtworkInLyrics) }
     }
     @Published public var reactiveBackdrop: Bool {
         didSet {
@@ -296,6 +302,7 @@ public final class ThemeSettings: ObservableObject {
             self.dynamicArtworkTheme = defaults.bool(forKey: Keys.dynamicArtworkTheme)
         }
         self.playerBackdropStyle = PlayerBackdropStyle(rawValue: defaults.string(forKey: Keys.playerBackdropStyle) ?? "") ?? .appleMusic
+        self.blurredArtworkInLyrics = defaults.bool(forKey: Keys.blurredArtworkInLyrics)
         let initialReactive: Bool = defaults.object(forKey: Keys.reactiveBackdrop) == nil
             ? true
             : defaults.bool(forKey: Keys.reactiveBackdrop)
@@ -315,6 +322,15 @@ public final class ThemeSettings: ObservableObject {
         LockScreenArtworkService.shared.setEnabledPreference(initialLockScreen)
     }
 
+    public func effectiveBackdropStyle(forLyrics: Bool) -> PlayerBackdropStyle {
+        if forLyrics {
+            return blurredArtworkInLyrics
+                ? .blurredArtwork
+                : (playerBackdropStyle == .blurredArtwork ? .appleMusic : playerBackdropStyle)
+        }
+        return playerBackdropStyle
+    }
+
     public func isDark(systemScheme: ColorScheme) -> Bool {
         switch mode {
         case .system: return systemScheme == .dark
@@ -329,6 +345,7 @@ public final class ThemeSettings: ObservableObject {
         static let typography = "auden.theme.typography"
         static let dynamicArtworkTheme = "auden.theme.dynamicArtwork"
         static let playerBackdropStyle = "auden.theme.playerBackdropStyle"
+        static let blurredArtworkInLyrics = "auden.theme.blurredArtworkInLyrics"
         static let reactiveBackdrop = "auden.theme.reactiveBackdrop"
         static let reduceAnimation = "auden.theme.reduceAnimation"
         static let fullBleedArtwork = "auden.theme.fullBleedArtwork"

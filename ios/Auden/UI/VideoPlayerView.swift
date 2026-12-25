@@ -228,7 +228,7 @@ public struct VideoPlayerSheetView: View {
                     isDark: true,
                     reduceAnimation: effectiveReduceMotion,
                     isPlaying: player.isPlaying,
-                    style: theme.playerBackdropStyle,
+                    style: theme.effectiveBackdropStyle(forLyrics: true),
                     reactive: theme.reactiveBackdrop,
                     trackId: activeSong?.videoId,
                     player: player,

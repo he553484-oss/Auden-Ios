@@ -118,4 +118,50 @@ final class AutomixTests: XCTestCase {
         XCTAssertGreaterThan(plan.fadeStartSec, 150.0)
         XCTAssertLessThan(plan.fadeStartSec, 180.0)
     }
+
+    @MainActor
+    func testAutomixVisualStateHandoff() {
+        let player = AudioPlayerEngine.shared
+        let outSong = Song(
+            videoId: "mix-out",
+            title: "Track One",
+            artist: "Artist A",
+            albumName: nil,
+            thumbnailUrl: nil,
+            durationSeconds: 180
+        )
+        let inSong = Song(
+            videoId: "mix-in",
+            title: "Track Two",
+            artist: "Artist B",
+            albumName: nil,
+            thumbnailUrl: nil,
+            durationSeconds: 200
+        )
+        var state = AutomixVisualState(
+            outgoingSong: outSong,
+            incomingSong: inSong,
+            beatAligned: true,
+            tempoRatio: 1.03,
+            overlapSeconds: 6.0,
+            outgoingBpm: 120.0,
+            incomingBpm: 124.0,
+            didHandoff: false
+        )
+        player.setAutomixVisualStateForTesting(state, progress: 0.25)
+        XCTAssertTrue(player.isAutomixBlending)
+        XCTAssertEqual(player.activeAutomixState?.didHandoff, false)
+        XCTAssertEqual(player.automixProgressSubject.value, 0.25, accuracy: 0.001)
+
+        state.didHandoff = true
+        player.setAutomixVisualStateForTesting(state, progress: 0.72)
+        XCTAssertTrue(player.isAutomixBlending)
+        XCTAssertEqual(player.activeAutomixState?.didHandoff, true)
+        XCTAssertEqual(player.automixProgressSubject.value, 0.72, accuracy: 0.001)
+
+        player.setAutomixVisualStateForTesting(nil, progress: 0.0)
+        XCTAssertFalse(player.isAutomixBlending)
+        XCTAssertNil(player.activeAutomixState)
+        XCTAssertEqual(player.automixProgressSubject.value, 0.0, accuracy: 0.001)
+    }
 }

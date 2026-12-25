@@ -30,6 +30,37 @@ public enum CrossfadeMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public struct AutomixVisualState: Equatable, Sendable {
+    public let outgoingSong: Song
+    public let incomingSong: Song
+    public let beatAligned: Bool
+    public let tempoRatio: Float
+    public let overlapSeconds: Double
+    public let outgoingBpm: Double?
+    public let incomingBpm: Double?
+    public var didHandoff: Bool
+
+    public init(
+        outgoingSong: Song,
+        incomingSong: Song,
+        beatAligned: Bool,
+        tempoRatio: Float,
+        overlapSeconds: Double,
+        outgoingBpm: Double? = nil,
+        incomingBpm: Double? = nil,
+        didHandoff: Bool = false
+    ) {
+        self.outgoingSong = outgoingSong
+        self.incomingSong = incomingSong
+        self.beatAligned = beatAligned
+        self.tempoRatio = tempoRatio
+        self.overlapSeconds = overlapSeconds
+        self.outgoingBpm = outgoingBpm
+        self.incomingBpm = incomingBpm
+        self.didHandoff = didHandoff
+    }
+}
+
 public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
     public let timeline: [Song]
     public let currentIndex: Int
@@ -130,10 +161,25 @@ public final class AudioPlayerEngine: ObservableObject {
     @Published public private(set) var isCrossfading: Bool = false
     @Published public private(set) var isAutomixBlending: Bool = false
     @Published public private(set) var activeTransitionLabel: String?
+    @Published public private(set) var activeAutomixState: AutomixVisualState?
+    public let automixProgressSubject = CurrentValueSubject<Double, Never>(0)
     @Published public private(set) var activeStreamInfo: String?
     @Published public private(set) var activeVideoPlayer: AVPlayer?
     @Published public private(set) var isPlayingVideo: Bool = false
     @Published public var preferAudioOnlyForVideo: Bool = false
+
+    // Apple Music Sing (Vocal / Instrumental separation)
+    @Published public private(set) var singEnabled: Bool = false
+    @Published public private(set) var singVocalLevel: Float = 1.0
+    @Published public private(set) var singInstrumentalLevel: Float = 1.0
+    @Published public private(set) var singState: VocalSingState = .off
+    public var isPlayingAIStems: Bool { activeVocalStemFile != nil && activeInstrumentalStemFile != nil }
+
+    internal func setAutomixVisualStateForTesting(_ state: AutomixVisualState?, progress: Double) {
+        activeAutomixState = state
+        isAutomixBlending = (state != nil)
+        automixProgressSubject.send(progress)
+    }
 
     public var shouldShowVideoPlayer: Bool {
         (currentSong?.isVideo == true || isPlayingVideo) && !preferAudioOnlyForVideo
@@ -216,7 +262,9 @@ public final class AudioPlayerEngine: ObservableObject {
     private let engine = AVAudioEngine()
     private let deckA = AVAudioPlayerNode()
     private let deckB = AVAudioPlayerNode()
+    private let stemVocalDeck = AVAudioPlayerNode()
     private let deckMixer = AVAudioMixerNode()
+    private var vocalDSPUnit: AVAudioUnitEffect?
     private let timePitch = AVAudioUnitTimePitch()
     private let eqUnit = AVAudioUnitEQ(numberOfBands: EqLayout.slotsCount)
     private var activeDeckIsA = true
@@ -229,6 +277,9 @@ public final class AudioPlayerEngine: ObservableObject {
     private var fallbackTriggeredGenerations: Set<Int> = []
 
     private var activeFile: AVAudioFile?
+    private var activeOriginalAudioFile: AVAudioFile?
+    private var activeVocalStemFile: AVAudioFile?
+    private var activeInstrumentalStemFile: AVAudioFile?
     private var activeSampleRate: Double = 44_100
     private var activeTotalFrames: AVAudioFramePosition = 0
     private var scheduleBaseFrame: AVAudioFramePosition = 0
@@ -249,6 +300,7 @@ public final class AudioPlayerEngine: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var crossfadeTask: Task<Void, Never>?
+    private var singTask: Task<Void, Never>?
     private var sessionSaveTask: Task<Void, Never>?
     private var prefetchedStreamVideoId: String?
     private var cachedArtworkImage: (url: String, image: UIImage)?
@@ -507,10 +559,15 @@ public final class AudioPlayerEngine: ObservableObject {
     private func setupAudioGraph() {
         guard !engineConfigured else { return }
         AudioSessionHelper.configurePlaybackSession()
+        VocalIsolationAudioUnit.registerOnce()
 
         engine.attach(deckA)
         engine.attach(deckB)
+        engine.attach(stemVocalDeck)
         engine.attach(deckMixer)
+        let dspNode = AVAudioUnitEffect(audioComponentDescription: VocalIsolationAudioUnit.componentDescription)
+        vocalDSPUnit = dspNode
+        engine.attach(dspNode)
         engine.attach(timePitch)
         engine.attach(eqUnit)
 
@@ -522,7 +579,9 @@ public final class AudioPlayerEngine: ObservableObject {
 
         engine.connect(deckA, to: deckMixer, fromBus: 0, toBus: 0, format: stereoFormat)
         engine.connect(deckB, to: deckMixer, fromBus: 0, toBus: 1, format: stereoFormat)
-        engine.connect(deckMixer, to: timePitch, format: stereoFormat)
+        engine.connect(stemVocalDeck, to: deckMixer, fromBus: 0, toBus: 2, format: stereoFormat)
+        engine.connect(deckMixer, to: dspNode, format: stereoFormat)
+        engine.connect(dspNode, to: timePitch, format: stereoFormat)
         engine.connect(timePitch, to: eqUnit, format: stereoFormat)
         engine.connect(eqUnit, to: engine.mainMixerNode, format: stereoFormat)
 
@@ -587,22 +646,35 @@ public final class AudioPlayerEngine: ObservableObject {
         }
     }
 
-    /// Guarantees `deck -> deckMixer -> timePitch -> eqUnit -> mainMixerNode` is connected
+    /// Guarantees `deck -> deckMixer -> vocalDSPUnit -> timePitch -> eqUnit -> mainMixerNode` is connected
     /// with a compatible audio format and that `engine.isRunning` is true before `.play()`.
-    /// Fixes `NSException: player started when in a disconnected state`.
     private func ensureDeckReady(_ deck: AVAudioPlayerNode, for format: AVAudioFormat) throws {
         AudioSessionHelper.configurePlaybackSession()
         if !engineConfigured {
             setupAudioGraph()
         }
 
-        let bus = (deck === deckA) ? 0 : 1
+        let bus: AVAudioNodeBus
+        if deck === deckA {
+            bus = 0
+        } else if deck === deckB {
+            bus = 1
+        } else {
+            bus = 2
+        }
+        let dspMissing = vocalDSPUnit.map { engine.outputConnectionPoints(for: $0, outputBus: 0).isEmpty } ?? false
         let downstreamMissing = engine.outputConnectionPoints(for: deckMixer, outputBus: 0).isEmpty
+            || dspMissing
             || engine.outputConnectionPoints(for: timePitch, outputBus: 0).isEmpty
             || engine.outputConnectionPoints(for: eqUnit, outputBus: 0).isEmpty
 
         if engineNeedsReconnect || downstreamMissing {
-            engine.connect(deckMixer, to: timePitch, format: nil)
+            if let vocalDSPUnit {
+                engine.connect(deckMixer, to: vocalDSPUnit, format: nil)
+                engine.connect(vocalDSPUnit, to: timePitch, format: nil)
+            } else {
+                engine.connect(deckMixer, to: timePitch, format: nil)
+            }
             engine.connect(timePitch, to: eqUnit, format: nil)
             engine.connect(eqUnit, to: engine.mainMixerNode, format: nil)
             engineNeedsReconnect = false
@@ -827,6 +899,7 @@ public final class AudioPlayerEngine: ObservableObject {
         currentTime = livePositionSeconds()
         activeDeck.pause()
         standbyDeck.pause()
+        stemVocalDeck.pause()
         activeStreamDeck?.player.pause()
         outgoingStreamDeck?.player.pause()
         playbackState = .paused
@@ -844,6 +917,19 @@ public final class AudioPlayerEngine: ObservableObject {
             playbackState = .playing
             publishNowPlayingInfo()
             return
+        }
+        if let instFile = activeInstrumentalStemFile, let vocFile = activeVocalStemFile {
+            do {
+                try playDualStems(
+                    instrumental: instFile,
+                    vocals: vocFile,
+                    atSeconds: currentTime,
+                    shouldPlay: true
+                )
+                return
+            } catch {
+                // Fall through to regular single-deck resume
+            }
         }
         if let file = activeFile {
             do {
@@ -929,6 +1015,19 @@ public final class AudioPlayerEngine: ObservableObject {
             publishNowPlayingInfo()
             return
         }
+        if let instFile = activeInstrumentalStemFile, let vocFile = activeVocalStemFile {
+            do {
+                try playDualStems(
+                    instrumental: instFile,
+                    vocals: vocFile,
+                    atSeconds: clamped,
+                    shouldPlay: isPlaying
+                )
+                return
+            } catch {
+                // Fall back to regular single deck
+            }
+        }
         guard let file = activeFile else { return }
         do {
             try ensureDeckReady(activeDeck, for: file.processingFormat)
@@ -943,6 +1042,266 @@ public final class AudioPlayerEngine: ObservableObject {
                 playLocalViaAVPlayerFallback(fileURL: localURL, generation: activeGeneration, seekTo: clamped)
             }
         }
+    }
+
+    // MARK: - Apple Music Sing (Vocal / Instrumental Separation)
+
+    public func toggleSingMode() {
+        if singEnabled {
+            singEnabled = false
+            singVocalLevel = 1.0
+            singInstrumentalLevel = 1.0
+            singTask?.cancel()
+            singTask = nil
+            singState = .off
+            applyVocalDSPLevels()
+            if isPlayingAIStems, let orig = activeOriginalAudioFile {
+                let pos = livePositionSeconds()
+                let wasPlaying = isPlaying
+                clearStemFiles()
+                playAudioFile(orig, fileURL: activeLocalFileURL ?? URL(fileURLWithPath: ""), generation: activeGeneration, initialSeekSeconds: pos)
+                if !wasPlaying { pause() }
+            }
+        } else {
+            singEnabled = true
+            singVocalLevel = VocalSingPreset.sing.vocalLevel
+            singInstrumentalLevel = VocalSingPreset.sing.instrumentalLevel
+            applyVocalDSPLevels()
+            activateSingForCurrentTrack()
+        }
+    }
+
+    public func setSingLevels(vocal: Float, instrumental: Float = 1.0) {
+        let v = min(1.0, max(0.0, vocal))
+        let inst = min(1.0, max(0.0, instrumental))
+        singVocalLevel = v
+        singInstrumentalLevel = inst
+        let shouldBeOn = (v < 0.99 || inst < 0.99 || singEnabled)
+        singEnabled = shouldBeOn
+
+        if isPlayingAIStems {
+            activeDeck.volume = inst
+            stemVocalDeck.volume = v
+            (vocalDSPUnit?.auAudioUnit as? VocalIsolationAudioUnit)?.setLevels(vocal: 1.0, instrumental: 1.0)
+            return
+        }
+
+        applyVocalDSPLevels()
+        if shouldBeOn && (singState == .off || singState == .dspRealtime) && singTask == nil {
+            activateSingForCurrentTrack()
+        }
+    }
+
+    public func applySingPreset(_ preset: VocalSingPreset) {
+        singEnabled = (preset != .original) || singEnabled
+        setSingLevels(vocal: preset.vocalLevel, instrumental: preset.instrumentalLevel)
+    }
+
+    public func triggerSingAIUpgradeIfReady() {
+        guard singEnabled, !isPlayingAIStems, VocalSingModelManager.shared.modelPath != nil else { return }
+        activateSingForCurrentTrack()
+    }
+
+    private func applyVocalDSPLevels() {
+        if isPlayingAIStems {
+            (vocalDSPUnit?.auAudioUnit as? VocalIsolationAudioUnit)?.setLevels(vocal: 1.0, instrumental: 1.0)
+        } else {
+            (vocalDSPUnit?.auAudioUnit as? VocalIsolationAudioUnit)?.setLevels(
+                vocal: singEnabled ? singVocalLevel : 1.0,
+                instrumental: singEnabled ? singInstrumentalLevel : 1.0
+            )
+        }
+    }
+
+    private func clearStemFiles() {
+        stemVocalDeck.stop()
+        stemVocalDeck.volume = 1.0
+        activeVocalStemFile = nil
+        activeInstrumentalStemFile = nil
+    }
+
+    private func activateSingForCurrentTrack() {
+        guard singEnabled, let song = currentSong, !shouldShowVideoPlayer else { return }
+        let capturedGen = activeGeneration
+        singTask?.cancel()
+        singState = (activeStreamDeck == nil && activeLocalFileURL != nil) ? .dspRealtime : .preparingAudio
+        applyVocalDSPLevels()
+
+        singTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.singTask = nil }
+
+            var usableURL: URL? = self.activeLocalFileURL
+            if usableURL == nil || !FileManager.default.fileExists(atPath: usableURL!.path) {
+                if let path = song.localPath, FileManager.default.fileExists(atPath: path) {
+                    usableURL = URL(fileURLWithPath: path)
+                } else {
+                    let cached = self.audioCacheDirectory.appendingPathComponent("\(song.videoId).m4a")
+                    if FileManager.default.fileExists(atPath: cached.path) {
+                        usableURL = cached
+                    } else if !song.videoId.hasPrefix("local:") {
+                        guard let stream = try? await StreamResolver.shared.resolve(videoId: song.videoId, requireM4a: true) else {
+                            if self.activeGeneration == capturedGen { self.singState = .failed("Audio no disponible") }
+                            return
+                        }
+                        guard !Task.isCancelled, self.activeGeneration == capturedGen, self.singEnabled else { return }
+                        let partURL = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("auden-sing-\(song.videoId)-\(UUID().uuidString).part")
+                        defer { try? FileManager.default.removeItem(at: partURL) }
+                        do {
+                            try await self.downloadBoundedChunks(initialStream: stream, to: partURL)
+                            let remuxed = await Task.detached(priority: .utility) {
+                                (try? Mp4FragmentRemuxer.remuxFileInPlace(at: partURL)) == true
+                            }.value
+                            if remuxed {
+                                try? FileManager.default.removeItem(at: cached)
+                                try FileManager.default.moveItem(at: partURL, to: cached)
+                            } else {
+                                try await Mp4MediaTagger.exportToM4a(sourceURL: partURL, destinationURL: cached)
+                            }
+                            self.trimCacheIfNeeded()
+                            usableURL = cached
+                        } catch {
+                            if self.activeGeneration == capturedGen {
+                                self.singState = .failed("Error preparando audio")
+                            }
+                            return
+                        }
+                    }
+                }
+            }
+
+            guard !Task.isCancelled,
+                  self.activeGeneration == capturedGen,
+                  self.singEnabled,
+                  let localURL = usableURL else { return }
+
+            if self.activeStreamDeck != nil, let localFile = try? self.openLocalAudioFile(at: localURL) {
+                let pos = self.livePositionSeconds()
+                let wasPlaying = self.isPlaying
+                self.activeStreamDeck?.invalidate()
+                self.activeStreamDeck = nil
+                self.activeLocalFileURL = localURL
+                self.activeOriginalAudioFile = localFile
+                self.applyVocalDSPLevels()
+                self.playAudioFile(localFile, fileURL: localURL, generation: capturedGen, initialSeekSeconds: pos)
+                if !wasPlaying { self.pause() }
+            }
+
+            guard let modelPath = VocalSingModelManager.shared.modelPath else {
+                self.singState = .dspRealtime
+                return
+            }
+
+            self.singState = .separatingAI(progress: 0.04)
+            let stems = await VocalStemSeparator.shared.separate(
+                videoId: song.videoId,
+                audioURL: localURL,
+                modelPath: modelPath
+            ) { [weak self] prog in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeGeneration == capturedGen, self.singEnabled else { return }
+                    self.singState = .separatingAI(progress: prog)
+                }
+            }
+
+            guard !Task.isCancelled, self.activeGeneration == capturedGen, self.singEnabled else { return }
+            guard let stems,
+                  let instFile = try? AVAudioFile(forReading: stems.instrumentalURL),
+                  let vocFile = try? AVAudioFile(forReading: stems.vocalsURL) else {
+                self.singState = .dspRealtime
+                return
+            }
+
+            let pos = self.livePositionSeconds()
+            let wasPlaying = self.isPlaying
+            do {
+                try self.playDualStems(
+                    instrumental: instFile,
+                    vocals: vocFile,
+                    atSeconds: pos,
+                    shouldPlay: wasPlaying
+                )
+                self.singState = .aiStemsReady
+            } catch {
+                self.singState = .dspRealtime
+            }
+        }
+    }
+
+    private func playDualStems(
+        instrumental: AVAudioFile,
+        vocals: AVAudioFile,
+        atSeconds: TimeInterval,
+        shouldPlay: Bool
+    ) throws {
+        try ensureDeckReady(activeDeck, for: instrumental.processingFormat)
+        try ensureDeckReady(stemVocalDeck, for: vocals.processingFormat)
+
+        activeDeck.stop()
+        stemVocalDeck.stop()
+        invalidateScheduledDeckCallbacks()
+
+        let sr = max(1, instrumental.processingFormat.sampleRate)
+        let totalFrames = min(instrumental.length, vocals.length)
+        let startFrame = min(max(0, AVAudioFramePosition(atSeconds * sr)), max(0, totalFrames - 1))
+        let remFrames = AVAudioFrameCount(max(1, totalFrames - startFrame))
+
+        activeInstrumentalStemFile = instrumental
+        activeVocalStemFile = vocals
+        activeFile = instrumental
+        activeSampleRate = sr
+        activeTotalFrames = totalFrames
+        duration = Double(totalFrames) / sr
+        scheduleBaseFrame = startFrame
+        currentTime = Double(startFrame) / sr
+
+        let token = deckScheduleToken
+        let gen = activeGeneration
+
+        activeDeck.scheduleSegment(
+            instrumental,
+            startingFrame: startFrame,
+            frameCount: remFrames,
+            at: nil,
+            completionCallbackType: .dataPlayedBack
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let sinceSeek = ProcessInfo.processInfo.systemUptime - self.lastSeekUptime
+                guard Self.shouldHandleDeckCompletion(
+                    capturedGeneration: gen,
+                    currentGeneration: self.activeGeneration,
+                    capturedToken: token,
+                    currentToken: self.deckScheduleToken,
+                    timeSinceSeek: sinceSeek
+                ) else { return }
+                self.handleDeckSegmentCompleted()
+            }
+        }
+        stemVocalDeck.scheduleSegment(
+            vocals,
+            startingFrame: startFrame,
+            frameCount: remFrames,
+            at: nil
+        )
+
+        activeDeck.volume = singInstrumentalLevel
+        stemVocalDeck.volume = singVocalLevel
+        (vocalDSPUnit?.auAudioUnit as? VocalIsolationAudioUnit)?.setLevels(vocal: 1.0, instrumental: 1.0)
+
+        if shouldPlay {
+            let startSec = AVAudioTime.seconds(forHostTime: mach_absolute_time()) + 0.025
+            let syncTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: startSec))
+            activeDeck.play(at: syncTime)
+            stemVocalDeck.play(at: syncTime)
+            playbackState = .playing
+            applyRateToActiveEngine()
+        } else {
+            playbackState = .paused
+        }
+        audioSourceReadyToken &+= 1
+        publishNowPlayingInfo()
     }
 
     // MARK: - Track Loading & Dual-Deck Playback
@@ -960,9 +1319,13 @@ public final class AudioPlayerEngine: ObservableObject {
     private func startCurrentTrack(initialSeekSeconds: TimeInterval = 0) {
         loadTask?.cancel()
         crossfadeTask?.cancel()
+        singTask?.cancel()
+        singTask = nil
         stopAllStreamDecks()
         setActiveSecurityScopedURL(nil)
         activeLocalFileURL = nil
+        activeOriginalAudioFile = nil
+        clearStemFiles()
         invalidateScheduledDeckCallbacks()
         deckA.stop()
         deckB.stop()
@@ -971,12 +1334,16 @@ public final class AudioPlayerEngine: ObservableObject {
         isCrossfading = false
         isAutomixBlending = false
         activeTransitionLabel = nil
+        activeAutomixState = nil
+        automixProgressSubject.send(0)
         isGaplessScheduled = false
         activeVideoPlayer = nil
         isPlayingVideo = false
         silenceRunSeconds = 0
         isSkippingSilenceNow = false
         fallbackTriggeredGenerations.removeAll()
+        singState = singEnabled ? .dspRealtime : .off
+        applyVocalDSPLevels()
 
         guard let song = currentSong else {
             nextPreparedFile = nil
@@ -1159,6 +1526,9 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func playAudioFile(_ file: AVAudioFile, fileURL: URL, generation: Int, initialSeekSeconds: TimeInterval = 0) {
         activeFile = file
+        if !isPlayingAIStems {
+            activeOriginalAudioFile = file
+        }
         activeSampleRate = file.processingFormat.sampleRate
         activeTotalFrames = file.length
         duration = activeSampleRate > 0 ? Double(activeTotalFrames) / activeSampleRate : duration
@@ -1169,11 +1539,15 @@ public final class AudioPlayerEngine: ObservableObject {
             try ensureDeckReady(activeDeck, for: file.processingFormat)
             schedulePlayback(of: file, startingFrame: startFrame, deck: activeDeck, crossfadeIn: false)
             activeDeck.volume = 1.0
+            applyVocalDSPLevels()
             activeDeck.play()
             playbackState = .playing
             applyRateToActiveEngine()
             audioSourceReadyToken &+= 1
             publishNowPlayingInfo()
+            if singEnabled && !isPlayingAIStems && singTask == nil && VocalSingModelManager.shared.modelPath != nil {
+                activateSingForCurrentTrack()
+            }
         } catch {
             playLocalViaAVPlayerFallback(fileURL: fileURL, generation: generation, seekTo: safeSeek > 0 ? safeSeek : nil)
         }
@@ -1835,9 +2209,16 @@ public final class AudioPlayerEngine: ObservableObject {
         crossfadeTriggeredForGeneration = activeGeneration
         isCrossfading = true
 
-        let outSongId = currentSong?.videoId
+        let outSong = currentSong
+        let outSongId = outSong?.videoId
         let usingAutomix = (crossfadeMode == .automix)
         let baseSpeed = playbackSpeed
+
+        // Prewarm incoming artwork immediately so the AutoMix morph starts crisp with zero flash
+        if let artStr = nextSong.artworkAt(Song.playerArtPx) ?? nextSong.thumbnailUrl,
+           let artURL = URL(string: artStr) {
+            AudenImageCache.shared.prewarm(url: artURL, targetPx: Song.playerArtPx)
+        }
 
         crossfadeTask?.cancel()
         crossfadeTask = Task { @MainActor [weak self] in
@@ -1850,11 +2231,15 @@ public final class AudioPlayerEngine: ObservableObject {
                 outgoingTempoRatio: 1.0,
                 beatAligned: false
             )
+            var outBpm: Double?
+            var inBpm: Double?
 
             if usingAutomix, let outSongId {
                 async let outAnalysis = AutomixAnalyzer.shared.cachedAnalysis(for: outSongId)
                 async let inAnalysis = AutomixAnalyzer.shared.cachedAnalysis(for: nextSong.videoId)
                 let (oA, iA) = await (outAnalysis, inAnalysis)
+                outBpm = (oA?.bpm ?? 0) > 0 ? oA?.bpm : nil
+                inBpm = (iA?.bpm ?? 0) > 0 ? iA?.bpm : nil
                 if oA != nil || iA != nil {
                     plan = AutomixAnalyzer.planTransition(
                         outgoing: oA,
@@ -1870,6 +2255,21 @@ public final class AudioPlayerEngine: ObservableObject {
             self.activeTransitionLabel = usingAutomix
                 ? (plan.beatAligned ? "Automix · Beat-matched" : "Automix")
                 : "Crossfade"
+            self.automixProgressSubject.send(0)
+            if usingAutomix, let outSong {
+                self.activeAutomixState = AutomixVisualState(
+                    outgoingSong: outSong,
+                    incomingSong: nextSong,
+                    beatAligned: plan.beatAligned,
+                    tempoRatio: plan.outgoingTempoRatio,
+                    overlapSeconds: overlapSec,
+                    outgoingBpm: outBpm,
+                    incomingBpm: inBpm,
+                    didHandoff: false
+                )
+            } else {
+                self.activeAutomixState = nil
+            }
 
             // Capture outgoing references before handoff
             let prevStreamDeck = self.activeStreamDeck
@@ -1896,6 +2296,8 @@ public final class AudioPlayerEngine: ObservableObject {
                     self.isCrossfading = false
                     self.isAutomixBlending = false
                     self.activeTransitionLabel = nil
+                    self.activeAutomixState = nil
+                    self.automixProgressSubject.send(0)
                     return
                 }
                 self.activeDeckIsA.toggle()
@@ -1930,6 +2332,7 @@ public final class AudioPlayerEngine: ObservableObject {
                 }
                 targetDeck.play()
                 self.activeFile = preparedFile.file
+                self.activeOriginalAudioFile = preparedFile.file
                 self.activeSampleRate = preparedFile.file.processingFormat.sampleRate
                 self.activeTotalFrames = preparedFile.file.length
                 self.duration = Double(self.activeTotalFrames) / max(1, self.activeSampleRate)
@@ -1962,6 +2365,8 @@ public final class AudioPlayerEngine: ObservableObject {
                     self.isCrossfading = false
                     self.isAutomixBlending = false
                     self.activeTransitionLabel = nil
+                    self.activeAutomixState = nil
+                    self.automixProgressSubject.send(0)
                     return
                 }
             }
@@ -1970,6 +2375,8 @@ public final class AudioPlayerEngine: ObservableObject {
                 self.isCrossfading = false
                 self.isAutomixBlending = false
                 self.activeTransitionLabel = nil
+                self.activeAutomixState = nil
+                self.automixProgressSubject.send(0)
                 return
             }
 
@@ -1984,14 +2391,16 @@ public final class AudioPlayerEngine: ObservableObject {
                 guard !Task.isCancelled else {
                     prevStreamDeck?.invalidate()
                     if self.outgoingStreamDeck === prevStreamDeck { self.outgoingStreamDeck = nil }
+                    self.activeAutomixState = nil
+                    self.automixProgressSubject.send(0)
                     return
                 }
 
                 let t = Float(step) / Float(totalSteps)
+                self.automixProgressSubject.send(Double(t))
                 let angle = t * Float.pi * 0.5
                 let rawOut = cos(angle)
                 let rawIn = sin(angle)
-                // Headroom trim matching CrossfadeController.kt (prevents clipping at midpoint)
                 let trim = 1.0 / sqrt(max(0.25, rawOut + rawIn))
                 let outVol = rawOut * trim
                 let inVol = rawIn * trim
@@ -2016,6 +2425,12 @@ public final class AudioPlayerEngine: ObservableObject {
                 // Midpoint handoff promotes queue index, metadata & lyrics cleanly
                 if !didHandoff && t >= 0.5 {
                     didHandoff = true
+                    self.clearStemFiles()
+                    if var st = self.activeAutomixState {
+                        st.didHandoff = true
+                        self.activeAutomixState = st
+                        AudenHaptics.light()
+                    }
                     if self.currentIndex + 1 < self.timeline.count {
                         self.currentIndex += 1
                     } else if self.repeatMode == .all {
@@ -2048,6 +2463,8 @@ public final class AudioPlayerEngine: ObservableObject {
             self.isCrossfading = false
             self.isAutomixBlending = false
             self.activeTransitionLabel = nil
+            self.activeAutomixState = nil
+            self.automixProgressSubject.send(0)
             self.prefetchNextTrackIfNeeded()
             await self.appendAutoplayIfNeeded()
         }

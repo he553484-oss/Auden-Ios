@@ -402,6 +402,11 @@ public struct PlaybackSettingsFormView: View {
             .listRowBackground(colors.surface)
             .animation(.audenAppleSpring, value: automix.state)
 
+            Section("Auden Sing (Separador vocal IA)") {
+                AudenSingSettingsRows()
+            }
+            .listRowBackground(colors.surface)
+
             Section("Herramientas") {
                 Button("Ecualizador de 10 bandas") { router.push(.equalizer) }
                 Button("Scrobbling (Last.fm / ListenBrainz)") { router.push(.accountScrobbling) }

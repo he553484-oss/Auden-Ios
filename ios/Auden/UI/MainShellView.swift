@@ -10,6 +10,22 @@ public enum AudenLayout {
     public static var bottomScrollPadding: CGFloat { AudenGlassSupport.isNative ? 24 : 150 }
 }
 
+private struct MiniPlayerFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 1 && next.height > 1 { value = next }
+    }
+}
+
+private struct MiniArtworkFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 1 && next.height > 1 { value = next }
+    }
+}
+
 public struct MainShellView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
@@ -22,8 +38,12 @@ public struct MainShellView: View {
     @State private var isPlayerMounted = false
     @State private var playerRevealProgress: CGFloat = 0
     @State private var playerDragOffset: CGFloat = 0
+    @State private var expandDragTranslation: CGFloat = 0
     @State private var isDraggingPlayer = false
+    @State private var isDraggingToExpand = false
     @State private var playerDismissTask: Task<Void, Never>?
+    @State private var miniPlayerFrame: CGRect = .zero
+    @State private var miniArtFrame: CGRect = .zero
     @ObservedObject private var player = AudioPlayerEngine.shared
 
     public init() {}
@@ -33,11 +53,14 @@ public struct MainShellView: View {
     private var accent: Color { theme.accent.shown(isLightTheme: !isDark) }
     private var navAccent: Color { theme.accent.navColor(isLightTheme: !isDark) }
     private var activeDragFraction: CGFloat {
-        min(max(playerDragOffset / 300.0, 0), 1)
+        min(max(playerDragOffset / 340.0, 0), 1)
     }
     private var effectivePlayerProgress: CGFloat {
         guard isPlayerMounted else { return 0 }
-        return max(0, min(1, playerRevealProgress * (1.0 - activeDragFraction * 0.55)))
+        let base = isDraggingToExpand
+            ? min(1, max(0, expandDragTranslation / 300.0))
+            : playerRevealProgress
+        return max(0, min(1, base * (1.0 - activeDragFraction)))
     }
     private var playerBackgroundTint: Color {
         theme.dynamicArtworkTheme
@@ -55,19 +78,31 @@ public struct MainShellView: View {
                 GeometryReader { rootGeo in
                     let screenSize = rootGeo.size
                     let realInsets = AudenDeviceLayout.realSafeAreaInsets(fallback: rootGeo.safeAreaInsets)
-                    ZStack(alignment: .top) {
+                    ZStack(alignment: .topLeading) {
                         Color.black
-                            .opacity(Double(effectivePlayerProgress) * 0.44)
+                            .opacity(Double(effectivePlayerProgress) * 0.48)
                             .frame(width: screenSize.width, height: screenSize.height)
                             .allowsHitTesting(false)
 
                         playerOverlayPresentation(screenSize: screenSize, safeInsets: realInsets)
+                            .allowsHitTesting(router.isNowPlayingPresented)
                     }
                     .frame(width: screenSize.width, height: screenSize.height)
                 }
                 .ignoresSafeArea()
                 .zIndex(50)
                 .transition(.identity)
+            }
+        }
+        .coordinateSpace(name: "audenShellRoot")
+        .onPreferenceChange(MiniPlayerFrameKey.self) { rect in
+            if rect.width > 10 && rect.height > 10 {
+                miniPlayerFrame = rect
+            }
+        }
+        .onPreferenceChange(MiniArtworkFrameKey.self) { rect in
+            if rect.width > 10 && rect.height > 10 {
+                miniArtFrame = rect
             }
         }
         .sheet(isPresented: $router.isAccountSheetPresented) {
@@ -111,35 +146,89 @@ public struct MainShellView: View {
         if isPresented {
             let wasMounted = isPlayerMounted
             isDraggingPlayer = false
+            isDraggingToExpand = false
             playerDragOffset = 0
+            expandDragTranslation = 0
             isPlayerMounted = true
             if noMotion {
                 playerRevealProgress = 1
             } else if wasMounted {
-                withAnimation(.spring(response: 0.44, dampingFraction: 0.90)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
                     playerRevealProgress = 1
                 }
             } else {
+                playerRevealProgress = 0
                 DispatchQueue.main.async {
                     guard router.isNowPlayingPresented else { return }
-                    withAnimation(.spring(response: 0.44, dampingFraction: 0.90)) {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
                         playerRevealProgress = 1
                     }
                 }
             }
         } else {
             isDraggingPlayer = false
+            isDraggingToExpand = false
+            expandDragTranslation = 0
             if noMotion {
                 playerRevealProgress = 0
                 playerDragOffset = 0
                 isPlayerMounted = false
             } else {
-                withAnimation(.spring(response: 0.40, dampingFraction: 0.90)) {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
                     playerRevealProgress = 0
                     playerDragOffset = 0
                 }
                 playerDismissTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    guard !Task.isCancelled, !router.isNowPlayingPresented else { return }
+                    isPlayerMounted = false
+                }
+            }
+        }
+    }
+
+    private func handleExpandDragChanged(_ upwardDistance: CGFloat) {
+        guard !router.isNowPlayingPresented else { return }
+        playerDismissTask?.cancel()
+        if !isPlayerMounted {
+            playerRevealProgress = 0
+            isPlayerMounted = true
+        }
+        isDraggingToExpand = true
+        expandDragTranslation = max(0, upwardDistance)
+    }
+
+    private func handleExpandDragEnded(upwardDistance: CGFloat, predictedUpward: CGFloat) {
+        let noMotion = reduceMotion || theme.reduceAnimation
+        let speed = abs(predictedUpward - upwardDistance)
+        let response = max(0.30, min(0.46, 0.44 - Double(speed) / 2600.0))
+        if upwardDistance > 75 || predictedUpward > 160 {
+            AudenHaptics.light()
+            playerRevealProgress = min(1, max(0, expandDragTranslation / 300.0))
+            isDraggingToExpand = false
+            expandDragTranslation = 0
+            router.isNowPlayingPresented = true
+            if !noMotion {
+                withAnimation(.spring(response: response, dampingFraction: 0.88)) {
+                    playerRevealProgress = 1
+                }
+            } else {
+                playerRevealProgress = 1
+            }
+        } else {
+            let start = min(1, max(0, expandDragTranslation / 300.0))
+            playerRevealProgress = start
+            isDraggingToExpand = false
+            expandDragTranslation = 0
+            if noMotion {
+                playerRevealProgress = 0
+                isPlayerMounted = false
+            } else {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    playerRevealProgress = 0
+                }
+                playerDismissTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 360_000_000)
                     guard !Task.isCancelled, !router.isNowPlayingPresented else { return }
                     isPlayerMounted = false
                 }
@@ -149,17 +238,36 @@ public struct MainShellView: View {
 
     private func handlePlayerDragChanged(_ translationY: CGFloat) {
         isDraggingPlayer = true
-        playerDragOffset = max(0, translationY * 0.84)
+        playerDragOffset = max(0, translationY * 0.90)
     }
 
     private func handlePlayerDragEnded(translationY: CGFloat, predictedEndY: CGFloat) {
         let noMotion = reduceMotion || theme.reduceAnimation
         isDraggingPlayer = false
-        if translationY > 105 || predictedEndY > 230 {
+        let speed = abs(predictedEndY - translationY)
+        let response = max(0.30, min(0.44, 0.42 - Double(speed) / 2600.0))
+        if translationY > 100 || predictedEndY > 215 {
             AudenHaptics.light()
+            let currentP = effectivePlayerProgress
+            playerRevealProgress = currentP
+            playerDragOffset = 0
+            playerDismissTask?.cancel()
             router.isNowPlayingPresented = false
+            if noMotion {
+                playerRevealProgress = 0
+                isPlayerMounted = false
+            } else {
+                withAnimation(.spring(response: response, dampingFraction: 0.88)) {
+                    playerRevealProgress = 0
+                }
+                playerDismissTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 420_000_000)
+                    guard !Task.isCancelled, !router.isNowPlayingPresented else { return }
+                    isPlayerMounted = false
+                }
+            }
         } else {
-            withAnimation(noMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+            withAnimation(noMotion ? nil : .spring(response: response, dampingFraction: 0.86)) {
                 playerDragOffset = 0
             }
         }
@@ -167,54 +275,134 @@ public struct MainShellView: View {
 
     @ViewBuilder
     private func playerOverlayPresentation(screenSize: CGSize, safeInsets: EdgeInsets) -> some View {
-        let p = playerRevealProgress
-        let pClamped = max(0, min(1, p))
+        let rawT = effectivePlayerProgress
+        let t = max(0, min(1, rawT))
         let noMotion = reduceMotion || theme.reduceAnimation
-        let dragFrac = min(max(playerDragOffset / max(280, screenSize.height * 0.38), 0), 1)
-        let scale = (0.92 + 0.08 * pClamped) * (1.0 - dragFrac * 0.045)
-        let baseOffsetY = max(0, (1.0 - p) * max(320, screenSize.height - 92))
-        let totalYOffset = baseOffsetY + playerDragOffset
-        let revealCorner = (1.0 - pClamped) * 44.0
-        let dragCorner: CGFloat = dragFrac > 0.005 ? min(44.0, 24.0 + dragFrac * 20.0) : 0.0
-        let corner = max(revealCorner, dragCorner)
-        let visOpacity = noMotion ? Double(pClamped) : min(1.0, Double(pClamped) * 2.6)
+        let isSettled = (t >= 0.996 && !isDraggingPlayer && !isDraggingToExpand)
 
-        Group {
-            if player.shouldShowVideoPlayer {
-                VideoPlayerSheetView(
-                    player: player,
-                    overrideSafeInsets: safeInsets,
-                    onDismiss: {
-                        router.isNowPlayingPresented = false
-                    },
-                    onInteractiveDragChanged: handlePlayerDragChanged,
-                    onInteractiveDragEnded: handlePlayerDragEnded
-                )
-                .transition(.opacity)
+        let fallbackMiniRect = CGRect(
+            x: 16,
+            y: screenSize.height - safeInsets.bottom - 122,
+            width: max(200, screenSize.width - 32),
+            height: 58
+        )
+        let startRect = (miniPlayerFrame.width > 40 && miniPlayerFrame.height > 24) ? miniPlayerFrame : fallbackMiniRect
+        let fallbackMiniArt = CGRect(
+            x: startRect.minX + 10,
+            y: startRect.midY - 20,
+            width: 40,
+            height: 40
+        )
+        let startArtRect = (miniArtFrame.width > 12 && miniArtFrame.height > 12) ? miniArtFrame : fallbackMiniArt
+
+        let fullRect = CGRect(origin: .zero, size: screenSize)
+        // Cubic ease-out shaping lets the card bloom smoothly out of the mini player bar
+        let shapeT = 1.0 - pow(1.0 - t, 2.2)
+
+        let currentRect = CGRect(
+            x: lerp(startRect.minX, fullRect.minX, shapeT),
+            y: lerp(startRect.minY, fullRect.minY, t),
+            width: lerp(startRect.width, fullRect.width, shapeT),
+            height: lerp(startRect.height, fullRect.height, t)
+        )
+        let cornerRadius: CGFloat = isSettled ? 0 : lerp(min(28, startRect.height * 0.5), 0, shapeT)
+        let visOpacity = noMotion ? Double(t) : min(1.0, Double(t) * 3.8)
+
+        let usableHeight = max(screenSize.height - safeInsets.top - safeInsets.bottom, 420)
+        let targetCoverRect: CGRect = {
+            if theme.fullBleedArtwork {
+                let h = AudenDeviceLayout.fullBleedHeroHeight(width: screenSize.width, totalHeight: screenSize.height)
+                return CGRect(x: 0, y: 0, width: screenSize.width, height: h)
             } else {
-                NowPlayingSheetView(
-                    player: player,
-                    onDismiss: {
-                        router.isNowPlayingPresented = false
-                    },
-                    interactiveDismissProgress: nil,
-                    onInteractiveDragChanged: handlePlayerDragChanged,
-                    onInteractiveDragEnded: handlePlayerDragEnded,
-                    overrideSafeInsets: safeInsets
-                )
-                .transition(.opacity)
+                let side = AudenDeviceLayout.playerCoverSide(width: screenSize.width, usableHeight: usableHeight)
+                let topY = safeInsets.top + max(36, (usableHeight - side - 220) * 0.44)
+                return CGRect(x: (screenSize.width - side) * 0.5, y: topY, width: side, height: side)
+            }
+        }()
+
+        let showHeroBridge = !noMotion && !player.shouldShowVideoPlayer && t > 0.01 && t < 0.96
+
+        ZStack(alignment: .topLeading) {
+            Group {
+                if player.shouldShowVideoPlayer {
+                    VideoPlayerSheetView(
+                        player: player,
+                        overrideSafeInsets: safeInsets,
+                        onDismiss: {
+                            router.isNowPlayingPresented = false
+                        },
+                        onInteractiveDragChanged: handlePlayerDragChanged,
+                        onInteractiveDragEnded: handlePlayerDragEnded
+                    )
+                    .transition(.opacity)
+                } else {
+                    NowPlayingSheetView(
+                        player: player,
+                        onDismiss: {
+                            router.isNowPlayingPresented = false
+                        },
+                        interactiveDismissProgress: nil,
+                        onInteractiveDragChanged: handlePlayerDragChanged,
+                        onInteractiveDragEnded: handlePlayerDragEnded,
+                        overrideSafeInsets: safeInsets,
+                        presentationProgress: t
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .animation(noMotion ? nil : .easeInOut(duration: 0.24), value: player.shouldShowVideoPlayer)
+            .environmentObject(router)
+            .environmentObject(theme)
+            .environmentObject(artworkController)
+            .frame(width: screenSize.width, height: screenSize.height)
+            .background(playerBackgroundTint)
+            .offset(
+                x: isSettled ? 0 : -(currentRect.minX * (1.0 - shapeT) * 0.12),
+                y: isSettled ? 0 : -(currentRect.minY * 0.08)
+            )
+            .frame(width: isSettled ? screenSize.width : currentRect.width,
+                   height: isSettled ? screenSize.height : currentRect.height,
+                   alignment: .topLeading)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .shadow(color: .black.opacity(isSettled ? 0 : Double(sin(Double(t) * .pi)) * 0.42), radius: 28, y: 12)
+            .offset(x: isSettled ? 0 : currentRect.minX, y: isSettled ? 0 : currentRect.minY)
+            .opacity(visOpacity)
+
+            // Hero Artwork Continuity Bridge soaring smoothly between MiniPlayer art and Player cover
+            if showHeroBridge {
+                let bridgeCorner = lerp(7.0, theme.fullBleedArtwork ? 0.0 : 14.0, shapeT)
+                let bw = max(1, lerp(startArtRect.width, targetCoverRect.width, shapeT))
+                let bh = max(1, lerp(startArtRect.height, targetCoverRect.height, shapeT))
+                let bx = lerp(startArtRect.midX, targetCoverRect.midX, shapeT)
+                let by = lerp(startArtRect.midY, targetCoverRect.midY, shapeT)
+                let bridgeAlpha = t > 0.78 ? Double(max(0, (0.96 - t) / 0.18)) : 1.0
+
+                Group {
+                    if let song = player.currentSong ?? router.activeSong {
+                        RemoteArtworkView(
+                            urlString: song.artworkAt(Song.playerArtPx) ?? song.thumbnailUrl,
+                            px: Song.playerArtPx,
+                            cornerRadius: bridgeCorner
+                        )
+                    } else if let img = artworkController.image {
+                        Image(uiImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .clipShape(RoundedRectangle(cornerRadius: bridgeCorner, style: .continuous))
+                    }
+                }
+                .frame(width: bw, height: bh)
+                .shadow(color: .black.opacity(0.28 * Double(shapeT)), radius: 18 * shapeT, y: 8 * shapeT)
+                .position(x: bx, y: by)
+                .opacity(bridgeAlpha)
+                .allowsHitTesting(false)
             }
         }
-        .animation(noMotion ? nil : .easeInOut(duration: 0.24), value: player.shouldShowVideoPlayer)
-        .environmentObject(router)
-        .environmentObject(theme)
-        .environmentObject(artworkController)
-        .frame(width: screenSize.width, height: screenSize.height)
-        .background(playerBackgroundTint)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .scaleEffect(scale, anchor: .bottom)
-        .offset(y: totalYOffset)
-        .opacity(visOpacity)
+        .frame(width: screenSize.width, height: screenSize.height, alignment: .topLeading)
+    }
+
+    private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
     }
 
     @ViewBuilder
@@ -250,10 +438,14 @@ public struct MainShellView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory {
-            NativeMiniPlayerAccessory(player: AudioPlayerEngine.shared)
-                .environmentObject(router)
-                .environmentObject(theme)
-                .environmentObject(artworkController)
+            NativeMiniPlayerAccessory(
+                player: AudioPlayerEngine.shared,
+                onExpandDragChanged: handleExpandDragChanged,
+                onExpandDragEnded: handleExpandDragEnded
+            )
+            .environmentObject(router)
+            .environmentObject(theme)
+            .environmentObject(artworkController)
         }
     }
 
@@ -309,7 +501,12 @@ public struct MainShellView: View {
     }
 
     private var miniPlayerBar: some View {
-        MiniPlayerPill(player: AudioPlayerEngine.shared, colors: colors) {
+        MiniPlayerPill(
+            player: AudioPlayerEngine.shared,
+            colors: colors,
+            onExpandDragChanged: handleExpandDragChanged,
+            onExpandDragEnded: handleExpandDragEnded
+        ) {
             router.isNowPlayingPresented = true
         }
     }
@@ -355,10 +552,13 @@ private struct MiniPlayerContent: View {
     let colors: AppThemeColors
     let compact: Bool
     var isNativeAccessory: Bool = false
+    var onExpandDragChanged: ((CGFloat) -> Void)? = nil
+    var onExpandDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
     let open: () -> Void
     @State private var nextBounceCount = 0
     @State private var skipDirection = 1
     @State private var dragOffsetX: CGFloat = 0
+    @State private var dragAxis: Int = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
 
     private var song: Song? { player.currentSong ?? router.activeSong }
 
@@ -387,6 +587,14 @@ private struct MiniPlayerContent: View {
             Button(action: open) {
                 HStack(spacing: titleGap) {
                     artwork
+                        .background(
+                            GeometryReader { g in
+                                Color.clear.preference(
+                                    key: MiniArtworkFrameKey.self,
+                                    value: g.frame(in: .named("audenShellRoot"))
+                                )
+                            }
+                        )
                         .audenSpecularRim(cornerRadius: isNativeAccessory ? 8 : 9, opacity: 0.20)
                         .id("art-\(song?.videoId ?? router.activeCoverPreset.rawValue)")
                         .transition(.asymmetric(
@@ -405,7 +613,23 @@ private struct MiniPlayerContent: View {
                                 .font(isNativeAccessory ? .system(size: compact ? 13.5 : 14.5, weight: .semibold) : AppTextStyle.titleMedium.font())
                                 .foregroundStyle(colors.onBackground)
                                 .lineLimit(1)
-                            if player.isPlaying && !compact {
+                            if player.isAutomixBlending && !compact {
+                                Text("AutoMix")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [Color(rgb: 0xFF375F), Color(rgb: 0xBF5AF2), Color(rgb: 0x64D2FF)],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        ),
+                                        in: Capsule()
+                                    )
+                                    .shadow(color: Color(rgb: 0xBF5AF2).opacity(0.45), radius: 5)
+                                    .transition(.scale(scale: 0.75).combined(with: .opacity))
+                            } else if player.isPlaying && !compact {
                                 AudenAnimatedEqualizerBars(
                                     isPlaying: true,
                                     color: colors.onBackground.opacity(0.65),
@@ -486,20 +710,41 @@ private struct MiniPlayerContent: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: song?.videoId)
+        .animation(.easeInOut(duration: 0.25), value: player.isAutomixBlending)
         .onAppear { syncArtwork() }
         .onChange(of: song?.videoId) { _ in syncArtwork() }
         .onReceive(player.$timeline) { _ in syncArtwork() }
         .onReceive(player.$currentIndex) { _ in syncArtwork() }
         .gesture(
-            DragGesture(minimumDistance: 18)
+            DragGesture(minimumDistance: 12)
                 .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                    if dragAxis == 0 {
+                        if abs(value.translation.width) > abs(value.translation.height) * 1.15 {
+                            dragAxis = 1
+                        } else if value.translation.height < -6 && abs(value.translation.height) > abs(value.translation.width) * 1.1 {
+                            dragAxis = 2
+                        }
+                    }
+                    if dragAxis == 1 {
                         dragOffsetX = max(-68, min(68, value.translation.width))
+                    } else if dragAxis == 2 {
+                        onExpandDragChanged?(max(0, -value.translation.height))
                     }
                 }
                 .onEnded { value in
+                    let axis = dragAxis
+                    dragAxis = 0
                     withAnimation(.audenBouncySpring) {
                         dragOffsetX = 0
+                    }
+                    if axis == 2 {
+                        if let onExpandDragEnded {
+                            onExpandDragEnded(max(0, -value.translation.height), max(0, -value.predictedEndTranslation.height))
+                        } else if value.translation.height < -24 {
+                            AudenHaptics.light()
+                            open()
+                        }
+                        return
                     }
                     let dx = abs(value.translation.width)
                     let dy = abs(value.translation.height)
@@ -554,9 +799,10 @@ private struct MiniPlayerPressStyle: ButtonStyle {
 }
 
 private struct MiniProgressHairline: View {
-    let player: AudioPlayerEngine
+    @ObservedObject var player: AudioPlayerEngine
     let tint: Color
     @State private var fraction: Double = 0
+    @State private var mixProgress: Double = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -565,19 +811,38 @@ private struct MiniProgressHairline: View {
                 Capsule()
                     .fill(tint.opacity(0.14))
                     .frame(height: 2)
-                Capsule()
-                    .fill(tint.opacity(0.68))
-                    .frame(width: max(2, w * CGFloat(fraction)), height: 2)
-                    .animation(.linear(duration: 0.22), value: fraction)
+                if player.isAutomixBlending {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(rgb: 0xFF375F), Color(rgb: 0xBF5AF2), Color(rgb: 0x64D2FF)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(6, w * CGFloat(max(0.06, mixProgress))), height: 2.5)
+                        .shadow(color: Color(rgb: 0xBF5AF2).opacity(0.55), radius: 4)
+                } else {
+                    Capsule()
+                        .fill(tint.opacity(0.68))
+                        .frame(width: max(2, w * CGFloat(fraction)), height: 2)
+                        .animation(.linear(duration: 0.22), value: fraction)
+                }
             }
         }
-        .frame(height: 2)
-        .onAppear { updateFraction(position: player.livePositionSeconds(), total: player.duration) }
+        .frame(height: player.isAutomixBlending ? 2.5 : 2)
+        .onAppear {
+            updateFraction(position: player.livePositionSeconds(), total: player.duration)
+            mixProgress = player.automixProgressSubject.value
+        }
         .onReceive(player.positionSubject) { time in
             updateFraction(position: time, total: player.duration)
         }
         .onReceive(player.$duration) { total in
             updateFraction(position: player.livePositionSeconds(), total: total)
+        }
+        .onReceive(player.automixProgressSubject) { value in
+            mixProgress = value
         }
     }
 
@@ -593,24 +858,41 @@ private struct MiniProgressHairline: View {
 private struct MiniPlayerPill: View {
     @ObservedObject var player: AudioPlayerEngine
     let colors: AppThemeColors
+    var onExpandDragChanged: ((CGFloat) -> Void)? = nil
+    var onExpandDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
     let open: () -> Void
 
     var body: some View {
-        MiniPlayerContent(player: player, colors: colors, compact: false, open: open)
-            .padding(.horizontal, AudenMetrics.miniPadH)
-            .padding(.vertical, AudenMetrics.miniPadV)
-            .overlay(alignment: .bottom) {
-                MiniProgressHairline(player: player, tint: colors.onBackground)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 2)
+        MiniPlayerContent(
+            player: player,
+            colors: colors,
+            compact: false,
+            onExpandDragChanged: onExpandDragChanged,
+            onExpandDragEnded: onExpandDragEnded,
+            open: open
+        )
+        .padding(.horizontal, AudenMetrics.miniPadH)
+        .padding(.vertical, AudenMetrics.miniPadV)
+        .overlay(alignment: .bottom) {
+            MiniProgressHairline(player: player, tint: colors.onBackground)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 2)
+        }
+        .audenGlass(
+            in: Capsule(),
+            solidFill: colors.surface,
+            edgeWidth: AudenMetrics.miniEdgeWidth,
+            edgeOpacity: AudenMetrics.miniEdgeOpacity
+        )
+        .audenSpecularRim(cornerRadius: 32, opacity: 0.22)
+        .background(
+            GeometryReader { g in
+                Color.clear.preference(
+                    key: MiniPlayerFrameKey.self,
+                    value: g.frame(in: .named("audenShellRoot"))
+                )
             }
-            .audenGlass(
-                in: Capsule(),
-                solidFill: colors.surface,
-                edgeWidth: AudenMetrics.miniEdgeWidth,
-                edgeOpacity: AudenMetrics.miniEdgeOpacity
-            )
-            .audenSpecularRim(cornerRadius: 32, opacity: 0.22)
+        )
     }
 }
 
@@ -618,6 +900,8 @@ private struct MiniPlayerPill: View {
 @available(iOS 26.0, *)
 private struct NativeMiniPlayerAccessory: View {
     @ObservedObject var player: AudioPlayerEngine
+    var onExpandDragChanged: ((CGFloat) -> Void)? = nil
+    var onExpandDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var theme: ThemeSettings
     @Environment(\.colorScheme) private var colorScheme
@@ -628,12 +912,22 @@ private struct NativeMiniPlayerAccessory: View {
             player: player,
             colors: .resolve(isDark: theme.isDark(systemScheme: colorScheme)),
             compact: placement == .inline,
-            isNativeAccessory: true
+            isNativeAccessory: true,
+            onExpandDragChanged: onExpandDragChanged,
+            onExpandDragEnded: onExpandDragEnded
         ) {
             AudenHaptics.light()
             router.isNowPlayingPresented = true
         }
         .padding(.horizontal, placement == .inline ? 8 : 12)
+        .background(
+            GeometryReader { g in
+                Color.clear.preference(
+                    key: MiniPlayerFrameKey.self,
+                    value: g.frame(in: .named("audenShellRoot"))
+                )
+            }
+        )
     }
 }
 

@@ -410,9 +410,12 @@ public struct FullCoverBlurredBackdrop: View {
 
     public var body: some View {
         Group {
-            if style == .appleMusic {
+            switch style {
+            case .appleMusic:
                 appleMusicBackdropLayer
-            } else {
+            case .blurredArtwork:
+                blurredArtworkBackdropLayer
+            case .classic:
                 classicBackdropLayer
             }
         }
@@ -747,6 +750,65 @@ public struct FullCoverBlurredBackdrop: View {
         }
         .saturation(1.0 + Double(snap.beatPulse * 0.18))
         .opacity((isDark ? 0.76 : 0.56) + Double(snap.energy * 0.14))
+    }
+
+    /// Actual album artwork blurred softly edge-to-edge (no opaque flat matte overlay) for player and optionally lyrics.
+    @ViewBuilder
+    private var blurredArtworkBackdropLayer: some View {
+        let coverSource = image ?? blurredImage
+        let isReactivePlaying = reactive && isPlaying && !reduceAnimation
+        let fpsInterval: TimeInterval = isReactivePlaying ? (1.0 / 30.0) : (1.0 / 18.0)
+
+        ZStack {
+            palette.background
+
+            if let coverSource {
+                GeometryReader { proxy in
+                    TimelineView(.animation(minimumInterval: fpsInterval, paused: reduceAnimation || !isPlaying)) { ctx in
+                        let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.14
+                        let snap: AudioEnergySnapshot = isReactivePlaying
+                            ? AudioReactivityMonitor.shared.sample(
+                                videoId: trackId,
+                                atSeconds: (player ?? AudioPlayerEngine.shared).livePositionSeconds(),
+                                isPlaying: true,
+                                enabled: true
+                            )
+                            : .idle
+                        let baseScale: CGFloat = mode == .lyricsFluid ? 1.28 : 1.22
+                        let scale = baseScale + CGFloat(0.03 * sin(t) + Double(snap.bass * 0.04))
+                        let dx = reduceAnimation ? 0 : CGFloat(sin(t * 0.68) * 14.0)
+                        let dy = reduceAnimation ? 0 : CGFloat(cos(t * 0.54) * 12.0)
+
+                        Image(uiImage: coverSource)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: proxy.size.width * scale, height: proxy.size.height * scale)
+                            .position(x: proxy.size.width * 0.5 + dx, y: proxy.size.height * 0.5 + dy)
+                            .blur(radius: mode == .lyricsFluid ? 34 : 26, opaque: true)
+                            .saturation((isDark ? 1.28 : 1.15) + Double(snap.beatPulse * 0.12))
+                            .brightness(isDark ? -0.06 : 0.04)
+                    }
+                }
+                .clipped()
+                .id("blurred-art-\(trackId ?? "none")")
+                .transition(.opacity)
+            }
+
+            // Gentle translucent contrast scrim so lyrics and controls stay crisp without hiding the cover
+            Color.black.opacity(mode == .lyricsFluid ? 0.30 : 0.20)
+
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(isDark ? 0.22 : 0.08), location: 0.0),
+                    .init(color: .clear, location: 0.26),
+                    .init(color: .clear, location: 0.68),
+                    .init(color: Color.black.opacity(mode == .lyricsFluid ? 0.34 : 0.42), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
     }
 
     @ViewBuilder

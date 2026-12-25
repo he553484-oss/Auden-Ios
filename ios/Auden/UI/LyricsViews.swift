@@ -37,6 +37,7 @@ public struct SyncedLyricsPanelView: View {
     @State private var showSourcesSettings = false
     @State private var showFileImporter = false
     @State private var showShareSheet = false
+    @State private var showSingPanel = false
     @State private var shareInitialLineIndex: Int?
     @State private var suppressNextTap = false
     @State private var userPausedAutoScroll = false
@@ -81,6 +82,12 @@ public struct SyncedLyricsPanelView: View {
                 .simultaneousGesture(
                     TapGesture()
                         .onEnded {
+                            if showSingPanel {
+                                withAnimation(reduceMotion ? nil : .audenSnappySpring) {
+                                    showSingPanel = false
+                                }
+                                return
+                            }
                             if immersiveChromeHidden {
                                 revealImmersiveChrome()
                             } else {
@@ -88,6 +95,22 @@ public struct SyncedLyricsPanelView: View {
                             }
                         }
                 )
+
+            if showSingPanel {
+                AppleMusicSingPanelView(
+                    player: player,
+                    accent: palette.accent,
+                    reduceMotion: reduceMotion
+                ) {
+                    withAnimation(reduceMotion ? nil : .audenSnappySpring) {
+                        showSingPanel = false
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 58)
+                .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94)))
+                .zIndex(5)
+            }
 
             HStack(spacing: 8) {
                 if lyrics.isAudioAligning {
@@ -139,17 +162,34 @@ public struct SyncedLyricsPanelView: View {
                     .transition(.scale(scale: 0.88).combined(with: .opacity))
                 }
 
+                AppleMusicSingButton(
+                    player: player,
+                    isPanelOpen: showSingPanel,
+                    compact: true,
+                    reduceMotion: reduceMotion
+                ) {
+                    if !player.singEnabled && !showSingPanel {
+                        player.toggleSingMode()
+                    }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+                        showSingPanel.toggle()
+                    }
+                    resetImmersiveTimer()
+                }
+                .audenGlass(in: Circle(), interactive: true, solidFill: Color.white.opacity(0.16))
+
                 floatingControlsMenuButton
             }
             .padding(.trailing, 8)
             .padding(.bottom, 8)
-            .opacity(immersiveChromeHidden ? 0 : 1)
-            .scaleEffect(immersiveChromeHidden ? 0.86 : 1.0)
-            .allowsHitTesting(!immersiveChromeHidden)
+            .opacity(immersiveChromeHidden && !showSingPanel ? 0 : 1)
+            .scaleEffect(immersiveChromeHidden && !showSingPanel ? 0.86 : 1.0)
+            .allowsHitTesting(!immersiveChromeHidden || showSingPanel)
             .animation(reduceMotion ? nil : .audenInteractiveSpring, value: lyrics.isAudioAligning)
             .animation(reduceMotion ? nil : .audenInteractiveSpring, value: lyrics.isAudioAligned)
             .animation(reduceMotion ? nil : .audenInteractiveSpring, value: userPausedAutoScroll)
             .animation(reduceMotion ? nil : .audenMorphSpring, value: immersiveChromeHidden)
+            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: showSingPanel)
         }
         .onAppear {
             let nowPlaying = player.isPlaying

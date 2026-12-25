@@ -33,6 +33,7 @@ public struct NowPlayingSheetView: View {
     @State private var showSleepTimer = false
     @State private var showAudioOptions = false
     @State private var showEqualizer = false
+    @State private var showSingPanel = false
     @State private var skipDirection: Int = 1
     @State private var coverDragX: CGFloat = 0
     @State private var activeCanvas: CanvasArtwork?
@@ -52,6 +53,7 @@ public struct NowPlayingSheetView: View {
     private let onInteractiveDragChanged: ((CGFloat) -> Void)?
     private let onInteractiveDragEnded: ((CGFloat, CGFloat) -> Void)?
     private let overrideSafeInsets: EdgeInsets?
+    private let presentationProgress: CGFloat
 
     public init(
         player: AudioPlayerEngine = .shared,
@@ -59,7 +61,8 @@ public struct NowPlayingSheetView: View {
         interactiveDismissProgress: Binding<CGFloat>? = nil,
         onInteractiveDragChanged: ((CGFloat) -> Void)? = nil,
         onInteractiveDragEnded: ((CGFloat, CGFloat) -> Void)? = nil,
-        overrideSafeInsets: EdgeInsets? = nil
+        overrideSafeInsets: EdgeInsets? = nil,
+        presentationProgress: CGFloat = 1.0
     ) {
         self.player = player
         self.onDismiss = onDismiss
@@ -67,6 +70,7 @@ public struct NowPlayingSheetView: View {
         self.onInteractiveDragChanged = onInteractiveDragChanged
         self.onInteractiveDragEnded = onInteractiveDragEnded
         self.overrideSafeInsets = overrideSafeInsets
+        self.presentationProgress = presentationProgress
     }
 
     private var effectiveReduceMotion: Bool { theme.reduceAnimation || sysReduceMotion }
@@ -104,6 +108,8 @@ public struct NowPlayingSheetView: View {
             let coverSide = AudenDeviceLayout.playerCoverSide(width: fullWidth, usableHeight: usableHeight)
             let dismissProgress = onInteractiveDragChanged == nil ? min(max(dragDismissOffset / 280, 0), 1) : 0
             let isImmersiveLyrics = (panelMode == .lyrics && lyricsChromeHidden)
+            let chromeAlpha = min(1, max(0, (presentationProgress - 0.22) / 0.58))
+            let chromeOffsetY = (1.0 - chromeAlpha) * 14.0
 
             ZStack(alignment: .top) {
                 FullCoverBlurredBackdrop(
@@ -116,7 +122,7 @@ public struct NowPlayingSheetView: View {
                     isDark: isDark,
                     reduceAnimation: effectiveReduceMotion,
                     isPlaying: player.isPlaying,
-                    style: theme.playerBackdropStyle,
+                    style: theme.effectiveBackdropStyle(forLyrics: panelMode == .lyrics),
                     reactive: theme.reactiveBackdrop,
                     trackId: activeSong?.videoId,
                     player: player,
@@ -140,6 +146,26 @@ public struct NowPlayingSheetView: View {
                             }
                             .accessibilityLabel("Cerrar reproductor")
                             .accessibilityAddTraits(.isButton)
+
+                        if let mixState = player.activeAutomixState {
+                            AutomixLiveBannerView(
+                                player: player,
+                                state: mixState,
+                                reduceMotion: effectiveReduceMotion
+                            )
+                            .padding(.top, 6)
+                            .padding(.bottom, 4)
+                            .opacity(isImmersiveLyrics ? 0 : Double(chromeAlpha))
+                            .transition(
+                                effectiveReduceMotion
+                                    ? .identity
+                                    : .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.94))
+                            )
+                            .animation(
+                                effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86),
+                                value: player.activeAutomixState != nil
+                            )
+                        }
 
                         if panelMode != .artwork {
                             HStack(spacing: 12) {
@@ -238,6 +264,8 @@ public struct NowPlayingSheetView: View {
                             }
                             .gesture(artworkSkipGesture)
                         trackHeaderRow
+                            .opacity(Double(chromeAlpha))
+                            .offset(y: chromeOffsetY)
                     } else {
                         Spacer(minLength: 4)
 
@@ -253,6 +281,8 @@ public struct NowPlayingSheetView: View {
                         Spacer(minLength: 8)
 
                         trackHeaderRow
+                            .opacity(Double(chromeAlpha))
+                            .offset(y: chromeOffsetY)
                     }
 
                     if case .error(let errMsg) = player.playbackState {
@@ -308,6 +338,8 @@ public struct NowPlayingSheetView: View {
 
                             secondaryActionBar
                         }
+                        .opacity(Double(chromeAlpha))
+                        .offset(y: chromeOffsetY)
                         .transition(effectiveReduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -327,6 +359,39 @@ public struct NowPlayingSheetView: View {
                     }
                     .frame(width: fullWidth, height: fullHeight)
                     .allowsHitTesting(false)
+                }
+
+                if showSingPanel && panelMode == .artwork {
+                    Color.black.opacity(0.001)
+                        .frame(width: fullWidth, height: fullHeight)
+                        .onTapGesture {
+                            withAnimation(effectiveReduceMotion ? nil : .audenSnappySpring) {
+                                showSingPanel = false
+                            }
+                        }
+                        .zIndex(14)
+
+                    VStack {
+                        Spacer()
+                        AppleMusicSingPanelView(
+                            player: player,
+                            accent: palette.accent,
+                            reduceMotion: effectiveReduceMotion
+                        ) {
+                            withAnimation(effectiveReduceMotion ? nil : .audenSnappySpring) {
+                                showSingPanel = false
+                            }
+                        }
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, realInsets.bottom + 66)
+                    }
+                    .frame(width: fullWidth, height: fullHeight)
+                    .transition(
+                        effectiveReduceMotion
+                            ? .identity
+                            : .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94))
+                    )
+                    .zIndex(15)
                 }
             }
             .frame(width: fullWidth, height: fullHeight)
@@ -425,6 +490,9 @@ public struct NowPlayingSheetView: View {
         .onChange(of: panelMode) { mode in
             if mode != .lyrics && lyricsChromeHidden {
                 lyricsChromeHidden = false
+            }
+            if mode != .artwork && showSingPanel {
+                showSingPanel = false
             }
         }
         .onChange(of: player.isPlaying) { playing in
@@ -644,6 +712,17 @@ public struct NowPlayingSheetView: View {
                     }
                     Button {
                         AudenHaptics.selection()
+                        withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            theme.blurredArtworkInLyrics.toggle()
+                        }
+                    } label: {
+                        Label(
+                            theme.blurredArtworkInLyrics ? "Quitar portada en Letras" : "Portada desenfocada en Letras",
+                            systemImage: theme.blurredArtworkInLyrics ? "photo.fill" : "photo"
+                        )
+                    }
+                    Button {
+                        AudenHaptics.selection()
                         player.toggleShuffle()
                     } label: {
                         Label(
@@ -757,33 +836,50 @@ public struct NowPlayingSheetView: View {
             ? 0
             : Double(coverDragX) / 20.0
 
-        continuousCoverView(
-            width: max(targetRect.width, 1),
-            height: max(targetRect.height, 1),
-            cornerRadius: cornerRadius,
-            isFullBleed: isFullBleed,
-            isCompactHeader: isCompact
-        )
-        .scaleEffect(coverScale, anchor: isFullBleed ? .top : .center)
-        .offset(x: dragOffsetX)
-        .rotation3DEffect(.degrees(dragTiltDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.65)
-        .position(x: targetRect.midX, y: targetRect.midY)
-        .animation(
-            effectiveReduceMotion ? nil : .spring(response: 0.54, dampingFraction: 0.86),
-            value: panelMode
-        )
-        .animation(
-            effectiveReduceMotion ? nil : .spring(response: 0.54, dampingFraction: 0.86),
-            value: theme.fullBleedArtwork
-        )
-        .animation(
-            effectiveReduceMotion ? nil : .audenCoverSpring,
-            value: player.isPlaying
-        )
-        .animation(
-            effectiveReduceMotion ? nil : .audenInteractiveSpring,
-            value: coverDragX
-        )
+        ZStack {
+            continuousCoverView(
+                width: max(targetRect.width, 1),
+                height: max(targetRect.height, 1),
+                cornerRadius: cornerRadius,
+                isFullBleed: isFullBleed,
+                isCompactHeader: isCompact
+            )
+            .opacity((!isCompact && player.activeAutomixState != nil) ? 0.0 : 1.0)
+            .scaleEffect(coverScale, anchor: isFullBleed ? .top : .center)
+            .offset(x: dragOffsetX)
+            .rotation3DEffect(.degrees(dragTiltDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.65)
+            .position(x: targetRect.midX, y: targetRect.midY)
+            .animation(
+                effectiveReduceMotion ? nil : .spring(response: 0.54, dampingFraction: 0.86),
+                value: panelMode
+            )
+            .animation(
+                effectiveReduceMotion ? nil : .spring(response: 0.54, dampingFraction: 0.86),
+                value: theme.fullBleedArtwork
+            )
+            .animation(
+                effectiveReduceMotion ? nil : .audenCoverSpring,
+                value: player.isPlaying
+            )
+            .animation(
+                effectiveReduceMotion ? nil : .audenInteractiveSpring,
+                value: coverDragX
+            )
+
+            if !isCompact, let mixState = player.activeAutomixState {
+                AutomixArtworkMorphView(
+                    player: player,
+                    state: mixState,
+                    targetRect: targetRect,
+                    cornerRadius: cornerRadius,
+                    isFullBleed: isFullBleed,
+                    accent: palette.accent,
+                    reduceMotion: effectiveReduceMotion
+                )
+                .transition(.opacity)
+            }
+        }
+        .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.28), value: player.activeAutomixState != nil)
     }
 
     @ViewBuilder
@@ -1009,6 +1105,27 @@ public struct NowPlayingSheetView: View {
             }
             .buttonStyle(AudenIconBounceButtonStyle())
             .accessibilityLabel(panelMode == .lyrics ? "Ocultar letras" : "Mostrar letras")
+
+            Spacer()
+
+            AppleMusicSingButton(
+                player: player,
+                isPanelOpen: showSingPanel,
+                compact: false,
+                reduceMotion: effectiveReduceMotion
+            ) {
+                if panelMode != .artwork {
+                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
+                        panelMode = .artwork
+                    }
+                }
+                if !player.singEnabled && !showSingPanel {
+                    player.toggleSingMode()
+                }
+                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+                    showSingPanel.toggle()
+                }
+            }
 
             Spacer()
 

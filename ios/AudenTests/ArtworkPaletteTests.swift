@@ -168,4 +168,32 @@ final class ArtworkPaletteTests: XCTestCase {
 
         XCTAssertNotNil(controller.image)
     }
+
+    @MainActor
+    func testBlurredArtworkBackdropAndLyricsPreferencePersistence() throws {
+        let suiteName = "auden.test.blurredbackdrop.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = ThemeSettings(defaults: defaults)
+        XCTAssertEqual(settings.playerBackdropStyle, .appleMusic)
+        XCTAssertFalse(settings.blurredArtworkInLyrics)
+        XCTAssertEqual(settings.effectiveBackdropStyle(forLyrics: false), .appleMusic)
+        XCTAssertEqual(settings.effectiveBackdropStyle(forLyrics: true), .appleMusic)
+
+        settings.playerBackdropStyle = .blurredArtwork
+        XCTAssertEqual(settings.effectiveBackdropStyle(forLyrics: false), .blurredArtwork)
+        XCTAssertEqual(settings.effectiveBackdropStyle(forLyrics: true), .appleMusic)
+
+        settings.blurredArtworkInLyrics = true
+        XCTAssertEqual(settings.effectiveBackdropStyle(forLyrics: true), .blurredArtwork)
+
+        let reloaded = ThemeSettings(defaults: defaults)
+        XCTAssertEqual(reloaded.playerBackdropStyle, .blurredArtwork)
+        XCTAssertTrue(reloaded.blurredArtworkInLyrics)
+
+        reloaded.playerBackdropStyle = .classic
+        XCTAssertEqual(reloaded.effectiveBackdropStyle(forLyrics: false), .classic)
+        XCTAssertEqual(reloaded.effectiveBackdropStyle(forLyrics: true), .blurredArtwork)
+    }
 }

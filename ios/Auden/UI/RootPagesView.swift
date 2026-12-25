@@ -1183,6 +1183,13 @@ public struct SettingsSectionView: View {
                     .padding(.vertical, 2)
 
                     VStack(alignment: .leading, spacing: 3) {
+                        Toggle("Portada desenfocada en Letras", isOn: $theme.blurredArtworkInLyrics.animation(.audenAppleSpring))
+                        Text("Usa la misma carátula desenfocada detrás de las letras en lugar de colores planos")
+                            .audenFont(.labelSmall)
+                            .foregroundStyle(colors.onSurfaceVariant)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
                         Toggle("Fondo reactivo al audio", isOn: $theme.reactiveBackdrop.animation(.audenAppleSpring))
                             .disabled(theme.reduceAnimation)
                         Text("El fondo respira y se mueve al ritmo de la canción")
