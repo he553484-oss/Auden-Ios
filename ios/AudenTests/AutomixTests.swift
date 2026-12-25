@@ -126,17 +126,17 @@ final class AutomixTests: XCTestCase {
             videoId: "mix-out",
             title: "Track One",
             artist: "Artist A",
-            albumName: nil,
             thumbnailUrl: nil,
-            durationSeconds: 180
+            durationText: "3:00",
+            albumName: nil
         )
         let inSong = Song(
             videoId: "mix-in",
             title: "Track Two",
             artist: "Artist B",
-            albumName: nil,
             thumbnailUrl: nil,
-            durationSeconds: 200
+            durationText: "3:20",
+            albumName: nil
         )
         var state = AutomixVisualState(
             outgoingSong: outSong,
