@@ -154,6 +154,16 @@ final class ArtworkPaletteTests: XCTestCase {
         XCTAssertNotNil(soft.cgImage)
         XCTAssertGreaterThan(soft.size.width, 0)
         XCTAssertGreaterThan(soft.size.height, 0)
+
+        let opticalMid = AudenImageCache.makeOpticalMidBlur(from: UIImage(cgImage: cgImage))
+        XCTAssertNotNil(opticalMid.cgImage)
+        XCTAssertEqual(opticalMid.size.width, 256)
+        XCTAssertEqual(opticalMid.size.height, 256)
+
+        let opticalDeep = AudenImageCache.makeOpticalDeepBlur(from: UIImage(cgImage: cgImage))
+        XCTAssertNotNil(opticalDeep.cgImage)
+        XCTAssertEqual(opticalDeep.size.width, 256)
+        XCTAssertGreaterThan(opticalDeep.size.height, opticalDeep.size.width)
     }
 
     @MainActor

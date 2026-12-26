@@ -197,7 +197,7 @@ public final class AutomixEngine: ObservableObject {
         }
     }
 
-    // MARK: - Resumable Download Engine
+    // MARK: - Resumable Parallel Download Engine
 
     private func performDownload(
         models: [AutomixModelSpec],
@@ -206,32 +206,50 @@ public final class AutomixEngine: ObservableObject {
     ) async {
         defer { downloadTask = nil }
 
-        var completedModelsBytes = verifiedBaseBytes
+        let tracker = ConcurrentProgressTracker(
+            verifiedBaseBytes: verifiedBaseBytes,
+            initialPerModel: Dictionary(uniqueKeysWithValues: models.map { spec in
+                let segBytes = FastResumableDownloader.existingPartialBytes(for: partURL(for: spec), expectedSize: spec.size)
+                return (spec.name, segBytes)
+            })
+        )
+
         do {
-            for spec in models {
-                try Task.checkCancellation()
-                let dir = modelDirectory(for: spec)
-                try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for spec in models {
+                    let dir = modelDirectory(for: spec)
+                    try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let final = finalURL(for: spec)
+                    let part = partURL(for: spec)
 
-                let final = finalURL(for: spec)
-                let part = partURL(for: spec)
-
-                try await downloadSingleModel(
-                    spec: spec,
-                    partURL: part,
-                    finalURL: final
-                ) { [weak self] currentPartBytes in
-                    guard let self else { return }
-                    let done = min(totalBytes, completedModelsBytes + currentPartBytes)
-                    self.state = .downloading(done: done, total: totalBytes)
+                    group.addTask { [weak self] in
+                        try await FastResumableDownloader.download(
+                            url: spec.url,
+                            expectedSize: spec.size,
+                            partURL: part,
+                            finalURL: final,
+                            expectedSHA256: spec.sha256
+                        ) { receivedBytes in
+                            let aggregate = tracker.update(model: spec.name, bytes: receivedBytes)
+                            Task { @MainActor [weak self] in
+                                guard let self else { return }
+                                self.state = .downloading(done: min(totalBytes, aggregate), total: totalBytes)
+                            }
+                        }
+                        let aggregate = tracker.update(model: spec.name, bytes: spec.size)
+                        await MainActor.run { [weak self] in
+                            self?.state = .downloading(done: min(totalBytes, aggregate), total: totalBytes)
+                        }
+                    }
                 }
-
-                completedModelsBytes += spec.size
-                state = .downloading(done: min(totalBytes, completedModelsBytes), total: totalBytes)
+                try await group.waitForAll()
             }
 
             pruneStaleDirectories()
             state = .ready
+            if storeRootURL == VocalSingModelManager.shared.storeRootURL {
+                VocalSingModelManager.shared.refreshState()
+            }
             if enableWhenReady {
                 AudioPlayerEngine.shared.setCrossfadeMode(.automix)
                 enableWhenReady = false
@@ -242,89 +260,6 @@ public final class AutomixEngine: ObservableObject {
         } catch {
             state = .failed(error.localizedDescription)
         }
-    }
-
-    private func downloadSingleModel(
-        spec: AutomixModelSpec,
-        partURL: URL,
-        finalURL: URL,
-        onProgress: @escaping @MainActor (Int64) -> Void
-    ) async throws {
-        var existingBytes = fileSize(at: partURL)
-        if existingBytes > spec.size {
-            try? fileManager.removeItem(at: partURL)
-            existingBytes = 0
-        }
-
-        if existingBytes < spec.size {
-            var req = URLRequest(url: spec.url)
-            req.timeoutInterval = 30
-            if existingBytes > 0 {
-                req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
-            }
-
-            let (byteStream, response) = try await URLSession.shared.bytes(for: req)
-            guard let http = response as? HTTPURLResponse,
-                  (http.statusCode == 200 || http.statusCode == 206) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                throw NSError(
-                    domain: "AudenAutomix",
-                    code: code,
-                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(code) al descargar \(spec.name)"]
-                )
-            }
-
-            if http.statusCode == 200 && existingBytes > 0 {
-                // Server ignored Range: restart from byte 0
-                try? fileManager.removeItem(at: partURL)
-                existingBytes = 0
-            }
-
-            if !fileManager.fileExists(atPath: partURL.path) {
-                fileManager.createFile(atPath: partURL.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: partURL)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-
-            var buffer = Data()
-            buffer.reserveCapacity(64 * 1024)
-            var currentBytes = existingBytes
-            var lastEmit = ProcessInfo.processInfo.systemUptime
-
-            for try await byte in byteStream {
-                try Task.checkCancellation()
-                buffer.append(byte)
-                if buffer.count >= 64 * 1024 {
-                    try handle.write(contentsOf: buffer)
-                    currentBytes += Int64(buffer.count)
-                    buffer.removeAll(keepingCapacity: true)
-                    let now = ProcessInfo.processInfo.systemUptime
-                    if now - lastEmit >= 0.08 {
-                        lastEmit = now
-                        await MainActor.run { onProgress(currentBytes) }
-                    }
-                }
-            }
-            if !buffer.isEmpty {
-                try handle.write(contentsOf: buffer)
-                currentBytes += Int64(buffer.count)
-                await MainActor.run { onProgress(currentBytes) }
-            }
-        }
-
-        guard fileSize(at: partURL) == spec.size,
-              Self.verifyFileSHA256(at: partURL, expected: spec.sha256) else {
-            try? fileManager.removeItem(at: partURL)
-            throw NSError(
-                domain: "AudenAutomix",
-                code: -20,
-                userInfo: [NSLocalizedDescriptionKey: "Verificación SHA-256 fallida para \(spec.name)"]
-            )
-        }
-
-        try? fileManager.removeItem(at: finalURL)
-        try fileManager.moveItem(at: partURL, to: finalURL)
     }
 
     // MARK: - Verification & Paths
@@ -386,3 +321,539 @@ public final class AutomixEngine: ObservableObject {
         return hex.caseInsensitiveCompare(expected) == .orderedSame
     }
 }
+
+// MARK: - Fast Parallel Resumable Downloader
+
+private final class ConcurrentProgressTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private let verifiedBaseBytes: Int64
+    private var perModelBytes: [String: Int64]
+
+    init(verifiedBaseBytes: Int64, initialPerModel: [String: Int64]) {
+        self.verifiedBaseBytes = verifiedBaseBytes
+        self.perModelBytes = initialPerModel
+    }
+
+    func update(model: String, bytes: Int64) -> Int64 {
+        lock.lock()
+        perModelBytes[model] = max(perModelBytes[model] ?? 0, bytes)
+        let sum = perModelBytes.values.reduce(verifiedBaseBytes, +)
+        lock.unlock()
+        return sum
+    }
+}
+
+public enum FastResumableDownloader {
+    public static let defaultSegmentCount = 4
+    public static let parallelThresholdBytes: Int64 = 4_000_000
+
+    private struct RangeNotSupportedError: Error {}
+
+    private static let sharedDelegate = MultiplexingDownloadDelegate()
+    private static let sharedSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 8
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 600
+        config.waitsForConnectivity = true
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let queue = OperationQueue()
+        queue.name = "com.auden.modeldownloader"
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return URLSession(configuration: config, delegate: sharedDelegate, delegateQueue: queue)
+    }()
+
+    public static func byteRanges(totalSize: Int64, segments: Int = defaultSegmentCount) -> [(start: Int64, end: Int64)] {
+        guard totalSize > 0 else { return [] }
+        let count = max(1, min(segments, Int(totalSize)))
+        let base = totalSize / Int64(count)
+        let remainder = totalSize % Int64(count)
+        var ranges: [(start: Int64, end: Int64)] = []
+        ranges.reserveCapacity(count)
+        var cursor: Int64 = 0
+        for i in 0..<count {
+            let chunk = base + (Int64(i) < remainder ? 1 : 0)
+            let end = cursor + chunk - 1
+            ranges.append((start: cursor, end: end))
+            cursor = end + 1
+        }
+        return ranges
+    }
+
+    public static func existingPartialBytes(for partURL: URL, expectedSize: Int64) -> Int64 {
+        let fm = FileManager.default
+        let segURLs = (0..<defaultSegmentCount).map { URL(fileURLWithPath: partURL.path + ".seg\($0)") }
+        let hasSegments = segURLs.contains { fm.fileExists(atPath: $0.path) }
+        if hasSegments {
+            let total = segURLs.reduce(Int64(0)) { $0 + fileSize(at: $1) }
+            return min(expectedSize, total)
+        }
+        return min(expectedSize, fileSize(at: partURL))
+    }
+
+    public static func download(
+        url: URL,
+        expectedSize: Int64,
+        partURL: URL,
+        finalURL: URL,
+        expectedSHA256: String,
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: partURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let segURLs = (0..<defaultSegmentCount).map { URL(fileURLWithPath: partURL.path + ".seg\($0)") }
+        let hasLegacyPart = fileSize(at: partURL) > 0 && !segURLs.contains { fm.fileExists(atPath: $0.path) }
+        let useParallel = expectedSize >= parallelThresholdBytes && !hasLegacyPart
+
+        if useParallel {
+            do {
+                try await downloadSegmented(
+                    url: url,
+                    expectedSize: expectedSize,
+                    partURL: partURL,
+                    segURLs: segURLs,
+                    onProgress: onProgress
+                )
+                try await Task.detached(priority: .userInitiated) {
+                    try assembleSegments(segURLs, into: partURL, expectedSize: expectedSize, expectedSHA256: expectedSHA256)
+                }.value
+                try finalizeMove(from: partURL, to: finalURL)
+                cleanupSegments(segURLs)
+                onProgress(expectedSize)
+                return
+            } catch is RangeNotSupportedError {
+                cleanupSegments(segURLs)
+            }
+        }
+
+        try await downloadSingleStream(
+            url: url,
+            expectedSize: expectedSize,
+            partURL: partURL,
+            onProgress: onProgress
+        )
+        let verified = await Task.detached(priority: .userInitiated) {
+            fileSize(at: partURL) == expectedSize && AutomixEngine.verifyFileSHA256(at: partURL, expected: expectedSHA256)
+        }.value
+        guard verified else {
+            try? fm.removeItem(at: partURL)
+            throw NSError(
+                domain: "AudenDownload",
+                code: -20,
+                userInfo: [NSLocalizedDescriptionKey: "Verificación SHA-256 fallida para \(finalURL.lastPathComponent)"]
+            )
+        }
+        try finalizeMove(from: partURL, to: finalURL)
+        cleanupSegments(segURLs)
+        onProgress(expectedSize)
+    }
+
+    public static func assembleSegments(
+        _ segmentURLs: [URL],
+        into partURL: URL,
+        expectedSize: Int64,
+        expectedSHA256: String
+    ) throws {
+        let fm = FileManager.default
+        let tempURL = URL(fileURLWithPath: partURL.path + ".assembling")
+        try? fm.removeItem(at: tempURL)
+        fm.createFile(atPath: tempURL.path, contents: nil)
+        let writer = try FileHandle(forWritingTo: tempURL)
+        var writerClosed = false
+        defer {
+            if !writerClosed { try? writer.close() }
+        }
+
+        var hasher = SHA256()
+        var totalWritten: Int64 = 0
+        for segURL in segmentURLs {
+            let reader = try FileHandle(forReadingFrom: segURL)
+            defer { try? reader.close() }
+            while autoreleasepool(invoking: {
+                guard let chunk = try? reader.read(upToCount: 256 * 1024), !chunk.isEmpty else {
+                    return false
+                }
+                do {
+                    try writer.write(contentsOf: chunk)
+                    hasher.update(data: chunk)
+                    totalWritten += Int64(chunk.count)
+                } catch {
+                    return false
+                }
+                return true
+            }) {}
+        }
+        try writer.close()
+        writerClosed = true
+
+        let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard totalWritten == expectedSize,
+              hex.caseInsensitiveCompare(expectedSHA256) == .orderedSame else {
+            try? fm.removeItem(at: tempURL)
+            try? fm.removeItem(at: partURL)
+            for seg in segmentURLs { try? fm.removeItem(at: seg) }
+            throw NSError(
+                domain: "AudenDownload",
+                code: -20,
+                userInfo: [NSLocalizedDescriptionKey: "Verificación SHA-256 fallida para \(partURL.lastPathComponent)"]
+            )
+        }
+        try? fm.removeItem(at: partURL)
+        try fm.moveItem(at: tempURL, to: partURL)
+    }
+
+    private static func downloadSegmented(
+        url: URL,
+        expectedSize: Int64,
+        partURL: URL,
+        segURLs: [URL],
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        let ranges = byteRanges(totalSize: expectedSize, segments: segURLs.count)
+        let segTracker = ConcurrentProgressTracker(
+            verifiedBaseBytes: 0,
+            initialPerModel: Dictionary(uniqueKeysWithValues: ranges.enumerated().map { idx, range in
+                let segExpected = range.end - range.start + 1
+                let have = min(segExpected, fileSize(at: segURLs[idx]))
+                return ("\(idx)", have)
+            })
+        )
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (idx, range) in ranges.enumerated() {
+                let segURL = segURLs[idx]
+                let segExpected = range.end - range.start + 1
+                var have = fileSize(at: segURL)
+                if have > segExpected {
+                    try? FileManager.default.removeItem(at: segURL)
+                    have = 0
+                }
+                if have == segExpected {
+                    continue
+                }
+                let reqStart = range.start + have
+                let reqEnd = range.end
+
+                group.addTask {
+                    try await streamRange(
+                        url: url,
+                        rangeStart: reqStart,
+                        rangeEnd: reqEnd,
+                        requirePartialContent: true,
+                        existingOffset: have,
+                        destinationURL: segURL
+                    ) { segBytes in
+                        let total = segTracker.update(model: "\(idx)", bytes: segBytes)
+                        onProgress(min(expectedSize, total))
+                    }
+                    let total = segTracker.update(model: "\(idx)", bytes: segExpected)
+                    onProgress(min(expectedSize, total))
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
+    private static func downloadSingleStream(
+        url: URL,
+        expectedSize: Int64,
+        partURL: URL,
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        var existing = fileSize(at: partURL)
+        if existing > expectedSize {
+            try? FileManager.default.removeItem(at: partURL)
+            existing = 0
+        }
+        if existing == expectedSize {
+            onProgress(expectedSize)
+            return
+        }
+        try await streamRange(
+            url: url,
+            rangeStart: existing > 0 ? existing : nil,
+            rangeEnd: nil,
+            requirePartialContent: false,
+            existingOffset: existing,
+            destinationURL: partURL,
+            onProgress: onProgress
+        )
+    }
+
+    private static func streamRange(
+        url: URL,
+        rangeStart: Int64?,
+        rangeEnd: Int64?,
+        requirePartialContent: Bool,
+        existingOffset: Int64,
+        destinationURL: URL,
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        if let start = rangeStart {
+            if let end = rangeEnd {
+                req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+            } else {
+                req.setValue("bytes=\(start)-", forHTTPHeaderField: "Range")
+            }
+        }
+
+        let taskBox = DataTaskBox()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let task = sharedSession.dataTask(with: req)
+                taskBox.set(task)
+                let ctx = StreamContext(
+                    destinationURL: destinationURL,
+                    initialOffset: existingOffset,
+                    requirePartialContent: requirePartialContent,
+                    onProgress: onProgress,
+                    continuation: continuation
+                )
+                sharedDelegate.register(taskID: task.taskIdentifier, context: ctx)
+                if Task.isCancelled {
+                    sharedDelegate.cancel(taskID: task.taskIdentifier)
+                    return
+                }
+                task.resume()
+            }
+        } onCancel: {
+            if let task = taskBox.get() {
+                sharedDelegate.cancel(taskID: task.taskIdentifier)
+            }
+        }
+    }
+
+    private static func finalizeMove(from partURL: URL, to finalURL: URL) throws {
+        let fm = FileManager.default
+        try? fm.removeItem(at: finalURL)
+        try fm.moveItem(at: partURL, to: finalURL)
+    }
+
+    private static func cleanupSegments(_ segURLs: [URL]) {
+        let fm = FileManager.default
+        for seg in segURLs {
+            try? fm.removeItem(at: seg)
+        }
+    }
+
+    private static func fileSize(at url: URL) -> Int64 {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let num = attrs[.size] as? NSNumber else { return 0 }
+        return num.int64Value
+    }
+
+    private final class DataTaskBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionDataTask?
+        func set(_ t: URLSessionDataTask) {
+            lock.lock()
+            task = t
+            lock.unlock()
+        }
+        func get() -> URLSessionDataTask? {
+            lock.lock()
+            let t = task
+            lock.unlock()
+            return t
+        }
+    }
+
+    private final class StreamContext: @unchecked Sendable {
+        let destinationURL: URL
+        var currentBytes: Int64
+        let requirePartialContent: Bool
+        let onProgress: @Sendable (Int64) -> Void
+        var continuation: CheckedContinuation<Void, Error>?
+        var handle: FileHandle?
+        var task: URLSessionDataTask?
+        var lastEmitUptime: TimeInterval = 0
+        var finished = false
+        private let lock = NSLock()
+
+        init(
+            destinationURL: URL,
+            initialOffset: Int64,
+            requirePartialContent: Bool,
+            onProgress: @escaping @Sendable (Int64) -> Void,
+            continuation: CheckedContinuation<Void, Error>
+        ) {
+            self.destinationURL = destinationURL
+            self.currentBytes = initialOffset
+            self.requirePartialContent = requirePartialContent
+            self.onProgress = onProgress
+            self.continuation = continuation
+        }
+
+        func openFile(truncate: Bool) throws {
+            lock.lock()
+            defer { lock.unlock() }
+            let fm = FileManager.default
+            if truncate {
+                try? fm.removeItem(at: destinationURL)
+                currentBytes = 0
+            }
+            if !fm.fileExists(atPath: destinationURL.path) {
+                fm.createFile(atPath: destinationURL.path, contents: nil)
+            }
+            let h = try FileHandle(forWritingTo: destinationURL)
+            if truncate {
+                try h.truncate(atOffset: 0)
+            } else {
+                try h.seekToEnd()
+            }
+            handle = h
+        }
+
+        func writeChunk(_ data: Data) throws {
+            lock.lock()
+            guard !finished, let h = handle else {
+                lock.unlock()
+                return
+            }
+            try h.write(contentsOf: data)
+            currentBytes += Int64(data.count)
+            let bytesNow = currentBytes
+            let now = ProcessInfo.processInfo.systemUptime
+            let shouldEmit = (now - lastEmitUptime) >= 0.08
+            if shouldEmit {
+                lastEmitUptime = now
+            }
+            lock.unlock()
+            if shouldEmit {
+                onProgress(bytesNow)
+            }
+        }
+
+        func finish(with result: Result<Void, Error>) {
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
+            }
+            finished = true
+            let cont = continuation
+            continuation = nil
+            let h = handle
+            handle = nil
+            let bytesFinal = currentBytes
+            lock.unlock()
+
+            try? h?.close()
+            switch result {
+            case .success:
+                onProgress(bytesFinal)
+                cont?.resume()
+            case .failure(let err):
+                cont?.resume(throwing: err)
+            }
+        }
+    }
+
+    private final class MultiplexingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var contexts: [Int: StreamContext] = [:]
+
+        func register(taskID: Int, context: StreamContext) {
+            lock.lock()
+            contexts[taskID] = context
+            lock.unlock()
+        }
+
+        func cancel(taskID: Int) {
+            lock.lock()
+            let ctx = contexts.removeValue(forKey: taskID)
+            lock.unlock()
+            ctx?.task?.cancel()
+            ctx?.finish(with: .failure(CancellationError()))
+        }
+
+        private func context(for task: URLSessionTask) -> StreamContext? {
+            lock.lock()
+            let ctx = contexts[task.taskIdentifier]
+            if let ctx, let dt = task as? URLSessionDataTask {
+                ctx.task = dt
+            }
+            lock.unlock()
+            return ctx
+        }
+
+        private func removeContext(for task: URLSessionTask) -> StreamContext? {
+            lock.lock()
+            let ctx = contexts.removeValue(forKey: task.taskIdentifier)
+            lock.unlock()
+            return ctx
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let ctx = context(for: dataTask) else {
+                completionHandler(.cancel)
+                return
+            }
+            guard let http = response as? HTTPURLResponse,
+                  (http.statusCode == 200 || http.statusCode == 206) else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                _ = removeContext(for: dataTask)
+                ctx.finish(with: .failure(NSError(
+                    domain: "AudenDownload",
+                    code: code,
+                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(code) al descargar modelo"]
+                )))
+                completionHandler(.cancel)
+                return
+            }
+
+            if ctx.requirePartialContent && http.statusCode == 200 {
+                _ = removeContext(for: dataTask)
+                ctx.finish(with: .failure(RangeNotSupportedError()))
+                completionHandler(.cancel)
+                return
+            }
+
+            let shouldTruncate = (http.statusCode == 200)
+            do {
+                try ctx.openFile(truncate: shouldTruncate)
+                completionHandler(.allow)
+            } catch {
+                _ = removeContext(for: dataTask)
+                ctx.finish(with: .failure(error))
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard let ctx = context(for: dataTask) else { return }
+            do {
+                try ctx.writeChunk(data)
+            } catch {
+                _ = removeContext(for: dataTask)
+                dataTask.cancel()
+                ctx.finish(with: .failure(error))
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let ctx = removeContext(for: task) else { return }
+            if let error {
+                let ns = error as NSError
+                if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
+                    ctx.finish(with: .failure(CancellationError()))
+                } else {
+                    ctx.finish(with: .failure(error))
+                }
+            } else {
+                ctx.finish(with: .success(()))
+            }
+        }
+    }
+}
+

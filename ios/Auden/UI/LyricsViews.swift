@@ -38,6 +38,8 @@ public struct SyncedLyricsPanelView: View {
     @State private var showFileImporter = false
     @State private var showShareSheet = false
     @State private var showSingPanel = false
+    @State private var isScrubbingSing = false
+    @State private var singAutoCollapseTask: Task<Void, Never>?
     @State private var shareInitialLineIndex: Int?
     @State private var suppressNextTap = false
     @State private var userPausedAutoScroll = false
@@ -83,6 +85,7 @@ public struct SyncedLyricsPanelView: View {
                     TapGesture()
                         .onEnded {
                             if showSingPanel {
+                                singAutoCollapseTask?.cancel()
                                 withAnimation(reduceMotion ? nil : .audenSnappySpring) {
                                     showSingPanel = false
                                 }
@@ -97,18 +100,33 @@ public struct SyncedLyricsPanelView: View {
                 )
 
             if showSingPanel {
-                AppleMusicSingPanelView(
+                AppleMusicSingVerticalBar(
                     player: player,
                     accent: palette.accent,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    onInteractionChanged: { dragging in
+                        isScrubbingSing = dragging
+                        if dragging {
+                            singAutoCollapseTask?.cancel()
+                            idleChromeTask?.cancel()
+                        } else {
+                            scheduleSingAutoCollapse()
+                            resetImmersiveTimer()
+                        }
+                    }
                 ) {
+                    singAutoCollapseTask?.cancel()
                     withAnimation(reduceMotion ? nil : .audenSnappySpring) {
                         showSingPanel = false
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.trailing, 8)
                 .padding(.bottom, 58)
-                .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94)))
+                .transition(
+                    reduceMotion
+                        ? .identity
+                        : .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.90, anchor: .bottomTrailing))
+                )
                 .zIndex(5)
             }
 
@@ -168,11 +186,19 @@ public struct SyncedLyricsPanelView: View {
                     compact: true,
                     reduceMotion: reduceMotion
                 ) {
-                    if !player.singEnabled && !showSingPanel {
-                        player.toggleSingMode()
-                    }
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
-                        showSingPanel.toggle()
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
+                        if !player.singEnabled {
+                            player.toggleSingMode()
+                            showSingPanel = true
+                            scheduleSingAutoCollapse()
+                        } else if !showSingPanel {
+                            showSingPanel = true
+                            scheduleSingAutoCollapse()
+                        } else {
+                            singAutoCollapseTask?.cancel()
+                            player.toggleSingMode()
+                            showSingPanel = false
+                        }
                     }
                     resetImmersiveTimer()
                 }
@@ -189,7 +215,7 @@ public struct SyncedLyricsPanelView: View {
             .animation(reduceMotion ? nil : .audenInteractiveSpring, value: lyrics.isAudioAligned)
             .animation(reduceMotion ? nil : .audenInteractiveSpring, value: userPausedAutoScroll)
             .animation(reduceMotion ? nil : .audenMorphSpring, value: immersiveChromeHidden)
-            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: showSingPanel)
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: showSingPanel)
         }
         .onAppear {
             let nowPlaying = player.isPlaying
@@ -202,6 +228,7 @@ public struct SyncedLyricsPanelView: View {
         .onDisappear {
             autoResumeTask?.cancel()
             idleChromeTask?.cancel()
+            singAutoCollapseTask?.cancel()
             immersiveChromeHidden = false
             focusDriver.stop()
         }
@@ -287,6 +314,20 @@ public struct SyncedLyricsPanelView: View {
         resetImmersiveTimer()
     }
 
+    private func scheduleSingAutoCollapse() {
+        singAutoCollapseTask?.cancel()
+        singAutoCollapseTask = Task {
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard showSingPanel && !isScrubbingSing else { return }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+                    showSingPanel = false
+                }
+            }
+        }
+    }
+
     private func resetImmersiveTimer() {
         idleChromeTask?.cancel()
         let canAutoHide = isPlaying
@@ -297,6 +338,8 @@ public struct SyncedLyricsPanelView: View {
             && !showSourcesSettings
             && !showFileImporter
             && !showShareSheet
+            && !showSingPanel
+            && !isScrubbingSing
         guard canAutoHide else {
             if immersiveChromeHidden && !isPlaying {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
@@ -309,7 +352,7 @@ public struct SyncedLyricsPanelView: View {
             try? await Task.sleep(nanoseconds: 4_500_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard isPlaying && hasSyncedTiming && !userPausedAutoScroll else { return }
+                guard isPlaying && hasSyncedTiming && !userPausedAutoScroll && !showSingPanel && !isScrubbingSing else { return }
                 withAnimation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.88)) {
                     immersiveChromeHidden = true
                 }

@@ -214,6 +214,79 @@ public final class AudenImageCache: @unchecked Sendable {
         return UIImage(cgImage: cgOut)
     }
 
+    /// Shallow depth-of-field optical mid-blur (256x256, radius 11) matching `photo-2.jpg`'s soft edge transitions.
+    public static func makeOpticalMidBlur(from image: UIImage) -> UIImage {
+        let size = CGSize(width: 256, height: 256)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgInput = small.cgImage else { return small }
+        let ciInput = CIImage(cgImage: cgInput)
+        let toned: CIImage
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ciInput, forKey: kCIInputImageKey)
+            controls.setValue(1.14, forKey: kCIInputSaturationKey)
+            controls.setValue(1.05, forKey: kCIInputContrastKey)
+            controls.setValue(-0.01, forKey: kCIInputBrightnessKey)
+            toned = controls.outputImage ?? ciInput
+        } else {
+            toned = ciInput
+        }
+        let clamped = toned.clampedToExtent()
+        guard let blur = CIFilter(name: "CIGaussianBlur") else { return small }
+        blur.setValue(clamped, forKey: kCIInputImageKey)
+        blur.setValue(11.0, forKey: kCIInputRadiusKey)
+        guard let output = blur.outputImage,
+              let cgOut = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
+            return small
+        }
+        return UIImage(cgImage: cgOut)
+    }
+
+    /// Tall seamless mirror-reflected deep optical blur (256x384, radius 32) so lower artwork tones flow naturally down (`photo-2.jpg`).
+    public static func makeOpticalDeepBlur(from image: UIImage) -> UIImage {
+        let baseW: CGFloat = 256
+        let baseH: CGFloat = 256
+        let extH: CGFloat = 128
+        let fullSize = CGSize(width: baseW, height: baseH + extH)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let tall = UIGraphicsImageRenderer(size: fullSize, format: format).image { ctx in
+            let cg = ctx.cgContext
+            image.draw(in: CGRect(x: 0, y: 0, width: baseW, height: baseH))
+            cg.saveGState()
+            cg.translateBy(x: 0, y: baseH + baseH)
+            cg.scaleBy(x: 1, y: -1)
+            image.draw(in: CGRect(x: 0, y: 0, width: baseW, height: baseH))
+            cg.restoreGState()
+        }
+        guard let cgInput = tall.cgImage else { return tall }
+        let ciInput = CIImage(cgImage: cgInput)
+        let toned: CIImage
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ciInput, forKey: kCIInputImageKey)
+            controls.setValue(1.18, forKey: kCIInputSaturationKey)
+            controls.setValue(1.08, forKey: kCIInputContrastKey)
+            controls.setValue(-0.05, forKey: kCIInputBrightnessKey)
+            toned = controls.outputImage ?? ciInput
+        } else {
+            toned = ciInput
+        }
+        let clamped = toned.clampedToExtent()
+        guard let blur = CIFilter(name: "CIGaussianBlur") else { return tall }
+        blur.setValue(clamped, forKey: kCIInputImageKey)
+        blur.setValue(32.0, forKey: kCIInputRadiusKey)
+        guard let output = blur.outputImage,
+              let cgOut = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: fullSize)) else {
+            return tall
+        }
+        return UIImage(cgImage: cgOut)
+    }
+
     /// Deterministic subtle micro-grain texture preventing 8-bit OLED gradient banding on fluid backdrops.
     public static let antiBandingGrainImage: UIImage = {
         let side = 96

@@ -72,7 +72,7 @@ public enum VocalSingPreset: String, CaseIterable, Identifiable, Sendable {
     public var vocalLevel: Float {
         switch self {
         case .instrumental: return 0.0
-        case .sing: return 0.20
+        case .sing: return 0.15
         case .original: return 1.0
         case .vocalsOnly: return 1.0
         }
@@ -90,7 +90,7 @@ public enum VocalSingPreset: String, CaseIterable, Identifiable, Sendable {
     public static func closest(vocal: Float, instrumental: Float) -> VocalSingPreset? {
         if instrumental < 0.12 && vocal > 0.85 { return .vocalsOnly }
         if instrumental > 0.85 && vocal < 0.06 { return .instrumental }
-        if instrumental > 0.85 && abs(vocal - 0.20) <= 0.10 { return .sing }
+        if instrumental > 0.85 && abs(vocal - 0.15) <= 0.10 { return .sing }
         if instrumental > 0.85 && vocal > 0.94 { return .original }
         return nil
     }
@@ -534,82 +534,17 @@ public final class VocalSingModelManager: ObservableObject {
         let dir = storeRootURL.appendingPathComponent(spec.hashDirectoryName, isDirectory: true)
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let part = partURL()
-        let final = finalURL()
-        var existingBytes = fileSize(at: part)
-        if existingBytes > spec.size {
-            try? fileManager.removeItem(at: part)
-            existingBytes = 0
-        }
-
-        if existingBytes < spec.size {
-            var req = URLRequest(url: spec.url)
-            req.timeoutInterval = 30
-            if existingBytes > 0 {
-                req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
-            }
-
-            let (byteStream, response) = try await URLSession.shared.bytes(for: req)
-            guard let http = response as? HTTPURLResponse,
-                  (http.statusCode == 200 || http.statusCode == 206) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                throw NSError(
-                    domain: "AudenSing",
-                    code: code,
-                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(code) al descargar modelo vocal IA"]
-                )
-            }
-
-            if http.statusCode == 200 && existingBytes > 0 {
-                try? fileManager.removeItem(at: part)
-                existingBytes = 0
-            }
-
-            if !fileManager.fileExists(atPath: part.path) {
-                fileManager.createFile(atPath: part.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: part)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-
-            var buffer = Data()
-            buffer.reserveCapacity(64 * 1024)
-            var currentBytes = existingBytes
-            var lastEmit = ProcessInfo.processInfo.systemUptime
-
-            for try await byte in byteStream {
-                try Task.checkCancellation()
-                buffer.append(byte)
-                if buffer.count >= 64 * 1024 {
-                    try handle.write(contentsOf: buffer)
-                    currentBytes += Int64(buffer.count)
-                    buffer.removeAll(keepingCapacity: true)
-                    let now = ProcessInfo.processInfo.systemUptime
-                    if now - lastEmit >= 0.08 {
-                        lastEmit = now
-                        state = .downloading(done: min(spec.size, currentBytes), total: spec.size)
-                    }
-                }
-            }
-            if !buffer.isEmpty {
-                try handle.write(contentsOf: buffer)
-                currentBytes += Int64(buffer.count)
-                state = .downloading(done: min(spec.size, currentBytes), total: spec.size)
+        try await FastResumableDownloader.download(
+            url: spec.url,
+            expectedSize: spec.size,
+            partURL: partURL(),
+            finalURL: finalURL(),
+            expectedSHA256: spec.sha256
+        ) { [weak self] receivedBytes in
+            Task { @MainActor [weak self] in
+                self?.state = .downloading(done: min(spec.size, receivedBytes), total: spec.size)
             }
         }
-
-        guard fileSize(at: part) == spec.size,
-              AutomixEngine.verifyFileSHA256(at: part, expected: spec.sha256) else {
-            try? fileManager.removeItem(at: part)
-            throw NSError(
-                domain: "AudenSing",
-                code: -20,
-                userInfo: [NSLocalizedDescriptionKey: "Verificación SHA-256 fallida para \(spec.name)"]
-            )
-        }
-
-        try? fileManager.removeItem(at: final)
-        try fileManager.moveItem(at: part, to: final)
     }
 
     private func finalURL() -> URL {

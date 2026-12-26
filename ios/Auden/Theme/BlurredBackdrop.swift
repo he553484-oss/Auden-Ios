@@ -105,6 +105,8 @@ public final class ArtworkController: ObservableObject {
     @Published public private(set) var blurredImage: UIImage?
     @Published public private(set) var softBlurImage: UIImage?
     @Published public private(set) var appleMusicBackdropImage: UIImage?
+    @Published public private(set) var opticalMidBlurImage: UIImage?
+    @Published public private(set) var opticalDeepBlurImage: UIImage?
     @Published public private(set) var seed: ArtworkSeed?
 
     private var activeTask: Task<Void, Never>?
@@ -121,6 +123,16 @@ public final class ArtworkController: ObservableObject {
         return c
     }()
     private let appleMusicCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private let opticalMidCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private let opticalDeepCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 48
         return c
@@ -151,6 +163,8 @@ public final class ArtworkController: ObservableObject {
         blurCache.removeAllObjects()
         softBlurCache.removeAllObjects()
         appleMusicCache.removeAllObjects()
+        opticalMidCache.removeAllObjects()
+        opticalDeepCache.removeAllObjects()
     }
 
     public func activeSourceMatches(song: Song?) -> Bool {
@@ -170,6 +184,8 @@ public final class ArtworkController: ObservableObject {
         let hasAllBlurs = blurCache.object(forKey: nsKey) != nil
             && softBlurCache.object(forKey: nsKey) != nil
             && appleMusicCache.object(forKey: nsKey) != nil
+            && opticalMidCache.object(forKey: nsKey) != nil
+            && opticalDeepCache.object(forKey: nsKey) != nil
         let hasImage = AudenImageCache.shared.cachedImage(for: url, targetPx: Song.cardArtPx) != nil
         if hasSeed && hasAllBlurs && hasImage {
             return
@@ -180,12 +196,14 @@ public final class ArtworkController: ObservableObject {
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             let downloaded = await AudenImageCache.shared.image(for: url, targetPx: Song.cardArtPx)
             guard !Task.isCancelled, let downloaded else { return }
-            let computed = await Task.detached(priority: .utility) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
+            let computed = await Task.detached(priority: .utility) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
                 let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                 let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
                 let sb = AudenImageCache.makePlayerSoftBlur(from: downloaded)
                 let am = AudenImageCache.makeAppleMusicBackdrop(from: downloaded)
-                return (s, b, sb, am)
+                let om = AudenImageCache.makeOpticalMidBlur(from: downloaded)
+                let od = AudenImageCache.makeOpticalDeepBlur(from: downloaded)
+                return (s, b, sb, am, om, od)
             }.value
             guard !Task.isCancelled else { return }
             if let s = computed.0 {
@@ -195,6 +213,8 @@ public final class ArtworkController: ObservableObject {
             self.blurCache.setObject(computed.1, forKey: nsKey)
             self.softBlurCache.setObject(computed.2, forKey: nsKey)
             self.appleMusicCache.setObject(computed.3, forKey: nsKey)
+            self.opticalMidCache.setObject(computed.4, forKey: nsKey)
+            self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
         }
     }
 
@@ -207,6 +227,8 @@ public final class ArtworkController: ObservableObject {
             blurredImage = nil
             softBlurImage = nil
             appleMusicBackdropImage = nil
+            opticalMidBlurImage = nil
+            opticalDeepBlurImage = nil
             seed = nil
         case .generatedPreset(let preset):
             let cacheKey = "preset:\(preset.rawValue)"
@@ -219,18 +241,24 @@ public final class ArtworkController: ObservableObject {
             let cachedBlur = blurCache.object(forKey: nsKey)
             let cachedSoft = softBlurCache.object(forKey: nsKey)
             let cachedAM = appleMusicCache.object(forKey: nsKey)
+            let cachedOM = opticalMidCache.object(forKey: nsKey)
+            let cachedOD = opticalDeepCache.object(forKey: nsKey)
             if let cachedBlur { blurredImage = cachedBlur }
             if let cachedSoft { softBlurImage = cachedSoft }
             if let cachedAM { appleMusicBackdropImage = cachedAM }
-            let hasBlur = cachedBlur != nil && cachedSoft != nil && cachedAM != nil
+            if let cachedOM { opticalMidBlurImage = cachedOM }
+            if let cachedOD { opticalDeepBlurImage = cachedOD }
+            let hasBlur = cachedBlur != nil && cachedSoft != nil && cachedAM != nil && cachedOM != nil && cachedOD != nil
             if cachedSeed == nil || !hasBlur {
                 activeTask = Task {
-                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
+                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
                         let s = cachedSeed ?? rendered.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                         let b = AudenImageCache.makeBlurredBackdrop(from: rendered)
                         let sb = AudenImageCache.makePlayerSoftBlur(from: rendered)
                         let am = AudenImageCache.makeAppleMusicBackdrop(from: rendered)
-                        return (s, b, sb, am)
+                        let om = AudenImageCache.makeOpticalMidBlur(from: rendered)
+                        let od = AudenImageCache.makeOpticalDeepBlur(from: rendered)
+                        return (s, b, sb, am, om, od)
                     }.value
                     guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
                     if let s = computed.0 {
@@ -243,6 +271,10 @@ public final class ArtworkController: ObservableObject {
                     self.softBlurImage = computed.2
                     self.appleMusicCache.setObject(computed.3, forKey: nsKey)
                     self.appleMusicBackdropImage = computed.3
+                    self.opticalMidCache.setObject(computed.4, forKey: nsKey)
+                    self.opticalMidBlurImage = computed.4
+                    self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
+                    self.opticalDeepBlurImage = computed.5
                 }
             }
         case .asset(let name):
@@ -256,24 +288,32 @@ public final class ArtworkController: ObservableObject {
             let cachedBlur = blurCache.object(forKey: nsKey)
             let cachedSoft = softBlurCache.object(forKey: nsKey)
             let cachedAM = appleMusicCache.object(forKey: nsKey)
+            let cachedOM = opticalMidCache.object(forKey: nsKey)
+            let cachedOD = opticalDeepCache.object(forKey: nsKey)
             if let cachedBlur { blurredImage = cachedBlur }
             if let cachedSoft { softBlurImage = cachedSoft }
             if let cachedAM { appleMusicBackdropImage = cachedAM }
+            if let cachedOM { opticalMidBlurImage = cachedOM }
+            if let cachedOD { opticalDeepBlurImage = cachedOD }
             guard let loaded else {
                 blurredImage = nil
                 softBlurImage = nil
                 appleMusicBackdropImage = nil
+                opticalMidBlurImage = nil
+                opticalDeepBlurImage = nil
                 seed = nil
                 return
             }
-            if cachedSeed == nil || cachedBlur == nil || cachedSoft == nil || cachedAM == nil {
+            if cachedSeed == nil || cachedBlur == nil || cachedSoft == nil || cachedAM == nil || cachedOM == nil || cachedOD == nil {
                 activeTask = Task {
-                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
+                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
                         let s = cachedSeed ?? loaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                         let b = AudenImageCache.makeBlurredBackdrop(from: loaded)
                         let sb = AudenImageCache.makePlayerSoftBlur(from: loaded)
                         let am = AudenImageCache.makeAppleMusicBackdrop(from: loaded)
-                        return (s, b, sb, am)
+                        let om = AudenImageCache.makeOpticalMidBlur(from: loaded)
+                        let od = AudenImageCache.makeOpticalDeepBlur(from: loaded)
+                        return (s, b, sb, am, om, od)
                     }.value
                     guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
                     if let s = computed.0 {
@@ -286,6 +326,10 @@ public final class ArtworkController: ObservableObject {
                     self.softBlurImage = computed.2
                     self.appleMusicCache.setObject(computed.3, forKey: nsKey)
                     self.appleMusicBackdropImage = computed.3
+                    self.opticalMidCache.setObject(computed.4, forKey: nsKey)
+                    self.opticalMidBlurImage = computed.4
+                    self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
+                    self.opticalDeepBlurImage = computed.5
                 }
             }
         case .remote(let url):
@@ -302,6 +346,8 @@ public final class ArtworkController: ObservableObject {
             let cachedBlur = blurCache.object(forKey: nsKey)
             let cachedSoft = softBlurCache.object(forKey: nsKey)
             let cachedAM = appleMusicCache.object(forKey: nsKey)
+            let cachedOM = opticalMidCache.object(forKey: nsKey)
+            let cachedOD = opticalDeepCache.object(forKey: nsKey)
             if let cachedBlur {
                 self.blurredImage = cachedBlur
             }
@@ -311,7 +357,13 @@ public final class ArtworkController: ObservableObject {
             if let cachedAM {
                 self.appleMusicBackdropImage = cachedAM
             }
-            if cachedMemImage != nil && cachedBlur != nil && cachedSoft != nil && cachedAM != nil && cachedSeed != nil {
+            if let cachedOM {
+                self.opticalMidBlurImage = cachedOM
+            }
+            if let cachedOD {
+                self.opticalDeepBlurImage = cachedOD
+            }
+            if cachedMemImage != nil && cachedBlur != nil && cachedSoft != nil && cachedAM != nil && cachedOM != nil && cachedOD != nil && cachedSeed != nil {
                 return
             }
 
@@ -324,12 +376,14 @@ public final class ArtworkController: ObservableObject {
                 }
                 guard !Task.isCancelled, self.activeSourceToken == cacheKey, let downloaded = loaded else { return }
                 self.image = downloaded
-                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage) in
+                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
                     let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
                     let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
                     let sb = AudenImageCache.makePlayerSoftBlur(from: downloaded)
                     let am = AudenImageCache.makeAppleMusicBackdrop(from: downloaded)
-                    return (s, b, sb, am)
+                    let om = AudenImageCache.makeOpticalMidBlur(from: downloaded)
+                    let od = AudenImageCache.makeOpticalDeepBlur(from: downloaded)
+                    return (s, b, sb, am, om, od)
                 }.value
                 guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
                 if let s = computed.0 {
@@ -342,6 +396,10 @@ public final class ArtworkController: ObservableObject {
                 self.softBlurImage = computed.2
                 self.appleMusicCache.setObject(computed.3, forKey: nsKey)
                 self.appleMusicBackdropImage = computed.3
+                self.opticalMidCache.setObject(computed.4, forKey: nsKey)
+                self.opticalMidBlurImage = computed.4
+                self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
+                self.opticalDeepBlurImage = computed.5
             }
         }
     }
@@ -358,12 +416,15 @@ public enum BackdropPresentationMode: Equatable, Sendable {
 }
 
 /// Full-cover backdrop supporting distinct Apple Music player matte (`fullBleedPlayer`, `IMG_1501`),
-/// deep sculpted fluid lyrics blur (`lyricsFluid`, `IMG_1502`), and classic blurred backdrop (`style == .classic`).
+/// deep sculpted fluid lyrics blur (`lyricsFluid`, `IMG_1502`), progressive optical cover blur (`photo-2.jpg`),
+/// and classic blurred backdrop (`style == .classic`).
 @MainActor
 public struct FullCoverBlurredBackdrop: View {
     public let image: UIImage?
     public let blurredImage: UIImage?
     public let appleMusicImage: UIImage?
+    public let opticalMidImage: UIImage?
+    public let opticalDeepImage: UIImage?
     public let palette: ArtworkPalette
     public let seed: ArtworkSeed?
     public let topBandLuminance: Double?
@@ -380,6 +441,8 @@ public struct FullCoverBlurredBackdrop: View {
         image: UIImage?,
         blurredImage: UIImage? = nil,
         appleMusicImage: UIImage? = nil,
+        opticalMidImage: UIImage? = nil,
+        opticalDeepImage: UIImage? = nil,
         palette: ArtworkPalette,
         seed: ArtworkSeed? = nil,
         topBandLuminance: Double?,
@@ -395,6 +458,8 @@ public struct FullCoverBlurredBackdrop: View {
         self.image = image
         self.blurredImage = blurredImage
         self.appleMusicImage = appleMusicImage
+        self.opticalMidImage = opticalMidImage
+        self.opticalDeepImage = opticalDeepImage
         self.palette = palette
         self.seed = seed
         self.topBandLuminance = topBandLuminance
@@ -752,62 +817,93 @@ public struct FullCoverBlurredBackdrop: View {
         .opacity((isDark ? 0.76 : 0.56) + Double(snap.energy * 0.14))
     }
 
-    /// Actual album artwork blurred softly edge-to-edge (no opaque flat matte overlay) for player and optionally lyrics.
+    /// Pre-baked optical artwork blur aligned 1:1 with the cover (zero live SwiftUI `.blur()`, matches `photo-2.jpg`).
     @ViewBuilder
     private var blurredArtworkBackdropLayer: some View {
-        let coverSource = image ?? blurredImage
-        let isReactivePlaying = reactive && isPlaying && !reduceAnimation
-        let fpsInterval: TimeInterval = isReactivePlaying ? (1.0 / 30.0) : (1.0 / 18.0)
+        let deepSource = opticalDeepImage ?? blurredImage ?? image
+        let midSource = opticalMidImage ?? image
 
         ZStack {
             palette.background
 
-            if let coverSource {
+            if let deepSource {
                 GeometryReader { proxy in
-                    TimelineView(.animation(minimumInterval: fpsInterval, paused: reduceAnimation || !isPlaying)) { ctx in
-                        let t = reduceAnimation ? 0.0 : ctx.date.timeIntervalSinceReferenceDate * 0.14
-                        let snap: AudioEnergySnapshot = isReactivePlaying
-                            ? AudioReactivityMonitor.shared.sample(
-                                videoId: trackId,
-                                atSeconds: (player ?? AudioPlayerEngine.shared).livePositionSeconds(),
-                                isPlaying: true,
-                                enabled: true
-                            )
-                            : .idle
-                        let baseScale: CGFloat = mode == .lyricsFluid ? 1.28 : 1.22
-                        let scale = baseScale + CGFloat(0.03 * sin(t) + Double(snap.bass * 0.04))
-                        let dx = reduceAnimation ? 0 : CGFloat(sin(t * 0.68) * 14.0)
-                        let dy = reduceAnimation ? 0 : CGFloat(cos(t * 0.54) * 12.0)
+                    let w = proxy.size.width
+                    let h = proxy.size.height
 
-                        Image(uiImage: coverSource)
+                    if mode == .fullBleedPlayer {
+                        Image(uiImage: deepSource)
                             .resizable()
                             .interpolation(.high)
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: proxy.size.width * scale, height: proxy.size.height * scale)
-                            .position(x: proxy.size.width * 0.5 + dx, y: proxy.size.height * 0.5 + dy)
-                            .blur(radius: mode == .lyricsFluid ? 34 : 26, opaque: true)
-                            .saturation((isDark ? 1.28 : 1.15) + Double(snap.beatPulse * 0.12))
-                            .brightness(isDark ? -0.06 : 0.04)
+                            .frame(width: w, height: h, alignment: .top)
+                            .clipped()
+                    } else {
+                        ZStack {
+                            Image(uiImage: deepSource)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: w, height: h, alignment: .center)
+                                .clipped()
+
+                            if let midSource {
+                                Image(uiImage: midSource)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: w, height: h, alignment: .center)
+                                    .clipped()
+                                    .mask(
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: .clear, location: 0.0),
+                                                .init(color: .white.opacity(0.45), location: 0.16),
+                                                .init(color: .white.opacity(0.42), location: 0.56),
+                                                .init(color: .clear, location: 0.88)
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                            }
+                        }
                     }
                 }
-                .clipped()
-                .id("blurred-art-\(trackId ?? "none")")
+                .id("optical-art-\(trackId ?? "none")-\(mode)")
                 .transition(.opacity)
             }
 
-            // Gentle translucent contrast scrim so lyrics and controls stay crisp without hiding the cover
-            Color.black.opacity(mode == .lyricsFluid ? 0.30 : 0.20)
+            if mode == .fullBleedPlayer {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.clear, location: 0.0),
+                        .init(color: Color.clear, location: 0.46),
+                        .init(color: Color.black.opacity(0.32), location: 0.68),
+                        .init(color: Color.black.opacity(0.54), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                Color.black.opacity(mode == .lyricsFluid ? 0.32 : 0.24)
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(isDark ? 0.20 : 0.06), location: 0.0),
+                        .init(color: .clear, location: 0.28),
+                        .init(color: .clear, location: 0.66),
+                        .init(color: Color.black.opacity(mode == .lyricsFluid ? 0.40 : 0.46), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
 
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(isDark ? 0.22 : 0.08), location: 0.0),
-                    .init(color: .clear, location: 0.26),
-                    .init(color: .clear, location: 0.68),
-                    .init(color: Color.black.opacity(mode == .lyricsFluid ? 0.34 : 0.42), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            Image(uiImage: AudenImageCache.antiBandingGrainImage)
+                .resizable(resizingMode: .tile)
+                .opacity(0.028)
+                .blendMode(.overlay)
+                .allowsHitTesting(false)
         }
     }
 

@@ -152,6 +152,7 @@ public struct VideoPlayerSheetView: View {
     @State private var showSubtitles = true
     @State private var showHUD = true
     @State private var hudHideTask: Task<Void, Never>?
+    @GestureState private var isVideoDragAlive = false
 
     @State private var seekBadgeSeconds: Int?
     @State private var seekBadgeIsForward = true
@@ -270,6 +271,17 @@ public struct VideoPlayerSheetView: View {
             hudHideTask?.cancel()
             seekBadgeTask?.cancel()
             subtitleFocus.stop()
+        }
+        .onChange(of: isVideoDragAlive) { alive in
+            if !alive {
+                if let onInteractiveDragEnded {
+                    onInteractiveDragEnded(0, 0)
+                } else if localDragOffset != 0 {
+                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+                        localDragOffset = 0
+                    }
+                }
+            }
         }
         .onChange(of: activeSong?.videoId) { _ in
             syncArtwork()
@@ -1136,12 +1148,15 @@ public struct VideoPlayerSheetView: View {
     // MARK: - Gestures & Helpers
 
     private var dismissDragGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($isVideoDragAlive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 guard !isScrubbing,
                       !isFullscreenForced,
                       value.translation.height > 0,
-                      abs(value.translation.height) > abs(value.translation.width) * 1.1 else {
+                      abs(value.translation.height) > abs(value.translation.width) * 1.05 else {
                     return
                 }
                 if let onInteractiveDragChanged {
@@ -1161,7 +1176,7 @@ public struct VideoPlayerSheetView: View {
                     AudenHaptics.light()
                     closePlayer()
                 } else {
-                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.86)) {
+                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
                         localDragOffset = 0
                     }
                 }

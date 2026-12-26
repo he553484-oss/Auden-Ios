@@ -124,6 +124,15 @@ final class VocalSingTests: XCTestCase {
         XCTAssertNil(manager.modelPath)
     }
 
+    func testVocalSingPresetDefaultsAndClosest() {
+        XCTAssertEqual(VocalSingPreset.sing.vocalLevel, 0.15, accuracy: 0.001)
+        XCTAssertEqual(VocalSingPreset.closest(vocal: 0.0, instrumental: 1.0), .instrumental)
+        XCTAssertEqual(VocalSingPreset.closest(vocal: 0.15, instrumental: 1.0), .sing)
+        XCTAssertEqual(VocalSingPreset.closest(vocal: 1.0, instrumental: 1.0), .original)
+        XCTAssertEqual(VocalSingPreset.closest(vocal: 1.0, instrumental: 0.0), .vocalsOnly)
+        XCTAssertNil(VocalSingPreset.closest(vocal: 0.50, instrumental: 1.0))
+    }
+
     private func rms(_ samples: [Float]) -> Float {
         guard !samples.isEmpty else { return 0 }
         let sumSq = samples.reduce(Float(0)) { $0 + $1 * $1 }

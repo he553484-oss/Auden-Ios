@@ -164,4 +164,68 @@ final class AutomixTests: XCTestCase {
         XCTAssertNil(player.activeAutomixState)
         XCTAssertEqual(player.automixProgressSubject.value, 0.0, accuracy: 0.001)
     }
+
+    func testFastResumableDownloaderByteRangesAndSegmentAssembly() throws {
+        // Exact non-overlapping byte coverage for uneven file sizes
+        let ranges = FastResumableDownloader.byteRanges(totalSize: 23_138_816, segments: 4)
+        XCTAssertEqual(ranges.count, 4)
+        XCTAssertEqual(ranges.first?.start, 0)
+        XCTAssertEqual(ranges.last?.end, 23_138_815)
+        for i in 1..<ranges.count {
+            XCTAssertEqual(ranges[i].start, ranges[i - 1].end + 1)
+        }
+        let covered = ranges.reduce(Int64(0)) { $0 + ($1.end - $1.start + 1) }
+        XCTAssertEqual(covered, 23_138_816)
+
+        // Uneven tiny size edge case
+        let oddRanges = FastResumableDownloader.byteRanges(totalSize: 10, segments: 4)
+        XCTAssertEqual(oddRanges.count, 4)
+        XCTAssertEqual(oddRanges.reduce(Int64(0)) { $0 + ($1.end - $1.start + 1) }, 10)
+
+        // Offline segment assembly + SHA-256 validation
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AudenFastDL-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let payload = Data("abcdefghijklmnopqrstuvwxyz0123456789".utf8)
+        let partRanges = FastResumableDownloader.byteRanges(totalSize: Int64(payload.count), segments: 4)
+        var segURLs: [URL] = []
+        for (idx, r) in partRanges.enumerated() {
+            let segURL = dir.appendingPathComponent("model.part.seg\(idx)")
+            let slice = payload[Int(r.start)...Int(r.end)]
+            try Data(slice).write(to: segURL)
+            segURLs.append(segURL)
+        }
+
+        let partURL = dir.appendingPathComponent("model.part")
+        // Verify SHA-256 mismatch is rejected and cleans up
+        XCTAssertThrowsError(
+            try FastResumableDownloader.assembleSegments(
+                segURLs,
+                into: partURL,
+                expectedSize: Int64(payload.count),
+                expectedSHA256: String(repeating: "f", count: 64)
+            )
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partURL.path))
+
+        // Rewrite segments and test exact payload assembly with real SHA-256
+        for (idx, r) in partRanges.enumerated() {
+            let slice = payload[Int(r.start)...Int(r.end)]
+            try Data(slice).write(to: segURLs[idx])
+        }
+        let referenceURL = dir.appendingPathComponent("ref.bin")
+        try payload.write(to: referenceURL)
+        // Expected SHA-256 of "abcdefghijklmnopqrstuvwxyz0123456789"
+        let expectedHash = "011fc2994e39d251141540f87a69092b3f22a86767f7283de7eeedb3897bedf6"
+        try XCTUnwrap(AutomixEngine.verifyFileSHA256(at: referenceURL, expected: expectedHash) ? true : nil)
+        try FastResumableDownloader.assembleSegments(
+            segURLs,
+            into: partURL,
+            expectedSize: Int64(payload.count),
+            expectedSHA256: expectedHash
+        )
+        XCTAssertEqual(try Data(contentsOf: partURL), payload)
+    }
 }

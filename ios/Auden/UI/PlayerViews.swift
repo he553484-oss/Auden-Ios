@@ -33,7 +33,9 @@ public struct NowPlayingSheetView: View {
     @State private var showSleepTimer = false
     @State private var showAudioOptions = false
     @State private var showEqualizer = false
-    @State private var showSingPanel = false
+    @State private var activeDragAxis: Int = 0 // 0 = undecided, 1 = horizontal skip, 2 = vertical dismiss
+    @GestureState private var isPlayerDragAlive = false
+    @GestureState private var isHandleDragAlive = false
     @State private var skipDirection: Int = 1
     @State private var coverDragX: CGFloat = 0
     @State private var activeCanvas: CanvasArtwork?
@@ -116,6 +118,8 @@ public struct NowPlayingSheetView: View {
                     image: artworkController.image,
                     blurredImage: artworkController.blurredImage,
                     appleMusicImage: artworkController.appleMusicBackdropImage,
+                    opticalMidImage: artworkController.opticalMidBlurImage,
+                    opticalDeepImage: artworkController.opticalDeepBlurImage,
                     palette: palette,
                     seed: artworkController.seed,
                     topBandLuminance: artworkController.seed?.topBandLuminance,
@@ -262,7 +266,6 @@ public struct NowPlayingSheetView: View {
                             .onTapGesture(count: 2) {
                                 toggleFavoriteWithBurst()
                             }
-                            .gesture(artworkSkipGesture)
                         trackHeaderRow
                             .opacity(Double(chromeAlpha))
                             .offset(y: chromeOffsetY)
@@ -276,7 +279,6 @@ public struct NowPlayingSheetView: View {
                             .onTapGesture(count: 2) {
                                 toggleFavoriteWithBurst()
                             }
-                            .gesture(artworkSkipGesture)
 
                         Spacer(minLength: 8)
 
@@ -360,39 +362,6 @@ public struct NowPlayingSheetView: View {
                     .frame(width: fullWidth, height: fullHeight)
                     .allowsHitTesting(false)
                 }
-
-                if showSingPanel && panelMode == .artwork {
-                    Color.black.opacity(0.001)
-                        .frame(width: fullWidth, height: fullHeight)
-                        .onTapGesture {
-                            withAnimation(effectiveReduceMotion ? nil : .audenSnappySpring) {
-                                showSingPanel = false
-                            }
-                        }
-                        .zIndex(14)
-
-                    VStack {
-                        Spacer()
-                        AppleMusicSingPanelView(
-                            player: player,
-                            accent: palette.accent,
-                            reduceMotion: effectiveReduceMotion
-                        ) {
-                            withAnimation(effectiveReduceMotion ? nil : .audenSnappySpring) {
-                                showSingPanel = false
-                            }
-                        }
-                        .padding(.horizontal, horizontalPad)
-                        .padding(.bottom, realInsets.bottom + 66)
-                    }
-                    .frame(width: fullWidth, height: fullHeight)
-                    .transition(
-                        effectiveReduceMotion
-                            ? .identity
-                            : .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94))
-                    )
-                    .zIndex(15)
-                }
             }
             .frame(width: fullWidth, height: fullHeight)
             .clipShape(RoundedRectangle(cornerRadius: (onInteractiveDragChanged == nil && dragDismissOffset > 2) ? 38 : 0, style: .continuous))
@@ -400,35 +369,107 @@ public struct NowPlayingSheetView: View {
             .opacity(1.0 - Double(dismissProgress) * 0.15)
             .offset(y: onInteractiveDragChanged == nil ? dragDismissOffset : 0)
             .gesture(
-                DragGesture(minimumDistance: 14)
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .updating($isPlayerDragAlive) { _, state, _ in
+                        state = true
+                    }
                     .onChanged { value in
-                        if panelMode == .artwork && !isScrubbing && value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.15 {
+                        guard panelMode == .artwork, !isScrubbing else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if activeDragAxis == 0 {
+                            if abs(dx) > 8 || abs(dy) > 8 {
+                                if abs(dx) > abs(dy) * 1.25 {
+                                    activeDragAxis = 1
+                                } else if dy > 0 && dy > abs(dx) * 1.05 {
+                                    activeDragAxis = 2
+                                }
+                            }
+                        }
+                        if activeDragAxis == 1 {
+                            coverDragX = dx
+                        } else if activeDragAxis == 2 {
                             if let onInteractiveDragChanged {
-                                onInteractiveDragChanged(value.translation.height)
+                                onInteractiveDragChanged(max(0, dy))
                             } else {
-                                dragDismissOffset = value.translation.height * 0.65
+                                dragDismissOffset = max(0, dy * 0.65)
                             }
                         }
                     }
                     .onEnded { value in
+                        let axis = activeDragAxis
+                        activeDragAxis = 0
+                        let dx = value.translation.width
                         let dy = value.translation.height
-                        let predicted = value.predictedEndTranslation.height
-                        if panelMode == .artwork && !isScrubbing {
+                        let predictedX = value.predictedEndTranslation.width
+                        let predictedY = value.predictedEndTranslation.height
+
+                        if axis == 1 {
+                            if abs(dx) > 68 || abs(predictedX) > 155 {
+                                AudenHaptics.light()
+                                if dx < 0 {
+                                    skipDirection = 1
+                                    nextBounceTrigger += 1
+                                    player.nextTrack()
+                                } else {
+                                    skipDirection = -1
+                                    prevBounceTrigger += 1
+                                    player.previousTrack()
+                                }
+                            }
+                            withAnimation(effectiveReduceMotion ? nil : .audenInteractiveSpring) {
+                                coverDragX = 0
+                            }
+                        } else if axis == 2 {
                             if let onInteractiveDragEnded {
-                                onInteractiveDragEnded(dy, predicted)
-                            } else if dy > 110 || predicted > 220 {
+                                onInteractiveDragEnded(max(0, dy), max(0, predictedY))
+                            } else if dy > 90 || predictedY > 200 {
                                 AudenHaptics.light()
                                 closePlayer()
                             } else {
-                                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
+                                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
                                     dragDismissOffset = 0
                                 }
                             }
-                        } else if onInteractiveDragEnded != nil {
-                            onInteractiveDragEnded?(0, 0)
+                        } else {
+                            withAnimation(effectiveReduceMotion ? nil : .audenInteractiveSpring) {
+                                coverDragX = 0
+                            }
+                            if let onInteractiveDragEnded {
+                                onInteractiveDragEnded(0, 0)
+                            }
                         }
                     }
             )
+            .onChange(of: isPlayerDragAlive) { alive in
+                if !alive && activeDragAxis != 0 {
+                    let wasVertical = (activeDragAxis == 2)
+                    activeDragAxis = 0
+                    withAnimation(effectiveReduceMotion ? nil : .audenInteractiveSpring) {
+                        coverDragX = 0
+                    }
+                    if wasVertical {
+                        if let onInteractiveDragEnded {
+                            onInteractiveDragEnded(0, 0)
+                        } else {
+                            withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+                                dragDismissOffset = 0
+                            }
+                        }
+                    }
+                }
+            }
+            .onChange(of: isHandleDragAlive) { alive in
+                if !alive {
+                    if let onInteractiveDragEnded {
+                        onInteractiveDragEnded(0, 0)
+                    } else if dragDismissOffset != 0 {
+                        withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+                            dragDismissOffset = 0
+                        }
+                    }
+                }
+            }
         }
         .ignoresSafeArea()
         .onAppear {
@@ -440,6 +481,9 @@ public struct NowPlayingSheetView: View {
             guard theme.animatedCoverArt,
                   let song = activeSong,
                   !song.videoId.hasPrefix("local:") else { return }
+            // Defer AVPlayer setup so the opening sheet spring runs completely hitch-free
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard !Task.isCancelled else { return }
             let found = await AppleMusicCanvas.shared.search(
                 title: song.title,
                 artist: song.artist,
@@ -491,9 +535,6 @@ public struct NowPlayingSheetView: View {
             if mode != .lyrics && lyricsChromeHidden {
                 lyricsChromeHidden = false
             }
-            if mode != .artwork && showSingPanel {
-                showSingPanel = false
-            }
         }
         .onChange(of: player.isPlaying) { playing in
             if !playing && lyricsChromeHidden {
@@ -503,11 +544,14 @@ public struct NowPlayingSheetView: View {
     }
 
     private var sheetHandleDismissGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($isHandleDragAlive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 guard !isScrubbing,
                       value.translation.height > 0,
-                      abs(value.translation.height) > abs(value.translation.width) * 1.1 else {
+                      abs(value.translation.height) > abs(value.translation.width) * 1.05 else {
                     return
                 }
                 if let onInteractiveDragChanged {
@@ -521,7 +565,7 @@ public struct NowPlayingSheetView: View {
                 let predicted = value.predictedEndTranslation.height
                 if let onInteractiveDragEnded {
                     if !isScrubbing {
-                        onInteractiveDragEnded(dy, predicted)
+                        onInteractiveDragEnded(max(0, dy), max(0, predicted))
                     } else {
                         onInteractiveDragEnded(0, 0)
                     }
@@ -531,7 +575,7 @@ public struct NowPlayingSheetView: View {
                     AudenHaptics.light()
                     closePlayer()
                 } else {
-                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
+                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
                         dragDismissOffset = 0
                     }
                 }
@@ -774,35 +818,6 @@ public struct NowPlayingSheetView: View {
         }
     }
 
-    private var artworkSkipGesture: some Gesture {
-        DragGesture(minimumDistance: 28)
-            .onChanged { value in
-                if abs(value.translation.width) > abs(value.translation.height) * 1.35 {
-                    coverDragX = value.translation.width
-                }
-            }
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = abs(value.translation.height)
-                let predicted = value.predictedEndTranslation.width
-                if abs(dx) > dy * 1.35 && (abs(dx) > 68 || abs(predicted) > 155) {
-                    AudenHaptics.light()
-                    if dx < 0 {
-                        skipDirection = 1
-                        nextBounceTrigger += 1
-                        player.nextTrack()
-                    } else {
-                        skipDirection = -1
-                        prevBounceTrigger += 1
-                        player.previousTrack()
-                    }
-                }
-                withAnimation(effectiveReduceMotion ? nil : .audenInteractiveSpring) {
-                    coverDragX = 0
-                }
-            }
-    }
-
     @ViewBuilder
     private func continuousCoverLayer(
         anchor: Anchor<CGRect>?,
@@ -898,8 +913,57 @@ public struct NowPlayingSheetView: View {
             return URL(string: raw)
         }()
 
+        let isOpticalFullBleed = bleed && theme.playerBackdropStyle == .blurredArtwork
+
         ZStack {
-            if let soft = artworkController.softBlurImage {
+            if isOpticalFullBleed {
+                // 1:1 spatially aligned deep optical blur flowing smoothly into backdrop (`photo-2.jpg`)
+                if let deep = artworkController.opticalDeepBlurImage ?? artworkController.blurredImage {
+                    Image(uiImage: deep)
+                        .resizable()
+                        .scaledToFill()
+                        .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
+                        .frame(width: width, height: height, alignment: .top)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: 0.72),
+                                    .init(color: .white.opacity(0.50), location: 0.92),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+
+                // Shallow depth-of-field mid optical blur across top feather and bottom text transition (`photo-2.jpg`)
+                if let mid = artworkController.opticalMidBlurImage ?? artworkController.softBlurImage {
+                    Image(uiImage: mid)
+                        .resizable()
+                        .scaledToFill()
+                        .scaleEffect(needsBarCrop ? 1.34 : 1.0, anchor: .center)
+                        .frame(width: width, height: height, alignment: .center)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.00),
+                                    .init(color: .white.opacity(0.88), location: 0.14),
+                                    .init(color: .clear, location: 0.25),
+                                    .init(color: .clear, location: 0.46),
+                                    .init(color: .white.opacity(0.95), location: 0.62),
+                                    .init(color: .white.opacity(0.60), location: 0.76),
+                                    .init(color: .clear, location: 0.86)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+            } else if let soft = artworkController.softBlurImage {
                 Image(uiImage: soft)
                     .resizable()
                     .scaledToFill()
@@ -971,20 +1035,33 @@ public struct NowPlayingSheetView: View {
             .animation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.35), value: activeCanvas?.url)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .white, location: 0.0),
-                        .init(color: .white, location: 0.54),
-                        .init(color: .white.opacity(bleed ? 0.36 : 1.0), location: 0.80),
-                        .init(color: .white.opacity(bleed ? 0.0 : 1.0), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                isOpticalFullBleed
+                    ? LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.00),
+                            .init(color: .white.opacity(0.35), location: 0.10),
+                            .init(color: .white, location: 0.21),
+                            .init(color: .white, location: 0.50),
+                            .init(color: .white.opacity(0.35), location: 0.62),
+                            .init(color: .clear, location: 0.74)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    : LinearGradient(
+                        stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white, location: 0.54),
+                            .init(color: .white.opacity(bleed ? 0.36 : 1.0), location: 0.80),
+                            .init(color: .white.opacity(bleed ? 0.0 : 1.0), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
             )
             .overlay(alignment: .top) {
                 LinearGradient(
-                    colors: [.black.opacity(bleed ? 0.38 : 0.0), .clear],
+                    colors: [.black.opacity(bleed ? (isOpticalFullBleed ? 0.24 : 0.38) : 0.0), .clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -1105,27 +1182,6 @@ public struct NowPlayingSheetView: View {
             }
             .buttonStyle(AudenIconBounceButtonStyle())
             .accessibilityLabel(panelMode == .lyrics ? "Ocultar letras" : "Mostrar letras")
-
-            Spacer()
-
-            AppleMusicSingButton(
-                player: player,
-                isPanelOpen: showSingPanel,
-                compact: false,
-                reduceMotion: effectiveReduceMotion
-            ) {
-                if panelMode != .artwork {
-                    withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
-                        panelMode = .artwork
-                    }
-                }
-                if !player.singEnabled && !showSingPanel {
-                    player.toggleSingMode()
-                }
-                withAnimation(effectiveReduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
-                    showSingPanel.toggle()
-                }
-            }
 
             Spacer()
 
