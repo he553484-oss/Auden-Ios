@@ -8,9 +8,9 @@ on:
         required: false
         default: ios-latest
       runner:
-        description: macOS runner label (e.g. macos-26, macos-latest, or macos-26-intel)
+        description: macOS runner label (e.g. macos-26-intel, macos-26, or macos-latest)
         required: false
-        default: macos-26
+        default: macos-26-intel
 
 permissions:
   contents: write
@@ -18,7 +18,7 @@ permissions:
 jobs:
   build-ipa:
     name: Archive & Package Unsigned IPA
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
