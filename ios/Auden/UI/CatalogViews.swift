@@ -654,9 +654,10 @@ public final class HomeFeedViewModel: ObservableObject {
     public func loadIfNeeded() async {
         guard shelves.isEmpty && !isLoading else { return }
         self.localShelves = LocalPlaylistsStore.shared.buildLocalShelves(localTracks: LibraryIndexer.shared.tracks)
-        if let cached = await Task.detached(priority: .userInitiated) {
+        let cachedSnapshot = await Task.detached(priority: .userInitiated) {
             Self.loadSnapshot(from: Self.defaultSnapshotURL)
-        }.value {
+        }.value
+        if let cached = cachedSnapshot {
             self.remoteShelves = cached
             recomputeComposed()
             prewarmShelfArtwork(cached, limit: 16)
