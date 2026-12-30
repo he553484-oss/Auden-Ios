@@ -339,6 +339,13 @@ public final class ThemeSettings: ObservableObject {
         }
     }
 
+    public nonisolated static var prefersOpticalBlurDefault: Bool {
+        let defaults = UserDefaults.standard
+        let rawStyle = defaults.string(forKey: Keys.playerBackdropStyle)
+        return rawStyle == PlayerBackdropStyle.blurredArtwork.rawValue
+            || defaults.bool(forKey: Keys.blurredArtworkInLyrics)
+    }
+
     private enum Keys {
         static let themeMode = "auden.theme.mode"
         static let accent = "auden.theme.accent"

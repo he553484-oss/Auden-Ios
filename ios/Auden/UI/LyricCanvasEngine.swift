@@ -114,24 +114,32 @@ private final class LyricDisplayLinkHub {
     }
 
     private var subscribers: [ObjectIdentifier: Subscriber] = [:]
+    private var cachedSubscribers: [(ObjectIdentifier, Subscriber)] = []
     private var displayLink: CADisplayLink?
     private var proxy: HubDisplayLinkProxy?
 
     private init() {}
 
+    private func rebuildSnapshot() {
+        cachedSubscribers = Array(subscribers)
+    }
+
     func register(_ owner: AnyObject, handler: @escaping (CADisplayLink) -> Void) {
         let key = ObjectIdentifier(owner)
         subscribers[key] = Subscriber(owner: owner, handler: handler)
+        rebuildSnapshot()
         startIfNeeded()
     }
 
     func unregister(_ owner: AnyObject) {
         subscribers.removeValue(forKey: ObjectIdentifier(owner))
+        rebuildSnapshot()
         stopIfEmpty()
     }
 
     func unregister(identifier: ObjectIdentifier) {
         subscribers.removeValue(forKey: identifier)
+        rebuildSnapshot()
         stopIfEmpty()
     }
 
@@ -153,19 +161,20 @@ private final class LyricDisplayLinkHub {
     }
 
     fileprivate func broadcastTick(_ link: CADisplayLink) {
-        var deadKeys: [ObjectIdentifier] = []
-        let activeList = Array(subscribers)
-        for (key, sub) in activeList {
+        var deadKeys: [ObjectIdentifier]?
+        for (key, sub) in cachedSubscribers {
             if sub.owner != nil {
                 sub.handler(link)
             } else {
-                deadKeys.append(key)
+                if deadKeys == nil { deadKeys = [] }
+                deadKeys?.append(key)
             }
         }
-        if !deadKeys.isEmpty {
+        if let deadKeys {
             for key in deadKeys {
                 subscribers.removeValue(forKey: key)
             }
+            rebuildSnapshot()
             stopIfEmpty()
         }
     }
@@ -184,6 +193,10 @@ public final class LyricFocusDriver: ObservableObject {
     private var offsetMs: Int64 = 0
     private var isPlaying: Bool = false
     private var isVisible: Bool = false
+    private var hasSyncedLines: Bool = false
+    private var eventBoundaries: [Int64] = []
+    private var validWindowLower: Int64 = Int64.min
+    private var validWindowUpper: Int64 = Int64.min
 
     private let clock = MonotonicLyricClock()
     private var isSubscribed = false
@@ -205,6 +218,7 @@ public final class LyricFocusDriver: ObservableObject {
         isVisible: Bool
     ) {
         let linesChanged = self.lines != lines
+        let offsetChanged = self.offsetMs != offsetMs
         self.player = player
         self.lines = lines
         self.offsetMs = offsetMs
@@ -212,8 +226,15 @@ public final class LyricFocusDriver: ObservableObject {
         self.isVisible = isVisible
 
         if linesChanged {
+            hasSyncedLines = lines.contains { $0.timeMs > 0 }
+            eventBoundaries = hasSyncedLines ? Self.buildEventBoundaries(for: lines) : []
+            validWindowLower = Int64.min
+            validWindowUpper = Int64.min
             activeRows = []
             scrollTarget = nil
+        } else if offsetChanged {
+            validWindowLower = Int64.min
+            validWindowUpper = Int64.min
         }
 
         syncNow()
@@ -229,12 +250,13 @@ public final class LyricFocusDriver: ObservableObject {
         let reportedMs = player?.livePositionMs() ?? 0
         let disc = player?.discontinuityCount ?? 0
         clock.reset(toMs: reportedMs, discontinuity: disc)
+        validWindowLower = Int64.min
+        validWindowUpper = Int64.min
         evaluate(at: reportedMs + offsetMs)
     }
 
     private func updateDisplayLink() {
-        let hasSynced = lines.contains { $0.timeMs > 0 }
-        let shouldRun = isPlaying && isVisible && hasSynced
+        let shouldRun = isPlaying && isVisible && hasSyncedLines
         if shouldRun {
             if !isSubscribed {
                 isSubscribed = true
@@ -270,15 +292,62 @@ public final class LyricFocusDriver: ObservableObject {
     }
 
     private func evaluate(at posMs: Int64) {
-        guard lines.contains(where: { $0.timeMs > 0 }) else {
+        guard hasSyncedLines else {
             if !activeRows.isEmpty { activeRows = [] }
             if scrollTarget != nil { scrollTarget = nil }
             return
         }
+        if posMs >= validWindowLower && posMs < validWindowUpper {
+            return
+        }
         let nextActive = Self.activeLyricRows(in: lines, at: posMs)
         let nextScroll = Self.activeLyricRows(in: lines, at: posMs + 380).first ?? nextActive.first
+        let window = Self.enclosingWindow(in: eventBoundaries, for: posMs)
+        validWindowLower = window.lower
+        validWindowUpper = window.upper
         if nextActive != activeRows { activeRows = nextActive }
         if nextScroll != scrollTarget { scrollTarget = nextScroll }
+    }
+
+    /// Collects sorted unique timestamps where `activeLyricRows(at: pos)` or `activeLyricRows(at: pos + lookahead)` can change.
+    public static func buildEventBoundaries(for lines: [LyricLine], scrollLookaheadMs: Int64 = 380) -> [Int64] {
+        guard !lines.isEmpty else { return [] }
+        var points: [Int64] = []
+        points.reserveCapacity(lines.count * 4)
+        for line in lines {
+            points.append(line.timeMs)
+            points.append(line.timeMs &- scrollLookaheadMs)
+            if !line.isGap && (line.hasKnownEnd || line.background?.hasKnownEnd == true) {
+                points.append(line.endMs)
+                points.append(line.endMs &- scrollLookaheadMs)
+            }
+        }
+        points.sort()
+        var uniqueCount = 0
+        for value in points {
+            if uniqueCount == 0 || points[uniqueCount - 1] != value {
+                points[uniqueCount] = value
+                uniqueCount += 1
+            }
+        }
+        return Array(points.prefix(uniqueCount))
+    }
+
+    /// Binary-searches the half-open window `[lower, upper)` containing `positionMs` in `sortedBoundaries`.
+    public static func enclosingWindow(in sortedBoundaries: [Int64], for positionMs: Int64) -> (lower: Int64, upper: Int64) {
+        var lo = 0
+        var hi = sortedBoundaries.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if sortedBoundaries[mid] <= positionMs {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        let lower = lo > 0 ? sortedBoundaries[lo - 1] : Int64.min
+        let upper = lo < sortedBoundaries.count ? sortedBoundaries[lo] : Int64.max
+        return (lower, upper)
     }
 
     /// Ported from `LyricFocus.kt`: keeps every unfinished vocal visible, including overlaps.

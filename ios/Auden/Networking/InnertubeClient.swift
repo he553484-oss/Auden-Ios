@@ -355,8 +355,10 @@ public actor InnertubeClient {
             self.session = session
         } else {
             let config = URLSessionConfiguration.default
-            config.timeoutIntervalForRequest = 20
-            config.timeoutIntervalForResource = 30
+            config.httpMaximumConnectionsPerHost = 10
+            config.timeoutIntervalForRequest = 14
+            config.timeoutIntervalForResource = 25
+            config.waitsForConnectivity = false
             config.httpShouldSetCookies = false
             self.session = URLSession(configuration: config)
         }

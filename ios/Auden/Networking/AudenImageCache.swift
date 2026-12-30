@@ -28,8 +28,8 @@ public final class AudenImageCache: @unchecked Sendable {
 
     private let memoryCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 300
-        cache.totalCostLimit = 80 * 1024 * 1024
+        cache.countLimit = 360
+        cache.totalCostLimit = 96 * 1024 * 1024
         return cache
     }()
 
@@ -42,7 +42,9 @@ public final class AudenImageCache: @unchecked Sendable {
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = diskCache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
-        cfg.timeoutIntervalForRequest = 12
+        cfg.httpMaximumConnectionsPerHost = 12
+        cfg.timeoutIntervalForRequest = 10
+        cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg)
     }()
 
@@ -76,6 +78,29 @@ public final class AudenImageCache: @unchecked Sendable {
         }
         Task.detached(priority: .utility) { [self] in
             _ = await self.image(for: url, targetPx: targetPx)
+        }
+    }
+
+    public func prewarm(urls: [URL], targetPx: Int, maxConcurrency: Int = 4) {
+        let missing = urls.filter { cachedImage(for: $0, targetPx: targetPx) == nil }
+        guard !missing.isEmpty else { return }
+        let limit = max(1, maxConcurrency)
+        Task.detached(priority: .utility) { [self] in
+            await withTaskGroup(of: Void.self) { group in
+                var iterator = missing.makeIterator()
+                for _ in 0..<min(limit, missing.count) {
+                    guard let url = iterator.next() else { break }
+                    group.addTask {
+                        _ = await self.image(for: url, targetPx: targetPx)
+                    }
+                }
+                while await group.next() != nil {
+                    guard !Task.isCancelled, let nextURL = iterator.next() else { continue }
+                    group.addTask {
+                        _ = await self.image(for: nextURL, targetPx: targetPx)
+                    }
+                }
+            }
         }
     }
 

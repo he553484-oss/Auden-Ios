@@ -247,6 +247,8 @@ public final class ActiveLyricsController: ObservableObject {
     private var cachedResults: [LyricsSource: LyricsResult] = [:]
     private var activeTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var prefetchingKey: String?
+    private var recentlyPrefetchedKeys: Set<String> = []
     private var audioAlignTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private let preferences: LyricsPreferences
@@ -302,8 +304,14 @@ public final class ActiveLyricsController: ObservableObject {
     /// Pre-fetches and caches lyrics for the upcoming track in the background without altering active UI state.
     public func prefetch(song: Song) {
         let key = LyricsStore.key(for: song)
-        guard key != currentKey else { return }
+        guard key != currentKey,
+              key != prefetchingKey,
+              !recentlyPrefetchedKeys.contains(key) else {
+            return
+        }
         if (try? store.active(songKey: key)) != nil {
+            if recentlyPrefetchedKeys.count >= 64 { recentlyPrefetchedKeys.removeAll() }
+            recentlyPrefetchedKeys.insert(key)
             return
         }
 
@@ -312,8 +320,17 @@ public final class ActiveLyricsController: ObservableObject {
         let prioritize = preferences.prioritizeSyllableSync
         let storeRef = store
 
+        prefetchingKey = key
         prefetchTask?.cancel()
-        prefetchTask = Task.detached(priority: .utility) {
+        prefetchTask = Task.detached(priority: .utility) { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.prefetchingKey == key { self.prefetchingKey = nil }
+                    if self.recentlyPrefetchedKeys.count >= 64 { self.recentlyPrefetchedKeys.removeAll() }
+                    self.recentlyPrefetchedKeys.insert(key)
+                }
+            }
             guard !Task.isCancelled else { return }
             guard let found = await LyricsRepository.shared.lookup(
                 videoId: song.videoId,

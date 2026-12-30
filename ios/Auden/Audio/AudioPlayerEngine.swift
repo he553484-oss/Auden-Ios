@@ -303,6 +303,9 @@ public final class AudioPlayerEngine: ObservableObject {
     private var singTask: Task<Void, Never>?
     private var sessionSaveTask: Task<Void, Never>?
     private var prefetchedStreamVideoId: String?
+    private var prefetchingVideoId: String?
+    private var prewarmedNextVideoId: String?
+    private var failedPrefetchUntil: [String: Date] = [:]
     private var cachedArtworkImage: (url: String, image: UIImage)?
     private var cachedLockScreenAnimated: (key: String, entries: [String: Any])?
     private var artworkLoadTask: Task<Void, Never>?
@@ -1349,6 +1352,8 @@ public final class AudioPlayerEngine: ObservableObject {
             nextPreparedFile = nil
             nextPreparedStream = nil
             prefetchedStreamVideoId = nil
+            prefetchingVideoId = nil
+            prewarmedNextVideoId = nil
             AudioReactivityMonitor.shared.resetLivePulse(forVideoId: nil)
             playbackState = .idle
             return
@@ -1362,9 +1367,11 @@ public final class AudioPlayerEngine: ObservableObject {
            ) {
             nextPreparedStream = nil
             prefetchedStreamVideoId = nil
+            if prefetchingVideoId != song.videoId { prefetchingVideoId = nil }
         }
         if let preparedFile = nextPreparedFile, preparedFile.videoId != song.videoId {
             nextPreparedFile = nil
+            if prefetchingVideoId != song.videoId { prefetchingVideoId = nil }
         }
 
         AudioReactivityMonitor.shared.resetLivePulse(forVideoId: song.videoId)
@@ -2118,9 +2125,11 @@ public final class AudioPlayerEngine: ObservableObject {
             activeStreamDeck?.player.volume = 1.0
             return
         }
-        engine.mainMixerNode.outputVolume = timerState.volumeScale
-        if !isCrossfading {
-            activeStreamDeck?.player.volume = timerState.volumeScale
+        if abs(engine.mainMixerNode.outputVolume - timerState.volumeScale) > 0.001 {
+            engine.mainMixerNode.outputVolume = timerState.volumeScale
+        }
+        if !isCrossfading, let deck = activeStreamDeck, abs(deck.player.volume - timerState.volumeScale) > 0.001 {
+            deck.player.volume = timerState.volumeScale
         }
 
         guard isPlaying else { return }
@@ -2483,46 +2492,73 @@ public final class AudioPlayerEngine: ObservableObject {
 
     private func prefetchNextTrackIfNeeded() {
         guard let nextSong = nextCandidateSong() else { return }
+        let targetId = nextSong.videoId
 
-        // Prewarm next cover art + color seed and cached lyrics for instant track switches
-        if let artStr = nextSong.artworkAt(Song.cardArtPx) ?? nextSong.thumbnailUrl,
-           let artURL = URL(string: artStr) {
-            AudenImageCache.shared.prewarm(url: artURL, targetPx: Song.cardArtPx)
-            let cacheKey = artURL.absoluteString
-            if ArtworkSeedCache.shared.seed(for: cacheKey) == nil {
-                Task.detached(priority: .utility) {
-                    if let img = await AudenImageCache.shared.image(for: artURL, targetPx: Song.cardArtPx),
-                       let cg = img.cgImage,
-                       let seed = ArtworkColorMath.extractSeed(from: cg) {
-                        ArtworkSeedCache.shared.store(seed, for: cacheKey)
+        // Prewarm next cover art + color seed and cached lyrics once per upcoming track.
+        if prewarmedNextVideoId != targetId {
+            prewarmedNextVideoId = targetId
+            if let artStr = nextSong.artworkAt(Song.cardArtPx) ?? nextSong.thumbnailUrl,
+               let artURL = URL(string: artStr) {
+                AudenImageCache.shared.prewarm(url: artURL, targetPx: Song.cardArtPx)
+                let cacheKey = artURL.absoluteString
+                if ArtworkSeedCache.shared.seed(for: cacheKey) == nil {
+                    Task.detached(priority: .utility) {
+                        if let img = await AudenImageCache.shared.image(for: artURL, targetPx: Song.cardArtPx),
+                           let cg = img.cgImage,
+                           let seed = ArtworkColorMath.extractSeed(from: cg) {
+                            ArtworkSeedCache.shared.store(seed, for: cacheKey)
+                        }
                     }
                 }
             }
+            if let heroStr = nextSong.artworkAt(Song.playerArtPx),
+               let heroURL = URL(string: heroStr) {
+                AudenImageCache.shared.prewarm(url: heroURL, targetPx: Song.playerArtPx)
+            }
+            ActiveLyricsController.shared.prefetch(song: nextSong)
         }
-        if let heroStr = nextSong.artworkAt(Song.playerArtPx),
-           let heroURL = URL(string: heroStr) {
-            AudenImageCache.shared.prewarm(url: heroURL, targetPx: Song.playerArtPx)
-        }
-        ActiveLyricsController.shared.prefetch(song: nextSong)
 
-        if nextPreparedFile?.videoId == nextSong.videoId || nextPreparedStream?.videoId == nextSong.videoId {
+        if nextPreparedFile?.videoId == targetId
+            || nextPreparedStream?.videoId == targetId
+            || prefetchingVideoId == targetId {
             return
         }
+        if let retryAfter = failedPrefetchUntil[targetId], retryAfter > Date() {
+            return
+        }
+
+        prefetchingVideoId = targetId
         prefetchTask?.cancel()
         prefetchTask = Task {
-            guard let prepared = try? await prepareAudioSource(for: nextSong) else { return }
+            defer {
+                if self.prefetchingVideoId == targetId {
+                    self.prefetchingVideoId = nil
+                }
+            }
+            guard let prepared = try? await prepareAudioSource(for: nextSong) else {
+                if !Task.isCancelled {
+                    if self.failedPrefetchUntil.count > 32 {
+                        let now = Date()
+                        self.failedPrefetchUntil = self.failedPrefetchUntil.filter { $0.value > now }
+                    }
+                    self.failedPrefetchUntil[targetId] = Date().addingTimeInterval(12)
+                }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self.failedPrefetchUntil.removeValue(forKey: targetId)
             switch prepared {
             case .audioFile(let file, let url, let info, let scopedURL):
                 scopedURL?.stopAccessingSecurityScopedResource()
-                self.nextPreparedFile = (nextSong.videoId, file, url, info)
+                self.nextPreparedFile = (targetId, file, url, info)
                 if crossfadeMode == .automix {
                     Task.detached(priority: .utility) {
-                        _ = await AutomixAnalyzer.shared.analyzeIfNeeded(trackId: nextSong.videoId, audioURL: url)
+                        _ = await AutomixAnalyzer.shared.analyzeIfNeeded(trackId: targetId, audioURL: url)
                     }
                 }
             case .remoteStream(let stream, let info):
-                self.nextPreparedStream = (nextSong.videoId, stream, info)
-                self.prefetchedStreamVideoId = nextSong.videoId
+                self.nextPreparedStream = (targetId, stream, info)
+                self.prefetchedStreamVideoId = targetId
             }
         }
     }

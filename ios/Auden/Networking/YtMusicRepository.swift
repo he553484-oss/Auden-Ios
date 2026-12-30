@@ -19,22 +19,88 @@ public actor YtMusicRepository {
     public static let homeSupplementBrowseIds = ["FEmusic_new_releases", "FEmusic_explore"]
     public static let maxPages = 10
 
+    internal struct TtlCache<Value: Sendable>: Sendable {
+        private struct Entry: Sendable {
+            let value: Value
+            let expiresAt: Date
+        }
+
+        private let ttl: TimeInterval
+        private let maxEntries: Int
+        private var storage: [String: Entry] = [:]
+
+        init(ttl: TimeInterval, maxEntries: Int = 40) {
+            self.ttl = ttl
+            self.maxEntries = max(1, maxEntries)
+        }
+
+        func get(_ key: String, now: Date = Date()) -> Value? {
+            guard let entry = storage[key], entry.expiresAt > now else {
+                return nil
+            }
+            return entry.value
+        }
+
+        mutating func set(_ value: Value, for key: String, now: Date = Date()) {
+            storage = storage.filter { $0.value.expiresAt > now }
+            if storage[key] == nil, storage.count >= maxEntries,
+               let oldest = storage.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
+                storage.removeValue(forKey: oldest)
+            }
+            storage[key] = Entry(value: value, expiresAt: now.addingTimeInterval(ttl))
+        }
+
+        mutating func removeAll() {
+            storage.removeAll()
+        }
+    }
+
     private let client: InnertubeClient
     private var moodShelfCache: [String: [HomeShelf]] = [:]
     private var showByContinuationToken: [String: String] = [:]
+    private var homeCache = TtlCache<HomeFeed>(ttl: 180, maxEntries: 4)
+    private var supplementCache = TtlCache<[HomeShelf]>(ttl: 300, maxEntries: 16)
+    private var moodsCache = TtlCache<[MoodGenreSection]>(ttl: 900, maxEntries: 4)
+    private var browseSongsCache = TtlCache<SongPage>(ttl: 180, maxEntries: 40)
+    private var inFlightBrowseSongs: [String: Task<SongPage, Error>] = [:]
+    private var artistPageCache = TtlCache<ArtistPageData>(ttl: 300, maxEntries: 30)
+    private var inFlightArtistPages: [String: Task<ArtistPageData, Error>] = [:]
+    private var searchPageCache = TtlCache<SearchPageResult>(ttl: 120, maxEntries: 30)
+    private struct SuggestionsBundle: Sendable {
+        let suggestions: [String]
+        let entities: [SearchResult]
+    }
+
+    private var suggestionsRawCache = TtlCache<SuggestionsBundle>(ttl: 90, maxEntries: 40)
 
     public init(client: InnertubeClient = .shared) {
         self.client = client
     }
 
+    public func invalidateCaches() {
+        moodShelfCache.removeAll()
+        homeCache.removeAll()
+        supplementCache.removeAll()
+        moodsCache.removeAll()
+        browseSongsCache.removeAll()
+        artistPageCache.removeAll()
+        searchPageCache.removeAll()
+        suggestionsRawCache.removeAll()
+    }
+
     // MARK: - Home & Explore
 
-    public func home() async throws -> HomeFeed {
+    public func home(forceRefresh: Bool = false) async throws -> HomeFeed {
+        if !forceRefresh, let cached = homeCache.get("home") {
+            return cached
+        }
         let json = try await client.browse(browseId: "FEmusic_home", anonymous: true)
-        return HomeFeed(
+        let feed = HomeFeed(
             shelves: InnertubeParser.parseHome(json),
             continuation: InnertubeParser.continuationToken(in: json)
         )
+        homeCache.set(feed, for: "home")
+        return feed
     }
 
     public func moreHome(token: String) async throws -> HomeFeed {
@@ -61,9 +127,14 @@ public actor YtMusicRepository {
         return HomeShelf(title: "Recientes", items: items)
     }
 
-    public func homeSupplement(browseId: String) async throws -> [HomeShelf] {
+    public func homeSupplement(browseId: String, forceRefresh: Bool = false) async throws -> [HomeShelf] {
+        if !forceRefresh, let cached = supplementCache.get(browseId) {
+            return cached
+        }
         let json = try await client.browse(browseId: browseId, anonymous: true)
-        return InnertubeParser.parseHome(json)
+        let shelves = InnertubeParser.parseHome(json)
+        supplementCache.set(shelves, for: browseId)
+        return shelves
     }
 
     public func charts() async throws -> [Song] {
@@ -86,9 +157,14 @@ public actor YtMusicRepository {
         return songs
     }
 
-    public func moodAndGenres() async throws -> [MoodGenreSection] {
+    public func moodAndGenres(forceRefresh: Bool = false) async throws -> [MoodGenreSection] {
+        if !forceRefresh, let cached = moodsCache.get("moods") {
+            return cached
+        }
         let json = try await client.browse(browseId: "FEmusic_moods_and_genres", anonymous: true)
-        return InnertubeParser.parseMoodAndGenres(json)
+        let sections = InnertubeParser.parseMoodAndGenres(json)
+        moodsCache.set(sections, for: "moods")
+        return sections
     }
 
     public func moodGenreShelves(browseId: String, params: String?) async throws -> [HomeShelf] {
@@ -103,10 +179,15 @@ public actor YtMusicRepository {
     // MARK: - Search
 
     public func searchPage(query: String, filter: SearchFilter) async throws -> SearchPageResult {
+        let cacheKey = "\(query.lowercased())::\(filter.rawValue)"
+        if let cached = searchPageCache.get(cacheKey) {
+            return cached
+        }
         let anonymous = !filter.requiresAuth
         let json = try await client.search(query: query, params: filter.params, anonymous: anonymous)
-        let parsed = InnertubeParser.parseSearchPage(json, includeVideos: filter == .videos)
-        return deduplicated(parsed)
+        let parsed = deduplicated(InnertubeParser.parseSearchPage(json, includeVideos: filter == .videos))
+        searchPageCache.set(parsed, for: cacheKey)
+        return parsed
     }
 
     public func searchContinuation(token: String, filter: SearchFilter) async throws -> SearchPageResult {
@@ -115,19 +196,47 @@ public actor YtMusicRepository {
         return deduplicated(parsed)
     }
 
-    public func searchSuggestions(input: String) async throws -> [String] {
+    private func fetchSuggestionsBundle(input: String) async throws -> SuggestionsBundle {
+        let key = input.lowercased()
+        if let cached = suggestionsRawCache.get(key) {
+            return cached
+        }
         let json = try await client.searchSuggestions(input: input)
-        return InnertubeParser.parseSearchSuggestions(json)
+        let bundle = SuggestionsBundle(
+            suggestions: InnertubeParser.parseSearchSuggestions(json),
+            entities: InnertubeParser.parseSearchSuggestionEntities(json)
+        )
+        suggestionsRawCache.set(bundle, for: key)
+        return bundle
+    }
+
+    public func searchSuggestions(input: String) async throws -> [String] {
+        try await fetchSuggestionsBundle(input: input).suggestions
     }
 
     public func searchTypeahead(input: String) async throws -> SearchPageResult {
-        let suggestionsJson = try await client.searchSuggestions(input: input)
-        let cards = InnertubeParser.parseSearchSuggestionEntities(suggestionsJson)
-        if !cards.isEmpty {
-            return deduplicated(SearchPageResult(rows: cards, continuation: nil))
+        let bundle = try await fetchSuggestionsBundle(input: input)
+        if !bundle.entities.isEmpty {
+            return deduplicated(SearchPageResult(rows: bundle.entities, continuation: nil))
         }
         let fallbackJson = try await client.searchTypeahead(query: input)
         return deduplicated(InnertubeParser.parseSearchPage(fallbackJson, includeVideos: false))
+    }
+
+    /// Fetches both text suggestions and entity cards in a single `/music/get_search_suggestions` request.
+    public func searchSuggestionsAndTypeahead(input: String) async throws -> (suggestions: [String], typeahead: SearchPageResult) {
+        let bundle = try await fetchSuggestionsBundle(input: input)
+        if !bundle.entities.isEmpty {
+            return (
+                suggestions: bundle.suggestions,
+                typeahead: deduplicated(SearchPageResult(rows: bundle.entities, continuation: nil))
+            )
+        }
+        let fallbackJson = try await client.searchTypeahead(query: input)
+        return (
+            suggestions: bundle.suggestions,
+            typeahead: deduplicated(InnertubeParser.parseSearchPage(fallbackJson, includeVideos: false))
+        )
     }
 
     private func deduplicated(_ page: SearchPageResult) -> SearchPageResult {
@@ -138,24 +247,43 @@ public actor YtMusicRepository {
 
     // MARK: - Browse (Albums, Playlists, Artists)
 
-    public func browseSongs(browseId: String) async throws -> SongPage {
-        let response = try await client.browse(browseId: browseId)
-        let rawPage: SongPage
-        if browseId.hasPrefix("MPREb") {
-            rawPage = await albumPageOf(response, browseId: browseId)
-        } else {
-            rawPage = pageOf(response)
+    public func browseSongs(browseId: String, forceRefresh: Bool = false) async throws -> SongPage {
+        if !forceRefresh, let cached = browseSongsCache.get(browseId) {
+            return cached
         }
-        let filledSongs = backfillAlbumTrackMetadata(rawPage.songs, header: rawPage.header, browseId: browseId)
-        return SongPage(
-            songs: filledSongs,
-            continuation: rawPage.continuation,
-            suggestedSongs: rawPage.suggestedSongs,
-            library: rawPage.library,
-            owned: browseId.hasPrefix("VL") ? InnertubeParser.parsePlaylistOwned(response) : rawPage.owned,
-            header: rawPage.header,
-            description: rawPage.description
-        )
+        if !forceRefresh, let existing = inFlightBrowseSongs[browseId] {
+            return try await existing.value
+        }
+
+        let task = Task<SongPage, Error> {
+            let response = try await self.client.browse(browseId: browseId)
+            let rawPage: SongPage
+            if browseId.hasPrefix("MPREb") {
+                rawPage = await self.albumPageOf(response, browseId: browseId)
+            } else {
+                rawPage = self.pageOf(response)
+            }
+            let filledSongs = self.backfillAlbumTrackMetadata(rawPage.songs, header: rawPage.header, browseId: browseId)
+            return SongPage(
+                songs: filledSongs,
+                continuation: rawPage.continuation,
+                suggestedSongs: rawPage.suggestedSongs,
+                library: rawPage.library,
+                owned: browseId.hasPrefix("VL") ? InnertubeParser.parsePlaylistOwned(response) : rawPage.owned,
+                header: rawPage.header,
+                description: rawPage.description
+            )
+        }
+        inFlightBrowseSongs[browseId] = task
+        do {
+            let page = try await task.value
+            inFlightBrowseSongs.removeValue(forKey: browseId)
+            browseSongsCache.set(page, for: browseId)
+            return page
+        } catch {
+            inFlightBrowseSongs.removeValue(forKey: browseId)
+            throw error
+        }
     }
 
     public func moreSongs(token: String) async throws -> SongPage {
@@ -163,9 +291,28 @@ public actor YtMusicRepository {
         return pageOf(response, show: showByContinuationToken[token])
     }
 
-    public func artistPage(browseId: String) async throws -> ArtistPageData {
-        let json = try await client.browse(browseId: browseId)
-        return InnertubeParser.parseArtistPage(json)
+    public func artistPage(browseId: String, forceRefresh: Bool = false) async throws -> ArtistPageData {
+        if !forceRefresh, let cached = artistPageCache.get(browseId) {
+            return cached
+        }
+        if !forceRefresh, let existing = inFlightArtistPages[browseId] {
+            return try await existing.value
+        }
+
+        let task = Task<ArtistPageData, Error> {
+            let json = try await self.client.browse(browseId: browseId)
+            return InnertubeParser.parseArtistPage(json)
+        }
+        inFlightArtistPages[browseId] = task
+        do {
+            let page = try await task.value
+            inFlightArtistPages.removeValue(forKey: browseId)
+            artistPageCache.set(page, for: browseId)
+            return page
+        } catch {
+            inFlightArtistPages.removeValue(forKey: browseId)
+            throw error
+        }
     }
 
     private func backfillAlbumTrackMetadata(_ songs: [Song], header: BrowseHeader?, browseId: String? = nil) -> [Song] {

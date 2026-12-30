@@ -447,6 +447,16 @@ public final class AudenDb: @unchecked Sendable {
     public init(path: String) throws {
         var config = Configuration()
         config.foreignKeysEnabled = true
+        let isFileBacked = path != ":memory:"
+        config.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA temp_store = MEMORY")
+            if isFileBacked {
+                _ = try? String.fetchOne(db, sql: "PRAGMA journal_mode = WAL")
+                try? db.execute(sql: "PRAGMA synchronous = NORMAL")
+                try? db.execute(sql: "PRAGMA cache_size = -16000")
+                try? db.execute(sql: "PRAGMA mmap_size = 67108864")
+            }
+        }
         self.dbQueue = try DatabaseQueue(path: path, configuration: config)
         try Self.migrator.migrate(dbQueue)
     }
@@ -602,6 +612,16 @@ public final class AudenDb: @unchecked Sendable {
                 t.column("downloadedAt", .integer).notNull()
                 t.column("songJson", .text).notNull()
             }
+        }
+
+        migrator.registerMigration("v3_perf_indices") { db in
+            try db.create(index: "idx_track_added_at", on: "track", columns: ["addedAt"], ifNotExists: true)
+            try db.create(index: "idx_track_origin_added", on: "track", columns: ["origin", "addedAt"], ifNotExists: true)
+            try db.create(index: "idx_track_genre", on: "track", columns: ["genre"], ifNotExists: true)
+            try db.create(index: "idx_track_folder", on: "track", columns: ["folder"], ifNotExists: true)
+            try db.create(index: "idx_play_event_track", on: "play_event", columns: ["trackId", "startedAt"], ifNotExists: true)
+            try db.create(index: "idx_download_queue_status", on: "download_queue", columns: ["status", "createdAt"], ifNotExists: true)
+            try db.create(index: "idx_downloaded_track_at", on: "downloaded_track", columns: ["downloadedAt"], ifNotExists: true)
         }
 
         return migrator

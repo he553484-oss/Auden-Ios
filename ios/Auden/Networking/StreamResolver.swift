@@ -146,6 +146,10 @@ public actor StreamResolver {
     private let skipProbe: Bool
     private var cache: [String: ResolvedStream] = [:]
     private var refusedClients: [String: Date] = [:]
+    private var inFlightAudio: [String: Task<ResolvedStream, Error>] = [:]
+    private var inFlightVideo: [String: Task<ResolvedStream, Error>] = [:]
+    private var lastWinningAudioProfileKey: String?
+    private var lastWinningVideoProfileKey: String?
 
     public init(
         client: InnertubeClient = .shared,
@@ -158,10 +162,31 @@ public actor StreamResolver {
             self.session = session
         } else {
             let cfg = URLSessionConfiguration.default
-            cfg.timeoutIntervalForRequest = 12
-            cfg.timeoutIntervalForResource = 20
+            cfg.httpMaximumConnectionsPerHost = 8
+            cfg.timeoutIntervalForRequest = 8
+            cfg.timeoutIntervalForResource = 16
+            cfg.waitsForConnectivity = false
             self.session = URLSession(configuration: cfg)
         }
+    }
+
+    public nonisolated static func attemptKey(profile: PlayerClientProfile, anonymous: Bool) -> String {
+        "\(profile.clientName):\(profile.clientVersion):\(anonymous ? "anon" : "auth")"
+    }
+
+    public nonisolated static func prioritizedAttempts(
+        _ attempts: [(profile: PlayerClientProfile, anonymous: Bool)],
+        preferredKey: String?
+    ) -> [(profile: PlayerClientProfile, anonymous: Bool)] {
+        guard let preferredKey,
+              let idx = attempts.firstIndex(where: { attemptKey(profile: $0.profile, anonymous: $0.anonymous) == preferredKey }),
+              idx > 0 else {
+            return attempts
+        }
+        var reordered = attempts
+        let preferred = reordered.remove(at: idx)
+        reordered.insert(preferred, at: 0)
+        return reordered
     }
 
     public func forgetResolved() {
@@ -177,6 +202,16 @@ public actor StreamResolver {
         let normalized = Self.normalizeClientKey(clientName)
         let expiry = Date().addingTimeInterval(Self.refusalTTL)
         refusedClients["\(videoId):\(normalized)"] = expiry
+        let baseClient = normalized.hasPrefix("video:") ? String(normalized.dropFirst(6)) : normalized
+        if normalized.hasPrefix("video:") {
+            if let sticky = lastWinningVideoProfileKey, sticky.hasPrefix("\(baseClient):") {
+                lastWinningVideoProfileKey = nil
+            }
+        } else {
+            if let sticky = lastWinningAudioProfileKey, sticky.hasPrefix("\(baseClient):") {
+                lastWinningAudioProfileKey = nil
+            }
+        }
         forgetResolved(videoId: videoId)
     }
 
@@ -202,7 +237,35 @@ public actor StreamResolver {
            !isRefused(videoId: videoId, clientName: cached.clientName) {
             return cached
         }
+        if let existing = inFlightAudio[cacheKey] {
+            return try await existing.value
+        }
 
+        let task = Task<ResolvedStream, Error> {
+            try await self.resolveUncached(
+                videoId: videoId,
+                maxKbps: maxKbps,
+                requireM4a: requireM4a,
+                cacheKey: cacheKey
+            )
+        }
+        inFlightAudio[cacheKey] = task
+        do {
+            let value = try await task.value
+            inFlightAudio.removeValue(forKey: cacheKey)
+            return value
+        } catch {
+            inFlightAudio.removeValue(forKey: cacheKey)
+            throw error
+        }
+    }
+
+    private func resolveUncached(
+        videoId: String,
+        maxKbps: Int,
+        requireM4a: Bool,
+        cacheKey: String
+    ) async throws -> ResolvedStream {
         let signedIn = await client.isSignedIn()
         var lastFailureReason: String?
 
@@ -223,21 +286,61 @@ public actor StreamResolver {
             phaseA.append((.androidMusic, true))
         }
 
-        for attempt in phaseA {
-            if isRefused(videoId: videoId, clientName: attempt.profile.clientName) {
-                continue
+        let filteredPhaseA = phaseA.filter { !isRefused(videoId: videoId, clientName: $0.profile.clientName) }
+        let orderedPhaseA = Self.prioritizedAttempts(filteredPhaseA, preferredKey: lastWinningAudioProfileKey)
+
+        // Race top 2 Phase A profiles concurrently and cancel the loser on first valid hit.
+        let wave1 = Array(orderedPhaseA.prefix(2))
+        if !wave1.isEmpty {
+            let wave1Hit: (stream: ResolvedStream, profile: PlayerClientProfile, anonymous: Bool)? = await withTaskGroup(
+                of: (ResolvedStream?, String?, PlayerClientProfile, Bool).self
+            ) { group in
+                for attempt in wave1 {
+                    group.addTask {
+                        let outcome = await self.runAudioAttempt(
+                            videoId: videoId,
+                            profile: attempt.profile,
+                            anonymous: attempt.anonymous,
+                            signatureTimestamp: nil,
+                            tokens: nil,
+                            maxKbps: maxKbps,
+                            requireM4a: requireM4a
+                        )
+                        return (outcome.stream, outcome.failureReason, attempt.profile, attempt.anonymous)
+                    }
+                }
+                while let result = await group.next() {
+                    if let reason = result.1 {
+                        lastFailureReason = reason
+                    }
+                    if let hit = result.0 {
+                        group.cancelAll()
+                        return (hit, result.2, result.3)
+                    }
+                }
+                return nil
             }
-            if let hit = await tryAttempt(
+            if let wave1Hit {
+                cache[cacheKey] = wave1Hit.stream
+                lastWinningAudioProfileKey = Self.attemptKey(profile: wave1Hit.profile, anonymous: wave1Hit.anonymous)
+                return wave1Hit.stream
+            }
+        }
+
+        for attempt in orderedPhaseA.dropFirst(2) {
+            let outcome = await runAudioAttempt(
                 videoId: videoId,
                 profile: attempt.profile,
                 anonymous: attempt.anonymous,
                 signatureTimestamp: nil,
                 tokens: nil,
                 maxKbps: maxKbps,
-                requireM4a: requireM4a,
-                lastFailureReason: &lastFailureReason
-            ) {
+                requireM4a: requireM4a
+            )
+            if let reason = outcome.failureReason { lastFailureReason = reason }
+            if let hit = outcome.stream {
                 cache[cacheKey] = hit
+                lastWinningAudioProfileKey = Self.attemptKey(profile: attempt.profile, anonymous: attempt.anonymous)
                 return hit
             }
         }
@@ -279,17 +382,19 @@ public actor StreamResolver {
             if isRefused(videoId: videoId, clientName: attempt.profile.clientName) {
                 continue
             }
-            if let hit = await tryAttempt(
+            let outcome = await runAudioAttempt(
                 videoId: videoId,
                 profile: attempt.profile,
                 anonymous: attempt.anonymous,
                 signatureTimestamp: sts,
                 tokens: tokens,
                 maxKbps: maxKbps,
-                requireM4a: requireM4a,
-                lastFailureReason: &lastFailureReason
-            ) {
+                requireM4a: requireM4a
+            )
+            if let reason = outcome.failureReason { lastFailureReason = reason }
+            if let hit = outcome.stream {
                 cache[cacheKey] = hit
+                lastWinningAudioProfileKey = Self.attemptKey(profile: attempt.profile, anonymous: attempt.anonymous)
                 return hit
             }
         }
@@ -313,7 +418,33 @@ public actor StreamResolver {
            !isRefused(videoId: videoId, clientName: "video:\(cached.clientName)") {
             return cached
         }
+        if let existing = inFlightVideo[cacheKey] {
+            return try await existing.value
+        }
 
+        let task = Task<ResolvedStream, Error> {
+            try await self.resolveVideoUncached(
+                videoId: videoId,
+                preferredMaxHeight: preferredMaxHeight,
+                cacheKey: cacheKey
+            )
+        }
+        inFlightVideo[cacheKey] = task
+        do {
+            let value = try await task.value
+            inFlightVideo.removeValue(forKey: cacheKey)
+            return value
+        } catch {
+            inFlightVideo.removeValue(forKey: cacheKey)
+            throw error
+        }
+    }
+
+    private func resolveVideoUncached(
+        videoId: String,
+        preferredMaxHeight: Int,
+        cacheKey: String
+    ) async throws -> ResolvedStream {
         let signedIn = await client.isSignedIn()
         var lastFailureReason: String?
 
@@ -329,20 +460,58 @@ public actor StreamResolver {
             phaseA.insert((.ios, false), at: 0)
         }
 
-        for attempt in phaseA {
-            if isRefused(videoId: videoId, clientName: "video:\(attempt.profile.clientName)") {
-                continue
+        let filteredPhaseA = phaseA.filter { !isRefused(videoId: videoId, clientName: "video:\($0.profile.clientName)") }
+        let orderedPhaseA = Self.prioritizedAttempts(filteredPhaseA, preferredKey: lastWinningVideoProfileKey)
+
+        let wave1 = Array(orderedPhaseA.prefix(2))
+        if !wave1.isEmpty {
+            let wave1Hit: (stream: ResolvedStream, profile: PlayerClientProfile, anonymous: Bool)? = await withTaskGroup(
+                of: (ResolvedStream?, String?, PlayerClientProfile, Bool).self
+            ) { group in
+                for attempt in wave1 {
+                    group.addTask {
+                        let outcome = await self.runVideoAttempt(
+                            videoId: videoId,
+                            profile: attempt.profile,
+                            anonymous: attempt.anonymous,
+                            signatureTimestamp: nil,
+                            tokens: nil,
+                            preferredMaxHeight: preferredMaxHeight
+                        )
+                        return (outcome.stream, outcome.failureReason, attempt.profile, attempt.anonymous)
+                    }
+                }
+                while let result = await group.next() {
+                    if let reason = result.1 {
+                        lastFailureReason = reason
+                    }
+                    if let hit = result.0 {
+                        group.cancelAll()
+                        return (hit, result.2, result.3)
+                    }
+                }
+                return nil
             }
-            if let hit = await tryVideoAttempt(
+            if let wave1Hit {
+                cache[cacheKey] = wave1Hit.stream
+                lastWinningVideoProfileKey = Self.attemptKey(profile: wave1Hit.profile, anonymous: wave1Hit.anonymous)
+                return wave1Hit.stream
+            }
+        }
+
+        for attempt in orderedPhaseA.dropFirst(2) {
+            let outcome = await runVideoAttempt(
                 videoId: videoId,
                 profile: attempt.profile,
                 anonymous: attempt.anonymous,
                 signatureTimestamp: nil,
                 tokens: nil,
-                preferredMaxHeight: preferredMaxHeight,
-                lastFailureReason: &lastFailureReason
-            ) {
+                preferredMaxHeight: preferredMaxHeight
+            )
+            if let reason = outcome.failureReason { lastFailureReason = reason }
+            if let hit = outcome.stream {
                 cache[cacheKey] = hit
+                lastWinningVideoProfileKey = Self.attemptKey(profile: attempt.profile, anonymous: attempt.anonymous)
                 return hit
             }
         }
@@ -379,16 +548,18 @@ public actor StreamResolver {
             if isRefused(videoId: videoId, clientName: "video:\(attempt.profile.clientName)") {
                 continue
             }
-            if let hit = await tryVideoAttempt(
+            let outcome = await runVideoAttempt(
                 videoId: videoId,
                 profile: attempt.profile,
                 anonymous: attempt.anonymous,
                 signatureTimestamp: sts,
                 tokens: tokens,
-                preferredMaxHeight: preferredMaxHeight,
-                lastFailureReason: &lastFailureReason
-            ) {
+                preferredMaxHeight: preferredMaxHeight
+            )
+            if let reason = outcome.failureReason { lastFailureReason = reason }
+            if let hit = outcome.stream {
                 cache[cacheKey] = hit
+                lastWinningVideoProfileKey = Self.attemptKey(profile: attempt.profile, anonymous: attempt.anonymous)
                 return hit
             }
         }
@@ -399,15 +570,14 @@ public actor StreamResolver {
         throw StreamResolveError.noPlayableAudioStream
     }
 
-    private func tryVideoAttempt(
+    private func runVideoAttempt(
         videoId: String,
         profile: PlayerClientProfile,
         anonymous: Bool,
         signatureTimestamp: Int?,
         tokens: BotGuardTokens?,
-        preferredMaxHeight: Int,
-        lastFailureReason: inout String?
-    ) async -> ResolvedStream? {
+        preferredMaxHeight: Int
+    ) async -> (stream: ResolvedStream?, failureReason: String?) {
         guard let response = try? await client.player(
             videoId: videoId,
             profile: profile,
@@ -415,13 +585,12 @@ public actor StreamResolver {
             signatureTimestamp: profile.requiresCipher ? signatureTimestamp : nil,
             poToken: profile.requiresPoToken ? tokens?.playerRequestPoToken : nil
         ) else {
-            return nil
+            return (nil, nil)
         }
         if let playability = response["playabilityStatus"] as? [String: Any],
            let status = playability["status"] as? String,
            status != "OK" {
-            lastFailureReason = playability["reason"] as? String ?? status
-            return nil
+            return (nil, playability["reason"] as? String ?? status)
         }
         guard let candidate = await extractVideoStream(
             from: response,
@@ -430,16 +599,16 @@ public actor StreamResolver {
             poToken: profile.requiresPoToken ? tokens?.streamingDataPoToken : nil,
             preferredMaxHeight: preferredMaxHeight
         ) else {
-            return nil
+            return (nil, nil)
         }
         if skipProbe {
-            return candidate
+            return (candidate, nil)
         }
         if let verified = await probeStream(candidate) {
-            return verified
+            return (verified, nil)
         }
         markRefused(videoId: videoId, clientName: "video:\(profile.clientName)")
-        return nil
+        return (nil, nil)
     }
 
     private func extractVideoStream(
@@ -557,16 +726,15 @@ public actor StreamResolver {
         }.map(\.idx)
     }
 
-    private func tryAttempt(
+    private func runAudioAttempt(
         videoId: String,
         profile: PlayerClientProfile,
         anonymous: Bool,
         signatureTimestamp: Int?,
         tokens: BotGuardTokens?,
         maxKbps: Int,
-        requireM4a: Bool,
-        lastFailureReason: inout String?
-    ) async -> ResolvedStream? {
+        requireM4a: Bool
+    ) async -> (stream: ResolvedStream?, failureReason: String?) {
         guard let response = try? await client.player(
             videoId: videoId,
             profile: profile,
@@ -574,14 +742,13 @@ public actor StreamResolver {
             signatureTimestamp: profile.requiresCipher ? signatureTimestamp : nil,
             poToken: profile.requiresPoToken ? tokens?.playerRequestPoToken : nil
         ) else {
-            return nil
+            return (nil, nil)
         }
 
         if let playability = response["playabilityStatus"] as? [String: Any],
            let status = playability["status"] as? String,
            status != "OK" {
-            lastFailureReason = playability["reason"] as? String ?? status
-            return nil
+            return (nil, playability["reason"] as? String ?? status)
         }
 
         guard let candidate = await extractDeobfuscatedStream(
@@ -592,18 +759,18 @@ public actor StreamResolver {
             maxKbps: maxKbps,
             requireM4a: requireM4a
         ) else {
-            return nil
+            return (nil, nil)
         }
 
         if skipProbe {
-            return candidate
+            return (candidate, nil)
         }
 
         if let verified = await probeStream(candidate) {
-            return verified
+            return (verified, nil)
         }
         markRefused(videoId: videoId, clientName: profile.clientName)
-        return nil
+        return (nil, nil)
     }
 
     // MARK: - Extraction + Cipher / HLS
@@ -756,40 +923,73 @@ public actor StreamResolver {
             return stream
         }
 
-        // Point 1: Bounded initial chunk (32KB–64KB) both verifies HTTP 200/206 AND captures
-        // `ftyp` + `moov` + `sidx` boxes in one RTT for LocalDashHlsProxy / fMP4 detection.
+        // Point 1 + Point 2: Bounded initial chunk (32KB–64KB) verifies HTTP 200/206 AND captures
+        // `ftyp` + `moov` + `sidx` boxes; when length is already known, run tail 8KB probe concurrently.
         let indexEnd = stream.indexRange?.upperBound ?? 0
         let probeEnd = min(max(Int64(32_767), indexEnd + 4095), Int64(65_535))
         var headReq = URLRequest(url: stream.url)
         for (k, v) in stream.headers { headReq.setValue(v, forHTTPHeaderField: k) }
         headReq.setValue("bytes=0-\(probeEnd)", forHTTPHeaderField: "Range")
 
-        guard let (firstData, firstResp) = try? await session.data(for: headReq),
-              let http1 = firstResp as? HTTPURLResponse,
-              (http1.statusCode == 200 || http1.statusCode == 206),
-              !firstData.isEmpty else {
-            return nil
-        }
+        let preKnownLength = stream.contentLength ?? Self.extractClen(from: stream.url)
+        let needsGooglevideoTail = stream.url.host?.lowercased().hasSuffix("googlevideo.com") == true
 
-        var discoveredLength = stream.contentLength ?? Self.extractClen(from: stream.url)
-        if let cr = http1.value(forHTTPHeaderField: "Content-Range"),
-           let parsedTotal = Self.parseTotalFromContentRange(cr) {
-            discoveredLength = parsedTotal
-        }
+        let firstData: Data
+        let http1: HTTPURLResponse
+        var discoveredLength = preKnownLength
 
-        // Point 2: Tail 8KB range probe catches clients like ANDROID_VR that fail mid-stream
-        if let total = discoveredLength, total > 65_536,
-           stream.url.host?.lowercased().hasSuffix("googlevideo.com") == true {
+        if let total = preKnownLength, total > 65_536, needsGooglevideoTail {
             let tailStart = max(0, total - 8192)
             let tailEnd = total - 1
             var tailReq = URLRequest(url: stream.url)
             for (k, v) in stream.headers { tailReq.setValue(v, forHTTPHeaderField: k) }
             tailReq.setValue("bytes=\(tailStart)-\(tailEnd)", forHTTPHeaderField: "Range")
-            guard let (tailData, tailResp) = try? await session.data(for: tailReq),
-                  let http2 = tailResp as? HTTPURLResponse,
-                  (http2.statusCode == 206 || http2.statusCode == 200),
-                  !tailData.isEmpty else {
+
+            async let headTask = try? session.data(for: headReq)
+            async let tailTask = try? session.data(for: tailReq)
+            guard let (hData, hResp) = await headTask,
+                  let hHttp = hResp as? HTTPURLResponse,
+                  (hHttp.statusCode == 200 || hHttp.statusCode == 206),
+                  !hData.isEmpty,
+                  let (tData, tResp) = await tailTask,
+                  let tHttp = tResp as? HTTPURLResponse,
+                  (tHttp.statusCode == 206 || tHttp.statusCode == 200),
+                  !tData.isEmpty else {
                 return nil
+            }
+            firstData = hData
+            http1 = hHttp
+            if let cr = http1.value(forHTTPHeaderField: "Content-Range"),
+               let parsedTotal = Self.parseTotalFromContentRange(cr) {
+                discoveredLength = parsedTotal
+            }
+        } else {
+            guard let (hData, hResp) = try? await session.data(for: headReq),
+                  let hHttp = hResp as? HTTPURLResponse,
+                  (hHttp.statusCode == 200 || hHttp.statusCode == 206),
+                  !hData.isEmpty else {
+                return nil
+            }
+            firstData = hData
+            http1 = hHttp
+            if let cr = http1.value(forHTTPHeaderField: "Content-Range"),
+               let parsedTotal = Self.parseTotalFromContentRange(cr) {
+                discoveredLength = parsedTotal
+            }
+
+            // Point 2: Tail 8KB range probe catches clients like ANDROID_VR that fail mid-stream
+            if let total = discoveredLength, total > 65_536, needsGooglevideoTail {
+                let tailStart = max(0, total - 8192)
+                let tailEnd = total - 1
+                var tailReq = URLRequest(url: stream.url)
+                for (k, v) in stream.headers { tailReq.setValue(v, forHTTPHeaderField: k) }
+                tailReq.setValue("bytes=\(tailStart)-\(tailEnd)", forHTTPHeaderField: "Range")
+                guard let (tailData, tailResp) = try? await session.data(for: tailReq),
+                      let http2 = tailResp as? HTTPURLResponse,
+                      (http2.statusCode == 206 || http2.statusCode == 200),
+                      !tailData.isEmpty else {
+                    return nil
+                }
             }
         }
 

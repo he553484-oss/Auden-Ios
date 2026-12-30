@@ -467,7 +467,7 @@ public extension Array where Element == HomeShelf {
     }
 }
 
-public struct HomeFeed: Sendable {
+public struct HomeFeed: Codable, Sendable {
     public let shelves: [HomeShelf]
     public let continuation: String?
 

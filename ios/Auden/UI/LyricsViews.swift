@@ -562,7 +562,7 @@ public struct SyncedLyricsPanelView: View {
     }
 
     private static let falloffAlphaPhone: [Double] = [1.0, 0.50, 0.34, 0.22, 0.14, 0.09]
-    private static let falloffBlur: [CGFloat] = [0.0, 1.8, 3.4, 5.2, 7.0]
+    private static let falloffBlur: [CGFloat] = [0.0, 1.5, 2.8, 4.0]
 
     @ViewBuilder
     private func syncedLineRow(
@@ -579,13 +579,14 @@ public struct SyncedLyricsPanelView: View {
         let lyricAnim: Animation? = reduceMotion ? nil : .timingCurve(0.41, 0, 0.12, 0.99, duration: 0.40)
 
         if line.isGap {
+            let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
+            let gapEndMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
+            let gapDuration = Float(max(1, gapEndMs - line.timeMs))
             ZStack(alignment: frameAlign) {
                 if isActive {
                     TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { _ in
                         let pos = player.livePositionMs() + Int64(lyrics.effectiveOffsetMs)
-                        let nextIdx = (allLines.firstIndex(where: { $0.id == line.id }) ?? 0) + 1
-                        let endMs = nextIdx < allLines.count ? allLines[nextIdx].timeMs : (line.timeMs + 4_000)
-                        let progress = Float(max(0, pos - line.timeMs)) / Float(max(1, endMs - line.timeMs))
+                        let progress = Float(max(0, pos - line.timeMs)) / gapDuration
                         InstrumentalDotsView(
                             progress: progress,
                             color: palette.onBackground,
@@ -604,9 +605,9 @@ public struct SyncedLyricsPanelView: View {
             let rowAlpha: Double = userPausedAutoScroll
                 ? (isActive ? 1.0 : 0.80)
                 : Self.falloffAlphaPhone[min(distance, Self.falloffAlphaPhone.count - 1)]
-            let rowBlur: CGFloat = (reduceMotion || userPausedAutoScroll || isActive)
+            let rowBlur: CGFloat = (reduceMotion || userPausedAutoScroll || isActive || distance >= Self.falloffBlur.count)
                 ? 0
-                : Self.falloffBlur[min(distance, Self.falloffBlur.count - 1)]
+                : Self.falloffBlur[distance]
             let rowScale: CGFloat = isActive ? 1.0 : 0.975
 
             rowBody(

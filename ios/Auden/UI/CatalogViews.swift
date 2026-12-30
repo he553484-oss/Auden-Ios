@@ -25,7 +25,7 @@ public struct RemoteArtworkView: View {
     }
 
     public var body: some View {
-        Group {
+        let content = Group {
             if let resolvedURL {
                 CachedRemoteArtworkImage(
                     url: resolvedURL,
@@ -36,7 +36,11 @@ public struct RemoteArtworkView: View {
                 placeholder
             }
         }
-        .clipShape(isCircle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
+        if isCircle {
+            content.clipShape(Circle())
+        } else {
+            content.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
     }
 
     private var placeholder: some View {
@@ -62,13 +66,6 @@ private struct CachedRemoteArtworkImage: View {
         AudenImageCache.shared.cacheKey(for: url, targetPx: targetPx)
     }
 
-    private var currentImage: UIImage? {
-        if loadedKey == cacheKey, let loadedImage {
-            return loadedImage
-        }
-        return AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx)
-    }
-
     var body: some View {
         let memHit = AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx)
         let resolvedImage = (loadedKey == cacheKey ? loadedImage : nil) ?? memHit
@@ -92,6 +89,10 @@ private struct CachedRemoteArtworkImage: View {
         }
         .task(id: cacheKey) {
             let key = cacheKey
+            if loadedKey == key, loadedImage != nil {
+                revealed = true
+                return
+            }
             if AudenImageCache.shared.cachedImage(for: url, targetPx: targetPx) != nil {
                 revealed = true
                 return
@@ -106,14 +107,6 @@ private struct CachedRemoteArtworkImage: View {
             }
         }
     }
-}
-
-private struct AnyShape: Shape {
-    private let builder: (CGRect) -> Path
-    init<S: Shape>(_ shape: S) {
-        builder = { shape.path(in: $0) }
-    }
-    func path(in rect: CGRect) -> Path { builder(rect) }
 }
 
 public struct AudenCardPressStyle: ButtonStyle {
@@ -632,6 +625,27 @@ public final class HomeFeedViewModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let weightKey = "auden.home.localWeight"
 
+    public nonisolated static var defaultSnapshotURL: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return caches.appendingPathComponent("AudenHomeSnapshot.json")
+    }
+
+    public nonisolated static func saveSnapshot(_ shelves: [HomeShelf], to url: URL) {
+        let capped = Array(shelves.prefix(20))
+        guard let data = try? JSONEncoder().encode(capped) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    public nonisolated static func loadSnapshot(from url: URL) -> [HomeShelf]? {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([HomeShelf].self, from: data),
+              !decoded.isEmpty else {
+            return nil
+        }
+        return decoded
+    }
+
     public init() {
         let weight = UserDefaults.standard.object(forKey: "auden.home.localWeight") as? Int ?? HomeSettings.defaultWeight
         self.homeSettings = HomeSettings(localWeight: weight)
@@ -639,18 +653,33 @@ public final class HomeFeedViewModel: ObservableObject {
 
     public func loadIfNeeded() async {
         guard shelves.isEmpty && !isLoading else { return }
-        await reload()
+        self.localShelves = LocalPlaylistsStore.shared.buildLocalShelves(localTracks: LibraryIndexer.shared.tracks)
+        if let cached = await Task.detached(priority: .userInitiated) {
+            Self.loadSnapshot(from: Self.defaultSnapshotURL)
+        }.value {
+            self.remoteShelves = cached
+            recomputeComposed()
+            prewarmShelfArtwork(cached, limit: 16)
+        }
+        await reload(forceRefresh: false)
     }
 
     public func reload() async {
-        isLoading = true
+        await reload(forceRefresh: true)
+    }
+
+    public func reload(forceRefresh: Bool) async {
+        let hadShelves = !shelves.isEmpty
+        if !hadShelves {
+            isLoading = true
+        }
         errorMessage = nil
         defer { isLoading = false }
 
         self.localShelves = LocalPlaylistsStore.shared.buildLocalShelves(localTracks: LibraryIndexer.shared.tracks)
 
         do {
-            async let feedTask = YtMusicRepository.shared.home()
+            async let feedTask = YtMusicRepository.shared.home(forceRefresh: forceRefresh)
             async let recentTask = YtMusicRepository.shared.homeRecentlyPlayed()
             let feed = try await feedTask
             let recent = await recentTask
@@ -659,18 +688,45 @@ public final class HomeFeedViewModel: ObservableObject {
             if let recent { merged.append(recent) }
             merged.append(contentsOf: feed.shelves)
 
-            for browseId in YtMusicRepository.homeSupplementBrowseIds {
-                if let supp = try? await YtMusicRepository.shared.homeSupplement(browseId: browseId) {
-                    let unique = supp.withoutRepeats(of: merged)
-                    merged.append(contentsOf: unique)
-                }
-            }
-
+            // Publish primary Home shelves immediately without blocking on supplements.
             self.remoteShelves = merged
             self.continuationToken = feed.continuation
             recomputeComposed()
+            self.isLoading = false
+            prewarmShelfArtwork(merged, limit: 18)
+
+            // Fetch all Home supplements in parallel and merge in original order.
+            let browseIds = YtMusicRepository.homeSupplementBrowseIds
+            let supplements = await withTaskGroup(of: (Int, [HomeShelf]).self) { group in
+                for (index, browseId) in browseIds.enumerated() {
+                    group.addTask {
+                        let shelves = (try? await YtMusicRepository.shared.homeSupplement(browseId: browseId, forceRefresh: forceRefresh)) ?? []
+                        return (index, shelves)
+                    }
+                }
+                var collected: [(Int, [HomeShelf])] = []
+                for await pair in group {
+                    collected.append(pair)
+                }
+                return collected.sorted { $0.0 < $1.0 }.flatMap(\.1)
+            }
+
+            if !supplements.isEmpty {
+                let unique = supplements.withoutRepeats(of: merged)
+                if !unique.isEmpty {
+                    merged.append(contentsOf: unique)
+                    self.remoteShelves = merged
+                    recomputeComposed()
+                    prewarmShelfArtwork(unique, limit: 12)
+                }
+            }
+
+            let snapshot = merged
+            Task.detached(priority: .utility) {
+                Self.saveSnapshot(snapshot, to: Self.defaultSnapshotURL)
+            }
         } catch {
-            if localShelves.isEmpty {
+            if !hadShelves && localShelves.isEmpty {
                 self.errorMessage = error.localizedDescription
             } else {
                 recomputeComposed()
@@ -687,12 +743,36 @@ public final class HomeFeedViewModel: ObservableObject {
             remoteShelves.append(contentsOf: unique)
             continuationToken = next.continuation
             recomputeComposed()
+            prewarmShelfArtwork(unique, limit: 12)
         }
     }
 
     public func setLocalShelves(_ shelves: [LocalShelf]) {
         self.localShelves = shelves
         recomputeComposed()
+    }
+
+    private func prewarmShelfArtwork(_ shelves: [HomeShelf], limit: Int) {
+        var seen = Set<String>()
+        var urls: [URL] = []
+        urls.reserveCapacity(limit)
+        for shelf in shelves {
+            for item in shelf.items {
+                guard let raw = ArtworkURLHelper.artworkAt(item.thumbnailUrl, px: Song.cardArtPx) ?? item.thumbnailUrl,
+                      seen.insert(raw).inserted,
+                      let url = URL(string: raw) else {
+                    continue
+                }
+                urls.append(url)
+                if urls.count >= limit {
+                    AudenImageCache.shared.prewarm(urls: urls, targetPx: Song.cardArtPx)
+                    return
+                }
+            }
+        }
+        if !urls.isEmpty {
+            AudenImageCache.shared.prewarm(urls: urls, targetPx: Song.cardArtPx)
+        }
     }
 
     private func recomputeComposed() {
@@ -774,12 +854,13 @@ public final class SearchViewModel: ObservableObject {
             return
         }
         suggestTask = Task {
-            try? await Task.sleep(nanoseconds: 240_000_000)
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
-            async let textSug = try? YtMusicRepository.shared.searchSuggestions(input: trimmed)
-            async let entitySug = try? YtMusicRepository.shared.searchTypeahead(input: trimmed)
-            self.suggestions = (await textSug) ?? []
-            self.typeaheadResults = (await entitySug)?.rows.prefix(5).map { $0 } ?? []
+            if let combined = try? await YtMusicRepository.shared.searchSuggestionsAndTypeahead(input: trimmed),
+               !Task.isCancelled {
+                self.suggestions = combined.suggestions
+                self.typeaheadResults = Array(combined.typeahead.rows.prefix(5))
+            }
         }
     }
 
@@ -797,6 +878,15 @@ public final class SearchViewModel: ObservableObject {
                 let page = try await YtMusicRepository.shared.searchPage(query: trimmed, filter: filter)
                 self.results = page.rows
                 self.continuationToken = page.continuation
+                let thumbURLs = page.rows.prefix(10).compactMap { row -> URL? in
+                    guard let raw = ArtworkURLHelper.artworkAt(row.thumbnailUrl, px: Song.listArtPx) ?? row.thumbnailUrl else {
+                        return nil
+                    }
+                    return URL(string: raw)
+                }
+                if !thumbURLs.isEmpty {
+                    AudenImageCache.shared.prewarm(urls: thumbURLs, targetPx: Song.listArtPx)
+                }
             } catch {
                 self.errorMessage = error.localizedDescription
             }

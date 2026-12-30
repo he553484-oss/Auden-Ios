@@ -99,6 +99,57 @@ public enum ArtworkPresetSample: String, CaseIterable, Identifiable, Hashable, S
     }
 }
 
+private final class SharedBackdropBlurCache: @unchecked Sendable {
+    static let shared = SharedBackdropBlurCache()
+
+    let blur: NSCache<NSString, UIImage> = makeCache(costLimit: 24 * 1024 * 1024)
+    let softBlur: NSCache<NSString, UIImage> = makeCache(costLimit: 24 * 1024 * 1024)
+    let appleMusic: NSCache<NSString, UIImage> = makeCache(costLimit: 24 * 1024 * 1024)
+    let opticalMid: NSCache<NSString, UIImage> = makeCache(costLimit: 32 * 1024 * 1024)
+    let opticalDeep: NSCache<NSString, UIImage> = makeCache(costLimit: 32 * 1024 * 1024)
+
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private static func makeCache(costLimit: Int) -> NSCache<NSString, UIImage> {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        c.totalCostLimit = costLimit
+        return c
+    }
+
+    private static func byteCost(_ image: UIImage) -> Int {
+        image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+    }
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clearAll()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func store(_ image: UIImage, in cache: NSCache<NSString, UIImage>, for key: NSString) {
+        cache.setObject(image, forKey: key, cost: Self.byteCost(image))
+    }
+
+    func clearAll() {
+        blur.removeAllObjects()
+        softBlur.removeAllObjects()
+        appleMusic.removeAllObjects()
+        opticalMid.removeAllObjects()
+        opticalDeep.removeAllObjects()
+    }
+}
+
 @MainActor
 public final class ArtworkController: ObservableObject {
     @Published public private(set) var image: UIImage?
@@ -110,61 +161,21 @@ public final class ArtworkController: ObservableObject {
     @Published public private(set) var seed: ArtworkSeed?
 
     private var activeTask: Task<Void, Never>?
+    private var secondaryBlurTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
     private var activeSourceToken: String = ""
-    private let blurCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
-        return c
-    }()
-    private let softBlurCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
-        return c
-    }()
-    private let appleMusicCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
-        return c
-    }()
-    private let opticalMidCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
-        return c
-    }()
-    private let opticalDeepCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
-        return c
-    }()
-    private var memoryWarningObserver: NSObjectProtocol?
+    private let cache = SharedBackdropBlurCache.shared
 
-    public init() {
-        memoryWarningObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.clearCachedBackdrops()
-            }
-        }
-    }
+    public init() {}
 
     deinit {
-        if let memoryWarningObserver {
-            NotificationCenter.default.removeObserver(memoryWarningObserver)
-        }
         prewarmTask?.cancel()
         activeTask?.cancel()
+        secondaryBlurTask?.cancel()
     }
 
     public func clearCachedBackdrops() {
-        blurCache.removeAllObjects()
-        softBlurCache.removeAllObjects()
-        appleMusicCache.removeAllObjects()
-        opticalMidCache.removeAllObjects()
-        opticalDeepCache.removeAllObjects()
+        cache.clearAll()
     }
 
     public func activeSourceMatches(song: Song?) -> Bool {
@@ -177,51 +188,80 @@ public final class ArtworkController: ObservableObject {
         return candidates.contains(activeSourceToken)
     }
 
+    private func allBlursCached(for nsKey: NSString) -> Bool {
+        cache.blur.object(forKey: nsKey) != nil
+            && cache.softBlur.object(forKey: nsKey) != nil
+            && cache.appleMusic.object(forKey: nsKey) != nil
+            && cache.opticalMid.object(forKey: nsKey) != nil
+            && cache.opticalDeep.object(forKey: nsKey) != nil
+    }
+
+    private func publishCachedBlurs(for nsKey: NSString) {
+        if let b = cache.blur.object(forKey: nsKey) { blurredImage = b }
+        if let sb = cache.softBlur.object(forKey: nsKey) { softBlurImage = sb }
+        if let am = cache.appleMusic.object(forKey: nsKey) { appleMusicBackdropImage = am }
+        if let om = cache.opticalMid.object(forKey: nsKey) { opticalMidBlurImage = om }
+        if let od = cache.opticalDeep.object(forKey: nsKey) { opticalDeepBlurImage = od }
+    }
+
+    private func shouldSkipReload(for cacheKey: String) -> Bool {
+        guard activeSourceToken == cacheKey, image != nil, seed != nil else { return false }
+        if allBlursCached(for: cacheKey as NSString) {
+            return true
+        }
+        return activeTask != nil && !(activeTask?.isCancelled ?? true)
+    }
+
     public func prewarm(url: URL) {
         let cacheKey = url.absoluteString
         let nsKey = cacheKey as NSString
+        let prefersOptical = ThemeSettings.prefersOpticalBlurDefault
         let hasSeed = ArtworkSeedCache.shared.seed(for: cacheKey) != nil
-        let hasAllBlurs = blurCache.object(forKey: nsKey) != nil
-            && softBlurCache.object(forKey: nsKey) != nil
-            && appleMusicCache.object(forKey: nsKey) != nil
-            && opticalMidCache.object(forKey: nsKey) != nil
-            && opticalDeepCache.object(forKey: nsKey) != nil
+        let hasPrimary = cache.blur.object(forKey: nsKey) != nil
+            && (prefersOptical
+                ? (cache.opticalMid.object(forKey: nsKey) != nil && cache.opticalDeep.object(forKey: nsKey) != nil)
+                : (cache.softBlur.object(forKey: nsKey) != nil && cache.appleMusic.object(forKey: nsKey) != nil))
         let hasImage = AudenImageCache.shared.cachedImage(for: url, targetPx: Song.cardArtPx) != nil
-        if hasSeed && hasAllBlurs && hasImage {
+        if hasSeed && hasPrimary && hasImage {
             return
         }
 
         prewarmTask?.cancel()
-        prewarmTask = Task(priority: .utility) { [weak self] in
+        prewarmTask = Task(priority: .utility) { [cache] in
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             let downloaded = await AudenImageCache.shared.image(for: url, targetPx: Song.cardArtPx)
             guard !Task.isCancelled, let downloaded else { return }
-            let computed = await Task.detached(priority: .utility) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
+            let needBlur = cache.blur.object(forKey: nsKey) == nil
+            let needSoft = !prefersOptical && cache.softBlur.object(forKey: nsKey) == nil
+            let needAM = !prefersOptical && cache.appleMusic.object(forKey: nsKey) == nil
+            let needOM = prefersOptical && cache.opticalMid.object(forKey: nsKey) == nil
+            let needOD = prefersOptical && cache.opticalDeep.object(forKey: nsKey) == nil
+            guard cachedSeed == nil || needBlur || needSoft || needAM || needOM || needOD else { return }
+
+            let computed = await Task.detached(priority: .utility) { () -> (ArtworkSeed?, UIImage?, UIImage?, UIImage?, UIImage?, UIImage?) in
                 let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
-                let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
-                let sb = AudenImageCache.makePlayerSoftBlur(from: downloaded)
-                let am = AudenImageCache.makeAppleMusicBackdrop(from: downloaded)
-                let om = AudenImageCache.makeOpticalMidBlur(from: downloaded)
-                let od = AudenImageCache.makeOpticalDeepBlur(from: downloaded)
+                let b = needBlur ? AudenImageCache.makeBlurredBackdrop(from: downloaded) : nil
+                let sb = needSoft ? AudenImageCache.makePlayerSoftBlur(from: downloaded) : nil
+                let am = needAM ? AudenImageCache.makeAppleMusicBackdrop(from: downloaded) : nil
+                let om = needOM ? AudenImageCache.makeOpticalMidBlur(from: downloaded) : nil
+                let od = needOD ? AudenImageCache.makeOpticalDeepBlur(from: downloaded) : nil
                 return (s, b, sb, am, om, od)
             }.value
             guard !Task.isCancelled else { return }
-            if let s = computed.0 {
-                ArtworkSeedCache.shared.store(s, for: cacheKey)
-            }
-            guard let self else { return }
-            self.blurCache.setObject(computed.1, forKey: nsKey)
-            self.softBlurCache.setObject(computed.2, forKey: nsKey)
-            self.appleMusicCache.setObject(computed.3, forKey: nsKey)
-            self.opticalMidCache.setObject(computed.4, forKey: nsKey)
-            self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
+            if let s = computed.0 { ArtworkSeedCache.shared.store(s, for: cacheKey) }
+            if let b = computed.1 { cache.store(b, in: cache.blur, for: nsKey) }
+            if let sb = computed.2 { cache.store(sb, in: cache.softBlur, for: nsKey) }
+            if let am = computed.3 { cache.store(am, in: cache.appleMusic, for: nsKey) }
+            if let om = computed.4 { cache.store(om, in: cache.opticalMid, for: nsKey) }
+            if let od = computed.5 { cache.store(od, in: cache.opticalDeep, for: nsKey) }
         }
     }
 
     public func load(source: ArtworkSource) {
-        activeTask?.cancel()
         switch source {
         case .none:
+            activeTask?.cancel()
+            secondaryBlurTask?.cancel()
             activeSourceToken = ""
             image = nil
             blurredImage = nil
@@ -232,69 +272,27 @@ public final class ArtworkController: ObservableObject {
             seed = nil
         case .generatedPreset(let preset):
             let cacheKey = "preset:\(preset.rawValue)"
-            let nsKey = cacheKey as NSString
+            if shouldSkipReload(for: cacheKey) { return }
+            activeTask?.cancel()
+            secondaryBlurTask?.cancel()
             activeSourceToken = cacheKey
             let rendered = preset.renderUIImage()
             image = rendered
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             if let cachedSeed { seed = cachedSeed }
-            let cachedBlur = blurCache.object(forKey: nsKey)
-            let cachedSoft = softBlurCache.object(forKey: nsKey)
-            let cachedAM = appleMusicCache.object(forKey: nsKey)
-            let cachedOM = opticalMidCache.object(forKey: nsKey)
-            let cachedOD = opticalDeepCache.object(forKey: nsKey)
-            if let cachedBlur { blurredImage = cachedBlur }
-            if let cachedSoft { softBlurImage = cachedSoft }
-            if let cachedAM { appleMusicBackdropImage = cachedAM }
-            if let cachedOM { opticalMidBlurImage = cachedOM }
-            if let cachedOD { opticalDeepBlurImage = cachedOD }
-            let hasBlur = cachedBlur != nil && cachedSoft != nil && cachedAM != nil && cachedOM != nil && cachedOD != nil
-            if cachedSeed == nil || !hasBlur {
-                activeTask = Task {
-                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
-                        let s = cachedSeed ?? rendered.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
-                        let b = AudenImageCache.makeBlurredBackdrop(from: rendered)
-                        let sb = AudenImageCache.makePlayerSoftBlur(from: rendered)
-                        let am = AudenImageCache.makeAppleMusicBackdrop(from: rendered)
-                        let om = AudenImageCache.makeOpticalMidBlur(from: rendered)
-                        let od = AudenImageCache.makeOpticalDeepBlur(from: rendered)
-                        return (s, b, sb, am, om, od)
-                    }.value
-                    guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
-                    if let s = computed.0 {
-                        ArtworkSeedCache.shared.store(s, for: cacheKey)
-                        self.seed = s
-                    }
-                    self.blurCache.setObject(computed.1, forKey: nsKey)
-                    self.blurredImage = computed.1
-                    self.softBlurCache.setObject(computed.2, forKey: nsKey)
-                    self.softBlurImage = computed.2
-                    self.appleMusicCache.setObject(computed.3, forKey: nsKey)
-                    self.appleMusicBackdropImage = computed.3
-                    self.opticalMidCache.setObject(computed.4, forKey: nsKey)
-                    self.opticalMidBlurImage = computed.4
-                    self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
-                    self.opticalDeepBlurImage = computed.5
-                }
-            }
+            publishCachedBlurs(for: cacheKey as NSString)
+            scheduleBlursIfNeeded(for: rendered, cacheKey: cacheKey, cachedSeed: cachedSeed)
         case .asset(let name):
             let cacheKey = "asset:\(name)"
-            let nsKey = cacheKey as NSString
+            if shouldSkipReload(for: cacheKey) { return }
+            activeTask?.cancel()
+            secondaryBlurTask?.cancel()
             activeSourceToken = cacheKey
             let loaded = UIImage(named: name)
             image = loaded
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
             if let cachedSeed { seed = cachedSeed }
-            let cachedBlur = blurCache.object(forKey: nsKey)
-            let cachedSoft = softBlurCache.object(forKey: nsKey)
-            let cachedAM = appleMusicCache.object(forKey: nsKey)
-            let cachedOM = opticalMidCache.object(forKey: nsKey)
-            let cachedOD = opticalDeepCache.object(forKey: nsKey)
-            if let cachedBlur { blurredImage = cachedBlur }
-            if let cachedSoft { softBlurImage = cachedSoft }
-            if let cachedAM { appleMusicBackdropImage = cachedAM }
-            if let cachedOM { opticalMidBlurImage = cachedOM }
-            if let cachedOD { opticalDeepBlurImage = cachedOD }
+            publishCachedBlurs(for: cacheKey as NSString)
             guard let loaded else {
                 blurredImage = nil
                 softBlurImage = nil
@@ -304,36 +302,12 @@ public final class ArtworkController: ObservableObject {
                 seed = nil
                 return
             }
-            if cachedSeed == nil || cachedBlur == nil || cachedSoft == nil || cachedAM == nil || cachedOM == nil || cachedOD == nil {
-                activeTask = Task {
-                    let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
-                        let s = cachedSeed ?? loaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
-                        let b = AudenImageCache.makeBlurredBackdrop(from: loaded)
-                        let sb = AudenImageCache.makePlayerSoftBlur(from: loaded)
-                        let am = AudenImageCache.makeAppleMusicBackdrop(from: loaded)
-                        let om = AudenImageCache.makeOpticalMidBlur(from: loaded)
-                        let od = AudenImageCache.makeOpticalDeepBlur(from: loaded)
-                        return (s, b, sb, am, om, od)
-                    }.value
-                    guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
-                    if let s = computed.0 {
-                        ArtworkSeedCache.shared.store(s, for: cacheKey)
-                        self.seed = s
-                    }
-                    self.blurCache.setObject(computed.1, forKey: nsKey)
-                    self.blurredImage = computed.1
-                    self.softBlurCache.setObject(computed.2, forKey: nsKey)
-                    self.softBlurImage = computed.2
-                    self.appleMusicCache.setObject(computed.3, forKey: nsKey)
-                    self.appleMusicBackdropImage = computed.3
-                    self.opticalMidCache.setObject(computed.4, forKey: nsKey)
-                    self.opticalMidBlurImage = computed.4
-                    self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
-                    self.opticalDeepBlurImage = computed.5
-                }
-            }
+            scheduleBlursIfNeeded(for: loaded, cacheKey: cacheKey, cachedSeed: cachedSeed)
         case .remote(let url):
             let cacheKey = url.absoluteString
+            if shouldSkipReload(for: cacheKey) { return }
+            activeTask?.cancel()
+            secondaryBlurTask?.cancel()
             let nsKey = cacheKey as NSString
             activeSourceToken = cacheKey
             let cachedSeed = ArtworkSeedCache.shared.seed(for: cacheKey)
@@ -343,63 +317,144 @@ public final class ArtworkController: ObservableObject {
             if let cachedMemImage {
                 self.image = cachedMemImage
             }
-            let cachedBlur = blurCache.object(forKey: nsKey)
-            let cachedSoft = softBlurCache.object(forKey: nsKey)
-            let cachedAM = appleMusicCache.object(forKey: nsKey)
-            let cachedOM = opticalMidCache.object(forKey: nsKey)
-            let cachedOD = opticalDeepCache.object(forKey: nsKey)
-            if let cachedBlur {
-                self.blurredImage = cachedBlur
-            }
-            if let cachedSoft {
-                self.softBlurImage = cachedSoft
-            }
-            if let cachedAM {
-                self.appleMusicBackdropImage = cachedAM
-            }
-            if let cachedOM {
-                self.opticalMidBlurImage = cachedOM
-            }
-            if let cachedOD {
-                self.opticalDeepBlurImage = cachedOD
-            }
-            if cachedMemImage != nil && cachedBlur != nil && cachedSoft != nil && cachedAM != nil && cachedOM != nil && cachedOD != nil && cachedSeed != nil {
+            publishCachedBlurs(for: nsKey)
+            if let cachedMemImage {
+                scheduleBlursIfNeeded(for: cachedMemImage, cacheKey: cacheKey, cachedSeed: cachedSeed)
                 return
             }
 
             activeTask = Task {
-                let loaded: UIImage?
-                if let cachedMemImage {
-                    loaded = cachedMemImage
-                } else {
-                    loaded = await AudenImageCache.shared.image(for: url, targetPx: Song.cardArtPx)
-                }
+                let loaded = await AudenImageCache.shared.image(for: url, targetPx: Song.cardArtPx)
                 guard !Task.isCancelled, self.activeSourceToken == cacheKey, let downloaded = loaded else { return }
                 self.image = downloaded
-                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage, UIImage, UIImage, UIImage, UIImage) in
-                    let s = cachedSeed ?? downloaded.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
-                    let b = AudenImageCache.makeBlurredBackdrop(from: downloaded)
-                    let sb = AudenImageCache.makePlayerSoftBlur(from: downloaded)
-                    let am = AudenImageCache.makeAppleMusicBackdrop(from: downloaded)
-                    let om = AudenImageCache.makeOpticalMidBlur(from: downloaded)
-                    let od = AudenImageCache.makeOpticalDeepBlur(from: downloaded)
+                self.scheduleBlursIfNeeded(for: downloaded, cacheKey: cacheKey, cachedSeed: cachedSeed)
+            }
+        }
+    }
+
+    /// Two-stage CoreImage pipeline: Stage 1 computes seed + active backdrop style blurs immediately;
+    /// Stage 2 fills unused style blurs at `.background` priority so switching settings stays instant.
+    private func scheduleBlursIfNeeded(for sourceImage: UIImage, cacheKey: String, cachedSeed: ArtworkSeed?) {
+        let nsKey = cacheKey as NSString
+        let prefersOptical = ThemeSettings.prefersOpticalBlurDefault
+
+        let needBlur = cache.blur.object(forKey: nsKey) == nil
+        let needSoft = cache.softBlur.object(forKey: nsKey) == nil
+        let needAM = cache.appleMusic.object(forKey: nsKey) == nil
+        let needOM = cache.opticalMid.object(forKey: nsKey) == nil
+        let needOD = cache.opticalDeep.object(forKey: nsKey) == nil
+
+        let stage1NeedSoft = !prefersOptical && needSoft
+        let stage1NeedAM = !prefersOptical && needAM
+        let stage1NeedOM = prefersOptical && needOM
+        let stage1NeedOD = prefersOptical && needOD
+        let stage2NeedSoft = prefersOptical && needSoft
+        let stage2NeedAM = prefersOptical && needAM
+        let stage2NeedOM = !prefersOptical && needOM
+        let stage2NeedOD = !prefersOptical && needOD
+
+        let hasStage1Work = cachedSeed == nil || needBlur || stage1NeedSoft || stage1NeedAM || stage1NeedOM || stage1NeedOD
+        let hasStage2Work = stage2NeedSoft || stage2NeedAM || stage2NeedOM || stage2NeedOD
+
+        guard hasStage1Work || hasStage2Work else { return }
+
+        if hasStage1Work {
+            activeTask = Task { [weak self, cache] in
+                let computed = await Task.detached(priority: .userInitiated) { () -> (ArtworkSeed?, UIImage?, UIImage?, UIImage?, UIImage?, UIImage?) in
+                    let s = cachedSeed ?? sourceImage.cgImage.flatMap { ArtworkColorMath.extractSeed(from: $0) }
+                    let b = needBlur ? AudenImageCache.makeBlurredBackdrop(from: sourceImage) : nil
+                    let sb = stage1NeedSoft ? AudenImageCache.makePlayerSoftBlur(from: sourceImage) : nil
+                    let am = stage1NeedAM ? AudenImageCache.makeAppleMusicBackdrop(from: sourceImage) : nil
+                    let om = stage1NeedOM ? AudenImageCache.makeOpticalMidBlur(from: sourceImage) : nil
+                    let od = stage1NeedOD ? AudenImageCache.makeOpticalDeepBlur(from: sourceImage) : nil
                     return (s, b, sb, am, om, od)
                 }.value
-                guard !Task.isCancelled, self.activeSourceToken == cacheKey else { return }
+                guard !Task.isCancelled, let self, self.activeSourceToken == cacheKey else { return }
                 if let s = computed.0 {
                     ArtworkSeedCache.shared.store(s, for: cacheKey)
                     self.seed = s
                 }
-                self.blurCache.setObject(computed.1, forKey: nsKey)
-                self.blurredImage = computed.1
-                self.softBlurCache.setObject(computed.2, forKey: nsKey)
-                self.softBlurImage = computed.2
-                self.appleMusicCache.setObject(computed.3, forKey: nsKey)
-                self.appleMusicBackdropImage = computed.3
-                self.opticalMidCache.setObject(computed.4, forKey: nsKey)
-                self.opticalMidBlurImage = computed.4
-                self.opticalDeepCache.setObject(computed.5, forKey: nsKey)
-                self.opticalDeepBlurImage = computed.5
+                if let b = computed.1 {
+                    cache.store(b, in: cache.blur, for: nsKey)
+                    self.blurredImage = b
+                }
+                if let sb = computed.2 {
+                    cache.store(sb, in: cache.softBlur, for: nsKey)
+                    self.softBlurImage = sb
+                }
+                if let am = computed.3 {
+                    cache.store(am, in: cache.appleMusic, for: nsKey)
+                    self.appleMusicBackdropImage = am
+                }
+                if let om = computed.4 {
+                    cache.store(om, in: cache.opticalMid, for: nsKey)
+                    self.opticalMidBlurImage = om
+                }
+                if let od = computed.5 {
+                    cache.store(od, in: cache.opticalDeep, for: nsKey)
+                    self.opticalDeepBlurImage = od
+                }
+                if hasStage2Work {
+                    self.scheduleSecondaryBlurs(
+                        for: sourceImage,
+                        cacheKey: cacheKey,
+                        needSoft: stage2NeedSoft,
+                        needAM: stage2NeedAM,
+                        needOM: stage2NeedOM,
+                        needOD: stage2NeedOD
+                    )
+                }
+            }
+        } else if hasStage2Work {
+            scheduleSecondaryBlurs(
+                for: sourceImage,
+                cacheKey: cacheKey,
+                needSoft: stage2NeedSoft,
+                needAM: stage2NeedAM,
+                needOM: stage2NeedOM,
+                needOD: stage2NeedOD
+            )
+        }
+    }
+
+    private func scheduleSecondaryBlurs(
+        for sourceImage: UIImage,
+        cacheKey: String,
+        needSoft: Bool,
+        needAM: Bool,
+        needOM: Bool,
+        needOD: Bool
+    ) {
+        let nsKey = cacheKey as NSString
+        secondaryBlurTask?.cancel()
+        secondaryBlurTask = Task(priority: .background) { [weak self, cache] in
+            let computed = await Task.detached(priority: .background) { () -> (UIImage?, UIImage?, UIImage?, UIImage?) in
+                let sb = (needSoft && cache.softBlur.object(forKey: nsKey) == nil)
+                    ? AudenImageCache.makePlayerSoftBlur(from: sourceImage) : nil
+                let am = (needAM && cache.appleMusic.object(forKey: nsKey) == nil)
+                    ? AudenImageCache.makeAppleMusicBackdrop(from: sourceImage) : nil
+                let om = (needOM && cache.opticalMid.object(forKey: nsKey) == nil)
+                    ? AudenImageCache.makeOpticalMidBlur(from: sourceImage) : nil
+                let od = (needOD && cache.opticalDeep.object(forKey: nsKey) == nil)
+                    ? AudenImageCache.makeOpticalDeepBlur(from: sourceImage) : nil
+                return (sb, am, om, od)
+            }.value
+            guard !Task.isCancelled, let self, self.activeSourceToken == cacheKey else { return }
+            if let sb = computed.0 {
+                cache.store(sb, in: cache.softBlur, for: nsKey)
+                self.softBlurImage = sb
+            }
+            if let am = computed.1 {
+                cache.store(am, in: cache.appleMusic, for: nsKey)
+                self.appleMusicBackdropImage = am
+            }
+            if let om = computed.2 {
+                cache.store(om, in: cache.opticalMid, for: nsKey)
+                self.opticalMidBlurImage = om
+            }
+            if let od = computed.3 {
+                cache.store(od, in: cache.opticalDeep, for: nsKey)
+                self.opticalDeepBlurImage = od
             }
         }
     }
