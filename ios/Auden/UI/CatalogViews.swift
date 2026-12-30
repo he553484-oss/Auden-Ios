@@ -880,13 +880,18 @@ public final class SearchViewModel: ObservableObject {
                 self.results = page.rows
                 self.continuationToken = page.continuation
                 let thumbURLs = page.rows.prefix(10).compactMap { row -> URL? in
-                    guard let raw = ArtworkURLHelper.artworkAt(row.thumbnailUrl, px: Song.listArtPx) ?? row.thumbnailUrl else {
+                    let rawThumb: String?
+                    switch row {
+                    case .topTrack(let s), .track(let s): rawThumb = s.thumbnailUrl
+                    case .browse(let b): rawThumb = b.thumbnailUrl
+                    }
+                    guard let raw = ArtworkURLHelper.artworkAt(rawThumb, px: Song.rowArtPx) ?? rawThumb else {
                         return nil
                     }
                     return URL(string: raw)
                 }
                 if !thumbURLs.isEmpty {
-                    AudenImageCache.shared.prewarm(urls: thumbURLs, targetPx: Song.listArtPx)
+                    AudenImageCache.shared.prewarm(urls: thumbURLs, targetPx: Song.rowArtPx)
                 }
             } catch {
                 self.errorMessage = error.localizedDescription
